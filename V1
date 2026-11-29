@@ -572,7 +572,8 @@ local function applyFpsBoost()
     Lighting.FogEnd = 9e9
 
     local terrain = Workspace:FindFirstChildOfClass("Terrain")
-    if terrain.WaterWaveSize = 0
+    if terrain then
+        terrain.WaterWaveSize = 0
         terrain.WaterWaveSpeed = 0
         terrain.WaterReflectance = 0
         terrain.WaterTransparency = 1
