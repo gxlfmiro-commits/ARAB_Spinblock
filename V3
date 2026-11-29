@@ -349,7 +349,7 @@ do
         local char = LP.Character
         local head = char and char:FindFirstChild("Head")
         if not head then return end
-end
+
         local ok, err = pcall(function()
             local distance = (aimPos - head.Position).Magnitude
             if distance < 0.01 then return end
