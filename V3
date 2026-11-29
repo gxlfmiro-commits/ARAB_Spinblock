@@ -635,9 +635,8 @@ end
     end)
 end
 
---------------------------------------------------------------------
--- ESP (ชื่อ / เลือด / ระยะ / โครงกระดูก) -> แท็บ Misc
---------------------------------------------------------------------
+getgenv().MiscTab = MiscTab
+
 do
     local Players = game:GetService("Players")
     local RunService = game:GetService("RunService")
