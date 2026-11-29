@@ -1,0 +1,1114 @@
+-- DEKHOI_Hub_BS_V2.lua
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local CoreGui = game:GetService("CoreGui")
+local UserInputService = game:GetService("UserInputService")
+local Lighting = game:GetService("Lighting")
+local Workspace = game:GetService("Workspace")
+local LocalPlayer = Players.LocalPlayer
+
+local function safe(name, fn, ...)
+    local ok, err = pcall(fn, ...)
+    if not ok then warn("[DEKHOI] " .. name .. ": " .. tostring(err)) end
+    return ok, err
+end
+
+local okLib, WindUI = pcall(function()
+    return loadstring(game:HttpGet("https://github.com/Footagesus/WindUI/releases/latest/download/main.lua"))()
+end)
+if not okLib or type(WindUI) ~= "table" then
+    warn("[DEKHOI] โหลด WindUI ไม่ได้: " .. tostring(WindUI))
+    return
+end
+
+local function notify(title, content)
+    pcall(function()
+        WindUI:Notify({ Title = title, Content = content, Duration = 3 })
+    end)
+end
+
+--------------------------------------------------------------------
+-- WINDOW
+--------------------------------------------------------------------
+local okWin, Window = pcall(function()
+    return WindUI:CreateWindow({
+        Title = "DEKHOI Hub PVP [ BS V2 ]",
+        Icon = "swords",
+        Author = "My Konpok8 ✓",
+        Folder = "MyXhub",
+        Size = UDim2.fromOffset(500, 350),
+        Transparent = true,
+        Theme = "Violet",
+        Resizable = true,
+        SideBarWidth = 200,
+        HideSearchBar = true,
+        ScrollBarEnabled = true,
+        Background = "rbxassetid://96810723288346",
+        User = {
+            Enabled = true,
+            Anonymous = false,
+            Callback = function() print("clicked") end,
+        },
+        KeySystem = {
+            Key = { "Key_Freeb31s65vc78hjPcXdexRE2555", "0" },
+            Note = "🔑 DEKHOI  Buy Key My Tiktok [ real acc Konpok 8 ].",
+            Thumbnail = { Image = "rbxassetid://110173817504743" },
+            URL = "https://discord.gg/MkvE9cPSRm",
+            SaveKey = false,
+        },
+    })
+end)
+if not okWin or not Window then
+    warn("[DEKHOI] CreateWindow ล้มเหลว: " .. tostring(Window))
+    return
+end
+
+safe("Tag", function()
+    Window:Tag({
+        Title = "Paid ",
+        Icon = "lock-keyhole-open",
+        Color = Color3.fromHex("#63F86D"),
+        Radius = 13,
+    })
+end)
+
+safe("EditOpenButton", function()
+    Window:EditOpenButton({
+        Title = "DH",
+        Image = "rbxassetid://110173817504743",
+        CornerRadius = UDim.new(0, 12),
+        StrokeThickness = 2,
+        Color = ColorSequence.new(Color3.fromHex("FFFFFF"), Color3.fromHex("FF47F9")),
+        OnlyMobile = false,
+        Enabled = true,
+        Draggable = true,
+    })
+end)
+
+UserInputService.InputBegan:Connect(function(input, gp)
+    if gp then return end
+    if input.KeyCode == Enum.KeyCode.G then
+        safe("Window:Toggle", function() Window:Toggle() end)
+    end
+end)
+
+local infoTab, MainSection, LocalTab, serverTab, MiscTab, ConfigTab
+local okTabs, errTabs = pcall(function()
+    infoTab = Window:Tab({ Title = "info", Icon = "info" })
+    Window:Divider()
+    MainSection = Window:Section({ Title = "Main", Icon = "star", Opened = false })
+    LocalTab = MainSection:Tab({ Title = "Localplayers", Icon = "rocket" })
+    serverTab = MainSection:Tab({ Title = "server", Icon = "server" })
+    MiscTab = MainSection:Tab({ Title = "Misc", Icon = "layout-grid" })
+    Window:Divider()
+    ConfigTab = Window:Tab({ Title = "setting", Icon = "settings" })
+end)
+if not okTabs then
+    warn("[DEKHOI] สร้างแท็บไม่ได้: " .. tostring(errTabs))
+    return
+end
+
+--------------------------------------------------------------------
+-- CONFIG (ConfigManager + Register element)
+-- บรรทัด CreateConfig ในภาพถูกตัดขอบจอ ใช้รูปแบบจากเอกสาร WindUI
+-- ถ้ารุ่นที่โหลดมาชื่อต่าง ปุ่ม Save/Load จะแจ้งเตือนแทนที่จะพัง
+--------------------------------------------------------------------
+local myConfig
+safe("ConfigManager", function()
+    local cm = Window.ConfigManager
+    if cm then myConfig = cm:CreateConfig("config") end
+end)
+
+local function register(flag, element)
+    if myConfig and element then
+        safe("Register " .. flag, function() myConfig:Register(flag, element) end)
+    end
+end
+
+--------------------------------------------------------------------
+-- INFO
+--------------------------------------------------------------------
+local function copyLink(name, url)
+    if not url or url == "" then return notify(name, "ยังไม่ได้ใส่ลิงก์") end
+    local clip = setclipboard or toclipboard
+    if typeof(clip) ~= "function" then return notify(name, url) end
+    notify(name, pcall(clip, url) and "คัดลอกลิงก์แล้ว" or "คัดลอกไม่ได้")
+end
+
+safe("InfoTab", function()
+    infoTab:Button({
+        Title = '<font color="#5865F2">Discord</font>',
+        Icon = "message-circle",
+        Callback = function() copyLink("Discord", "https://discord.gg/6nYtsQgpM2") end,
+    })
+    infoTab:Button({
+        Title = '<font color="#000000">TikTok</font>',
+        Icon = "music",
+        Callback = function() copyLink("TikTok", "tiktok.com/@gxlfmhenmht") end,
+    })
+end)
+
+--------------------------------------------------------------------
+-- SETTINGS (ค่าที่ ESP อ่าน อัปเดตจาก callback ของ element)
+--------------------------------------------------------------------
+local Settings = {
+    EspName = false,
+    EspHealth = false,
+    EspItems = false,
+    EspHighlight = false,
+    Theme = "Violet",
+}
+
+--------------------------------------------------------------------
+-- FPS BOOST (clay mode, ไม่มีคืนค่า)
+--------------------------------------------------------------------
+local PART_CLASSES = { Part = true, MeshPart = true, UnionOperation = true, WedgePart = true, CornerWedgePart = true, TrussPart = true }
+local EFFECT_CLASSES = { ParticleEmitter = true, Trail = true, Smoke = true, Fire = true, Sparkles = true, Beam = true }
+local POST_CLASSES = { BloomEffect = true, BlurEffect = true, SunRaysEffect = true, ColorCorrectionEffect = true, DepthOfFieldEffect = true }
+local TEXTURE_CLASSES = { Decal = true, Texture = true, SurfaceAppearance = true }
+local CLOTHING_CLASSES = { Shirt = true, Pants = true, ShirtGraphic = true, CharacterMesh = true }
+
+local boosted = false
+
+local function optimize(inst)
+    local class = inst.ClassName
+    pcall(function()
+        if PART_CLASSES[class] then
+            inst.Material = Enum.Material.SmoothPlastic
+            inst.Reflectance = 0
+            inst.CastShadow = false
+            if class == "MeshPart" then inst.TextureID = "" end
+        elseif class == "SpecialMesh" then
+            inst.TextureId = ""
+        elseif TEXTURE_CLASSES[class] or CLOTHING_CLASSES[class] then
+            inst:Destroy()
+        elseif EFFECT_CLASSES[class] or POST_CLASSES[class] then
+            inst.Enabled = false
+        end
+    end)
+end
+
+local function applyFpsBoost()
+    if boosted then return end
+    boosted = true
+
+    Lighting.GlobalShadows = false
+    Lighting.FogEnd = 9e9
+
+    local terrain = Workspace:FindFirstChildOfClass("Terrain")
+    if terrain then -- จุดที่เดิมเขียนผิด (ขาด then) ทำให้ทั้งสคริปต์คอมไพล์ไม่ผ่าน
+        terrain.WaterWaveSize = 0
+        terrain.WaterWaveSpeed = 0
+        terrain.WaterReflectance = 0
+        terrain.WaterTransparency = 1
+    end
+
+    pcall(function()
+        settings().Rendering.QualityLevel = Enum.QualityLevel.Level01
+    end)
+
+    task.spawn(function()
+        local n = 0
+        for _, inst in ipairs(Workspace:GetDescendants()) do
+            optimize(inst)
+            n += 1
+            if n % 500 == 0 then task.wait() end
+        end
+        for _, inst in ipairs(Lighting:GetDescendants()) do
+            optimize(inst)
+        end
+    end)
+
+    Workspace.DescendantAdded:Connect(optimize)
+end
+
+--------------------------------------------------------------------
+-- ESP
+--------------------------------------------------------------------
+local ORANGE = Color3.fromRGB(255, 140, 0)
+local BLACK = Color3.new(0, 0, 0)
+local WHITE = Color3.new(1, 1, 1)
+local ESP_INTERVAL = 0.1 -- วินาที ยิ่งต่ำยิ่งลื่น ยิ่งสูงยิ่งเบา
+local MAX_ITEMS = 6      -- จำนวนรูปของสูงสุดต่อคน
+local ICON_SIZE = 30     -- พิกเซล
+
+local function getGuiParent()
+    local ok, ui = pcall(function() return gethui and gethui() end)
+    return (ok and ui) or CoreGui
+end
+
+local function mk(class, props, parent)
+    local i = Instance.new(class)
+    for k, v in pairs(props) do i[k] = v end
+    i.Parent = parent
+    return i
+end
+
+local Esp = {
+    Running = false,
+    Objects = {},
+    Conns = {},
+    Accum = 0,
+    Warned = false,
+}
+
+local ICON_ATTRS = { "Icon", "Image", "Thumbnail", "TextureId" }
+
+local function toolIcon(tool)
+    local id = tool.TextureId
+    if type(id) == "string" and id ~= "" then return id end
+    for _, a in ipairs(ICON_ATTRS) do
+        local v = tool:GetAttribute(a)
+        if type(v) == "string" and v ~= "" then return v end
+        if type(v) == "number" then return "rbxassetid://" .. v end
+    end
+    return ""
+end
+
+local function itemIcons(char, player)
+    local icons = {}
+    for _, c in ipairs(char:GetChildren()) do
+        if c:IsA("Tool") then icons[#icons + 1] = toolIcon(c) end
+    end
+    local backpack = player:FindFirstChildOfClass("Backpack")
+    if backpack then
+        for _, c in ipairs(backpack:GetChildren()) do
+            if c:IsA("Tool") then icons[#icons + 1] = toolIcon(c) end
+        end
+    end
+    return icons
+end
+
+local function espDestroy(obj)
+    if obj.Highlight then obj.Highlight:Destroy() end
+    if obj.Gui then obj.Gui:Destroy() end
+    obj.Highlight, obj.Gui, obj.NameLabel, obj.Track, obj.Fill, obj.Row, obj.Slots = nil, nil, nil, nil, nil, nil, nil
+    obj.Char, obj.Adornee = nil, nil
+end
+
+local function espClear(player)
+    local obj = Esp.Objects[player]
+    if not obj then return end
+    Esp.Objects[player] = nil
+    espDestroy(obj)
+end
+
+local function getAdornee(char)
+    return char:FindFirstChild("HumanoidRootPart")
+        or char:FindFirstChild("Head")
+        or char.PrimaryPart
+        or char:FindFirstChildWhichIsA("BasePart")
+end
+
+local function espBuild(obj, player, char, adornee)
+    obj.Char, obj.Adornee = char, adornee
+
+    obj.Highlight = mk("Highlight", {
+        Adornee = char,
+        FillColor = ORANGE,
+        FillTransparency = 0,
+        OutlineColor = WHITE,
+        OutlineTransparency = 0,
+        DepthMode = Enum.HighlightDepthMode.AlwaysOnTop,
+        Enabled = false,
+    }, getGuiParent())
+
+    local gui = mk("BillboardGui", {
+        Adornee = adornee,
+        AlwaysOnTop = true,
+        Size = UDim2.fromOffset(240, 100),
+        StudsOffset = Vector3.new(0, 3.2, 0),
+        ResetOnSpawn = false,
+    }, getGuiParent())
+
+    local nameLabel = mk("TextLabel", {
+        BackgroundTransparency = 1,
+        AnchorPoint = Vector2.new(0.5, 1),
+        Position = UDim2.new(0.5, 0, 0.5, 0),
+        Size = UDim2.new(1, 0, 0, 14),
+        Font = Enum.Font.GothamBold,
+        TextSize = 13,
+        TextColor3 = WHITE,
+        TextStrokeTransparency = 0.4,
+        Text = player.DisplayName,
+    }, gui)
+
+    local stack = mk("Frame", {
+        BackgroundTransparency = 1,
+        AnchorPoint = Vector2.new(0.5, 0),
+        Position = UDim2.new(0.5, 0, 0.5, 0),
+        Size = UDim2.new(1, 0, 0, ICON_SIZE + 10),
+    }, gui)
+
+    mk("UIListLayout", {
+        FillDirection = Enum.FillDirection.Vertical,
+        HorizontalAlignment = Enum.HorizontalAlignment.Center,
+        SortOrder = Enum.SortOrder.LayoutOrder,
+        Padding = UDim.new(0, 2),
+    }, stack)
+
+    local track = mk("Frame", {
+        LayoutOrder = 0,
+        BackgroundColor3 = BLACK,
+        BackgroundTransparency = 0.5,
+        BorderSizePixel = 0,
+        Size = UDim2.fromOffset(100, 6),
+    }, stack)
+    local fill = mk("Frame", {
+        BackgroundColor3 = Color3.fromHSV(0.33, 0.45, 1),
+        BorderSizePixel = 0,
+        Size = UDim2.fromScale(1, 1),
+    }, track)
+
+    local row = mk("Frame", {
+        LayoutOrder = 1,
+        BackgroundTransparency = 1,
+        Size = UDim2.new(1, 0, 0, ICON_SIZE),
+    }, stack)
+    mk("UIListLayout", {
+        FillDirection = Enum.FillDirection.Horizontal,
+        HorizontalAlignment = Enum.HorizontalAlignment.Center,
+        VerticalAlignment = Enum.VerticalAlignment.Center,
+        SortOrder = Enum.SortOrder.LayoutOrder,
+        Padding = UDim.new(0, 3),
+    }, row)
+
+    local slots = {}
+    for i = 1, MAX_ITEMS do
+        slots[i] = mk("ImageLabel", {
+            LayoutOrder = i,
+            Visible = false,
+            BackgroundColor3 = BLACK,
+            BackgroundTransparency = 0.5,
+            BorderSizePixel = 0,
+            Size = UDim2.fromOffset(ICON_SIZE, ICON_SIZE),
+            ScaleType = Enum.ScaleType.Fit,
+            Image = "",
+        }, row)
+    end
+
+    obj.Gui, obj.NameLabel, obj.Track, obj.Fill, obj.Row, obj.Slots = gui, nameLabel, track, fill, row, slots
+end
+
+local function espUpdate()
+    local showName, showHealth = Settings.EspName, Settings.EspHealth
+    local showItems, showHl = Settings.EspItems, Settings.EspHighlight
+
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer then
+            local obj = Esp.Objects[player]
+            if not obj then
+                obj = {}
+                Esp.Objects[player] = obj
+            end
+
+            local char = player.Character
+            local hum = char and char:FindFirstChildOfClass("Humanoid")
+
+            if not char or not hum then
+                if obj.Gui then espDestroy(obj) end
+            else
+                if obj.Char ~= char
+                    or not obj.Gui or not obj.Gui.Parent
+                    or not obj.Adornee or not obj.Adornee:IsDescendantOf(char) then
+                    espDestroy(obj)
+                    local adornee = getAdornee(char)
+                    if adornee then espBuild(obj, player, char, adornee) end
+                end
+
+                if obj.Gui then
+                    obj.Highlight.Enabled = showHl
+                    obj.Gui.Enabled = showName or showHealth or showItems
+                    obj.NameLabel.Visible = showName
+                    obj.Track.Visible = showHealth
+                    obj.Row.Visible = showItems
+
+                    if showHealth then
+                        if hum.Health <= 0 then
+                            obj.Fill.Size = UDim2.fromScale(1, 1)
+                            obj.Fill.BackgroundColor3 = BLACK
+                        else
+                            local ratio = math.clamp(hum.Health / math.max(hum.MaxHealth, 1), 0, 1)
+                            obj.Fill.Size = UDim2.fromScale(ratio, 1)
+                            obj.Fill.BackgroundColor3 = Color3.fromHSV(ratio * 0.33, 0.45, 1)
+                        end
+                    end
+
+                    if showItems then
+                        local icons = itemIcons(char, player)
+                        for i, slot in ipairs(obj.Slots) do
+                            local img = icons[i]
+                            if img ~= nil then
+                                if slot.Image ~= img then slot.Image = img end
+                                slot.Visible = true
+                            else
+                                slot.Visible = false
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+end
+
+function Esp:Start()
+    if self.Running then return end
+    self.Running = true
+    self.Accum = ESP_INTERVAL
+    self.Conns.Removing = Players.PlayerRemoving:Connect(espClear)
+    self.Conns.Loop = RunService.Heartbeat:Connect(function(dt)
+        self.Accum = self.Accum + dt
+        if self.Accum >= ESP_INTERVAL then
+            self.Accum = 0
+            local ok, err = pcall(espUpdate)
+            if not ok and not self.Warned then
+                self.Warned = true
+                warn("[DEKHOI][ESP] " .. tostring(err))
+            end
+        end
+    end)
+end
+
+function Esp:Stop()
+    self.Running = false
+    for _, c in pairs(self.Conns) do c:Disconnect() end
+    self.Conns = {}
+    local list = {}
+    for player in pairs(self.Objects) do list[#list + 1] = player end
+    for _, player in ipairs(list) do espClear(player) end
+end
+
+function Esp:Refresh()
+    local any = Settings.EspName or Settings.EspHealth or Settings.EspItems or Settings.EspHighlight
+    if any then self:Start() else self:Stop() end
+end
+
+--------------------------------------------------------------------
+-- MISC TAB UI
+--------------------------------------------------------------------
+local fishSetEnabled -- ถูกกำหนดค่าโดยโมดูล Auto Fish ด้านล่างเมื่อเริ่มสำเร็จ
+local fishToggle
+
+safe("Misc UI", function()
+    MiscTab:Section({ Title = "Auto Fish" })
+
+    fishToggle = MiscTab:Toggle({
+        Title = "Auto Fish",
+        Icon = "fish",
+        Type = "Checkbox",
+        Value = false,
+        Callback = function(state)
+            if not fishSetEnabled then
+                if state then
+                    notify("Auto Fish", "ยังไม่พร้อม (ไม่เจอ XXSpin หรือ executor ไม่รองรับ)")
+                    pcall(function() fishToggle:Set(false) end)
+                end
+                return
+            end
+            fishSetEnabled(state)
+        end,
+    })
+
+    MiscTab:Section({ Title = "FPS" })
+
+    MiscTab:Button({
+        Title = "FPS Boost",
+        Icon = "zap",
+        Callback = function() safe("FPS Boost", applyFpsBoost) end,
+    })
+
+    MiscTab:Section({ Title = "ESP" })
+
+    local function espToggle(flag, title, icon)
+        local el = MiscTab:Toggle({
+            Title = title,
+            Icon = icon,
+            Type = "Checkbox",
+            Value = Settings[flag],
+            Callback = function(state)
+                Settings[flag] = state
+                Esp:Refresh()
+            end,
+        })
+        register(flag, el)
+        return el
+    end
+
+    espToggle("EspName", "ESP ชื่อ", "user")
+    espToggle("EspHealth", "ESP เลือด", "heart")
+    espToggle("EspItems", "ESP ของ", "package")
+    espToggle("EspHighlight", "ESP ไฮไลท์", "sparkles")
+end)
+
+--------------------------------------------------------------------
+-- LOGGER (ติดตั้งตัวดักตอนเปิด REC ครั้งแรกเท่านั้น)
+--------------------------------------------------------------------
+safe("Logger", function()
+    local buffer, recording, lastSeen = {}, false, {}
+    local MAX_LINES = 120
+    local hooksInstalled = false
+    local cc = checkcaller or function() return false end
+
+    local RAY = {
+        Raycast = true, FindPartOnRay = true, FindPartOnRayWithIgnoreList = true,
+        FindPartOnRayWithWhitelist = true, ViewportPointToRay = true, ScreenPointToRay = true,
+    }
+
+    local function fmt(v, depth)
+        depth = depth or 0
+        local t = typeof(v)
+        if t == "Vector3" then
+            return string.format("Vector3(%.3f, %.3f, %.3f)", v.X, v.Y, v.Z)
+        elseif t == "CFrame" then
+            local p, l = v.Position, v.LookVector
+            return string.format("CFrame(pos=%.2f,%.2f,%.2f look=%.3f,%.3f,%.3f)", p.X, p.Y, p.Z, l.X, l.Y, l.Z)
+        elseif t == "Instance" then
+            return v:GetFullName()
+        elseif t == "RaycastParams" then
+            return "RaycastParams(" .. tostring(v.FilterType) .. ", n=" .. #v.FilterDescendantsInstances .. ")"
+        elseif t == "table" then
+            if depth >= 2 then return "{...}" end
+            local parts, n = {}, 0
+            for k, val in pairs(v) do
+                n += 1
+                if n > 12 then parts[#parts + 1] = "..." break end
+                parts[#parts + 1] = tostring(k) .. "=" .. fmt(val, depth + 1)
+            end
+            return "{" .. table.concat(parts, ", ") .. "}"
+        end
+        return t .. ":" .. tostring(v)
+    end
+
+    local function push(line)
+        buffer[#buffer + 1] = string.format("[%.2f] %s", os.clock(), line)
+        if #buffer > MAX_LINES then table.remove(buffer, 1) end
+    end
+
+    local function who()
+        local ok, s = pcall(getcallingscript)
+        if ok and s then return s:GetFullName() end
+        return "?"
+    end
+
+    local function log(kind, target, ...)
+        pcall(function()
+            local name = typeof(target) == "Instance" and target:GetFullName() or tostring(target)
+            local src = who()
+            local key = kind .. name .. src
+            local gap = name:find("XXCamFeed", 1, true) and 5 or 0.15
+            local now = os.clock()
+            if lastSeen[key] and now - lastSeen[key] < gap then return end
+            lastSeen[key] = now
+
+            local args = table.pack(...)
+            local out = {}
+            for i = 1, args.n do out[i] = fmt(args[i]) end
+            push(kind .. " " .. name .. " <" .. src .. "> " .. table.concat(out, " | "))
+        end)
+    end
+
+    local function installHooks()
+        if hooksInstalled then return end
+        hooksInstalled = true
+
+        local r1 = { pcall(function()
+            local old
+            old = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
+                local m = getnamecallmethod()
+                if recording and not cc() then
+                    if RAY[m] then
+                        log(m, "workspace-ray", ...)
+                    elseif (m == "FireServer" or m == "InvokeServer") and typeof(self) == "Instance" then
+                        log(m, self, ...)
+                    end
+                end
+                return old(self, ...)
+            end))
+        end) }
+
+        local r2 = { pcall(function()
+            local re, rf = Instance.new("RemoteEvent"), Instance.new("RemoteFunction")
+            local oF; oF = hookfunction(re.FireServer, newcclosure(function(self, ...)
+                if recording and not cc() then log("FireServer*", self, ...) end
+                return oF(self, ...)
+            end))
+            local oI; oI = hookfunction(rf.InvokeServer, newcclosure(function(self, ...)
+                if recording and not cc() then log("InvokeServer*", self, ...) end
+                return oI(self, ...)
+            end))
+        end) }
+
+        warn("[LOGGER] namecall:", r1[1], r1[2], "| direct:", r2[1], r2[2])
+        notify("Logger", (r1[1] and r2[1]) and "ติดตั้งตัวดักแล้ว" or "ตัวดักติดไม่ครบ ดูข้อความใน F9")
+    end
+
+    MiscTab:Section({ Title = "Logger" })
+
+    MiscTab:Toggle({
+        Title = "REC",
+        Icon = "circle-dot",
+        Type = "Checkbox",
+        Value = false,
+        Callback = function(state)
+            recording = state
+            if state then installHooks() end
+        end,
+    })
+
+    MiscTab:Button({
+        Title = "COPY",
+        Icon = "copy",
+        Callback = function()
+            if #buffer == 0 then
+                notify("Logger", "ยังไม่มีข้อมูล")
+                return
+            end
+            local text = table.concat(buffer, "\n")
+            local clip = setclipboard or toclipboard
+            if typeof(clip) == "function" and pcall(clip, text) then
+                notify("Logger", "คัดลอก " .. #buffer .. " บรรทัดแล้ว")
+            else
+                warn(text)
+                notify("Logger", "คัดลอกไม่ได้ พิมพ์ลง F9 แทน")
+            end
+        end,
+    })
+
+    MiscTab:Button({
+        Title = "CLEAR",
+        Icon = "trash-2",
+        Callback = function()
+            buffer, lastSeen = {}, {}
+            notify("Logger", "ล้างแล้ว")
+        end,
+    })
+end)
+
+--------------------------------------------------------------------
+-- SETTING TAB
+--------------------------------------------------------------------
+safe("Config UI", function()
+    ConfigTab:Section({ Title = "Config" })
+
+    local themeNames = {}
+    local okT, themes = pcall(function() return WindUI:GetThemes() end)
+    if okT and type(themes) == "table" then
+        for name in pairs(themes) do themeNames[#themeNames + 1] = name end
+        table.sort(themeNames)
+    end
+    if #themeNames == 0 then
+        themeNames = { "Dark", "Light", "Rose", "Plant", "Red", "Indigo", "Sky", "Violet", "Amber" }
+    end
+
+    local themeDropdown = ConfigTab:Dropdown({
+        Title = "Theme",
+        Icon = "palette",
+        Values = themeNames,
+        Value = Settings.Theme,
+        Callback = function(option)
+            local name = type(option) == "table" and (option.Title or option[1]) or option
+            if type(name) ~= "string" then return end
+            Settings.Theme = name
+            pcall(function() WindUI:SetTheme(name) end)
+        end,
+    })
+    register("Theme", themeDropdown)
+
+    ConfigTab:Button({
+        Title = "Save",
+        Icon = "save",
+        Callback = function()
+            if not myConfig then
+                notify("Config", "ConfigManager ใช้ไม่ได้ในรุ่น WindUI นี้")
+                return
+            end
+            local ok, err = pcall(function() myConfig:Save() end)
+            notify("Config", ok and "บันทึกแล้ว" or ("บันทึกไม่ได้: " .. tostring(err)))
+        end,
+    })
+
+    ConfigTab:Button({
+        Title = "Load",
+        Icon = "folder-open",
+        Callback = function()
+            if not myConfig then
+                notify("Config", "ConfigManager ใช้ไม่ได้ในรุ่น WindUI นี้")
+                return
+            end
+            local ok, err = pcall(function() myConfig:Load() end)
+            Esp:Refresh()
+            notify("Config", ok and "โหลดแล้ว" or ("โหลดไม่ได้: " .. tostring(err)))
+        end,
+    })
+end)
+
+-- โหลดค่าที่เซฟไว้ตอนเริ่ม (เงียบ ๆ ถ้ายังไม่มีไฟล์)
+if myConfig then
+    safe("AutoLoad", function() myConfig:Load() end)
+end
+Esp:Refresh()
+
+--------------------------------------------------------------------
+-- AUTO FISH MODULE
+-- ห่อด้วย task.spawn ถ้าพังหรือเกมไม่มี XXSpin ส่วนอื่นยังทำงานต่อ
+-- ตัว Toggle อยู่ข้างบนแล้ว โมดูลนี้แค่กำหนด fishSetEnabled เมื่อพร้อม
+--------------------------------------------------------------------
+task.spawn(function()
+    local ok, err = pcall(function()
+        local RS = game:GetService("ReplicatedStorage")
+        local VIM = game:GetService("VirtualInputManager")
+        local GuiService = game:GetService("GuiService")
+        local LP = Players.LocalPlayer
+        local PlayerGui = LP:WaitForChild("PlayerGui")
+
+        if typeof(hookmetamethod) ~= "function" or typeof(newcclosure) ~= "function"
+            or typeof(checkcaller) ~= "function" or typeof(getnamecallmethod) ~= "function" then
+            notify("Auto Fish", "executor ไม่รองรับ hookmetamethod")
+            return
+        end
+
+        local XX = RS:WaitForChild("XXSpin", 10)
+        local Action = XX and XX:WaitForChild("FishingAction", 10)
+        local Evt = XX and XX:WaitForChild("FishingEvent", 10)
+        local netModule = XX and XX:WaitForChild("XXNet", 10)
+        if not (XX and Action and Evt and netModule) then
+            notify("Auto Fish", "ไม่เจอ XXSpin ในเกมนี้")
+            return
+        end
+
+        local okNet, XXNet = pcall(require, netModule)
+        if not okNet or type(XXNet) ~= "table" or typeof(XXNet.token) ~= "function" then
+            notify("Auto Fish", "require XXNet ไม่ได้: " .. tostring(XXNet))
+            return
+        end
+
+        -- กัน hook/handler ซ้อนถ้ารันสคริปต์ซ้ำ
+        local env = (typeof(getgenv) == "function" and getgenv()) or _G
+        env.FishGen = (env.FishGen or 0) + 1
+        local GEN = env.FishGen
+        local function alive() return env.FishGen == GEN end
+
+        local MOVE_LIMIT = 6 -- ขยับเกินเท่านี้ = เปลี่ยนจุด ทิ้งคำสั่งโยนเก่า
+        local MAX_MISS = 3   -- โยนแล้วไม่มีปลากินติดกันกี่รอบถึงทิ้งคำสั่งเก่า
+
+        local S = { On = false, Fails = 0 }
+        local rng = Random.new()
+        local function rand(a, b) return a + rng:NextNumber() * (b - a) end
+
+        local current, currentSince = nil, 0
+        local gotBite, running = false, false
+        local castSteps, castPos = nil, nil
+        local baseline, hidden = {}, {}
+
+        local function dump(v)
+            if type(v) == "table" then
+                local t = {}
+                for k, x in pairs(v) do t[#t + 1] = tostring(k) .. "=" .. tostring(x) end
+                return "{" .. table.concat(t, ", ") .. "}"
+            end
+            return typeof(v) .. ":" .. tostring(v)
+        end
+        local function packStr(r)
+            local out = {}
+            for i = 1, (r.n or #r) do out[i] = dump(r[i]) end
+            return table.concat(out, ", ")
+        end
+        local function call(...)
+            return table.pack(pcall(Action.InvokeServer, Action, XXNet.token(), ...))
+        end
+        local function getHrp()
+            local c = LP.Character
+            return c and c:FindFirstChild("HumanoidRootPart")
+        end
+
+        -- ---------- ปุ่ม CAST ของเกม ----------
+        local function findCastButton()
+            for _, d in ipairs(PlayerGui:GetDescendants()) do
+                if (d:IsA("TextLabel") or d:IsA("TextButton")) and string.upper(d.Text) == "CAST" and d.Visible then
+                    local node = d
+                    while node and node ~= PlayerGui do
+                        if node:IsA("GuiButton") then return node end
+                        node = node.Parent
+                    end
+                    return d
+                end
+            end
+        end
+
+        local function tapGui(obj)
+            local pos, size = obj.AbsolutePosition, obj.AbsoluteSize
+            local inset = GuiService:GetGuiInset()
+            local x = pos.X + size.X / 2
+            local y = pos.Y + size.Y / 2 + inset.Y
+            pcall(function()
+                VIM:SendMouseButtonEvent(x, y, 0, true, game, 0)
+                task.wait(0.08)
+                VIM:SendMouseButtonEvent(x, y, 0, false, game, 0)
+            end)
+        end
+
+        -- ---------- ซ่อนมินิเกม (จำสิ่งที่ซ่อน คืนค่าได้) ----------
+        local function visibleSet()
+            local set = {}
+            for _, d in ipairs(PlayerGui:GetDescendants()) do
+                if (d:IsA("GuiObject") and d.Visible) or (d:IsA("ScreenGui") and d.Enabled) then
+                    set[d] = true
+                end
+            end
+            return set
+        end
+
+        local function hideNew()
+            local castBtn = findCastButton()
+            for _, d in ipairs(PlayerGui:GetDescendants()) do
+                if not baseline[d] then
+                    local isCast = castBtn and (d == castBtn or castBtn:IsDescendantOf(d) or d:IsDescendantOf(castBtn))
+                    local parentNew = d.Parent and d.Parent ~= PlayerGui and not baseline[d.Parent]
+                        and (d.Parent:IsA("GuiObject") or d.Parent:IsA("ScreenGui"))
+                    if not isCast and not parentNew then
+                        if d:IsA("ScreenGui") and d.Enabled then
+                            hidden[d] = "Enabled"
+                            d.Enabled = false
+                        elseif d:IsA("GuiObject") and d.Visible then
+                            hidden[d] = "Visible"
+                            d.Visible = false
+                        end
+                    end
+                end
+            end
+        end
+
+        local function restoreHidden()
+            for d, prop in pairs(hidden) do
+                if d and d.Parent then pcall(function() d[prop] = true end) end
+            end
+            table.clear(hidden)
+        end
+
+        task.spawn(function() -- จำหน้าจอปกติไว้เป็นฐาน ตอนไม่มีมินิเกม
+            while alive() do
+                if S.On and not current and not gotBite then baseline = visibleSet() end
+                task.wait(3)
+            end
+        end)
+
+        -- ---------- จับคำสั่งโยน (เฉพาะตอนเปิด) ----------
+        local oldNC
+        local okHook, hookErr = pcall(function()
+            oldNC = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
+                if alive() and S.On and self == Action and not checkcaller() then
+                    local m = getnamecallmethod()
+                    if m == "InvokeServer" or m == "FireServer" then
+                        local a = table.pack(...)
+                        local act = a[2]
+                        if act ~= "reel_step" and act ~= "finish" then
+                            castSteps = { m = m, args = table.pack(table.unpack(a, 2, a.n)) }
+                            local hrp = getHrp()
+                            castPos = hrp and hrp.Position or nil
+                            print("[Fish] จับคำสั่งโยนได้:", m, packStr(castSteps.args))
+                            task.defer(notify, "Auto Fish", "จับคำสั่งโยนที่จุดนี้แล้ว")
+                        end
+                    end
+                end
+                return oldNC(self, ...)
+            end))
+        end)
+        if not okHook then
+            notify("Auto Fish", "ติดตั้ง hook ไม่ได้: " .. tostring(hookErr))
+            return
+        end
+
+        local function forgetCast(why)
+            if castSteps then print("[Fish] ทิ้งคำสั่งโยนเก่า:", why) end
+            castSteps, castPos = nil, nil
+        end
+
+        -- ---------- เบ็ด ----------
+        local function heldTool()
+            local c = LP.Character
+            if not c then return nil end
+            for _, t in ipairs(c:GetChildren()) do
+                if t:IsA("Tool") and not string.find(string.lower(t.Name), "fist", 1, true) then
+                    return t
+                end
+            end
+        end
+
+        local function getRod()
+            local t = heldTool()
+            if t then return t end
+            local bp = LP:FindFirstChildOfClass("Backpack")
+            local hum = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid")
+            if bp and hum then
+                for _, c in ipairs(bp:GetChildren()) do
+                    if c:IsA("Tool") and string.find(string.lower(c.Name), "rod", 1, true) then
+                        pcall(hum.EquipTool, hum, c)
+                        task.wait(0.5)
+                        return heldTool() or c
+                    end
+                end
+            end
+            return nil
+        end
+
+        -- ---------- โยน ----------
+        local function doCast()
+            local r = table.pack(pcall(Action[castSteps.m], Action, XXNet.token(),
+                table.unpack(castSteps.args, 1, castSteps.args.n)))
+            print("[Fish] cast ->", packStr(r))
+            return r[1]
+        end
+
+        local function gameCast(rod)
+            local btn = findCastButton()
+            if btn then
+                print("[Fish] กดปุ่ม CAST:", btn:GetFullName())
+                if typeof(firesignal) == "function" and btn:IsA("GuiButton") then
+                    pcall(firesignal, btn.Activated)
+                    pcall(firesignal, btn.MouseButton1Click)
+                    task.wait(0.5)
+                end
+                if not castSteps then tapGui(btn) end
+            else
+                print("[Fish] ไม่เจอปุ่ม CAST ใน PlayerGui")
+                pcall(function() rod:Activate() end)
+            end
+            task.wait(1)
+        end
+
+        -- ---------- มินิเกม แล้วซ่อน UI ----------
+        local function runJob(job, steps)
+            task.wait(rand(0.35, 0.5))
+            for n = 2, steps do
+                if job.aborted or not S.On then return end
+                local r = call("reel_step", nil, n)
+                if not r[1] then
+                    S.Fails += 1
+                    print("[Fish] reel_step error:", tostring(r[2]))
+                    return
+                end
+                task.wait(rand(0.26, 0.38))
+            end
+
+            if job.aborted or not S.On then return end
+            task.wait(rand(0.9, 1.2))
+            if job.aborted or not S.On then return end
+
+            job.finishing = true
+            local r = call("finish", nil, true, job.id)
+            print("[Fish] finish ->", packStr(r))
+
+            if r[1] and r[2] ~= false then S.Fails = 0 else S.Fails += 1 end
+            if S.Fails >= 3 then
+                S.On = false
+                if fishToggle then pcall(function() fishToggle:Set(false) end) end
+                task.defer(restoreHidden)
+                notify("Auto Fish", "finish พังติดกัน 3 รอบ หยุดแล้ว")
+            end
+        end
+
+        Evt.OnClientEvent:Connect(function(kind, id, a, b)
+            if not alive() then return end
+            if kind == "bite" then
+                print("[Fish] bite:", tostring(id), tostring(a), tostring(b))
+                gotBite = true
+                if not S.On then return end
+                if current and os.clock() - currentSince > 25 then current = nil end
+                if current then return end
+                local job = { id = id, aborted = false, finishing = false }
+                current, currentSince = job, os.clock()
+                task.spawn(function()
+                    local okJ, errJ = pcall(runJob, job, tonumber(b) or 6)
+                    if not okJ then warn("[Fish] job error:", errJ) end
+                    if S.On then
+                        task.wait(1.2)
+                        if S.On then hideNew() end
+                        task.wait(1.5)
+                        if S.On then hideNew() end
+                        baseline = visibleSet()
+                    end
+                    current = nil
+                end)
+            elseif kind == "cancelled" then
+                if current and current.id == id and not current.finishing then
+                    current.aborted = true
+                end
+            else
+                print("[Fish] event:", tostring(kind), dump(id), dump(a), dump(b))
+            end
+        end)
+
+        -- ---------- วนโยน ----------
+        local function loop()
+            if running then return end
+            running = true
+            local missed = 0
+            while S.On and alive() do
+                if current then
+                    task.wait(0.3)
+                else
+                    local rod = getRod()
+                    if not rod then
+                        notify("Auto Fish", "ไม่เจอเบ็ด ถือเบ็ดก่อน")
+                        task.wait(3)
+                    else
+                        local hrp = getHrp()
+                        if castSteps and castPos and hrp and (hrp.Position - castPos).Magnitude > MOVE_LIMIT then
+                            forgetCast("ย้ายจุด")
+                            missed = 0
+                        end
+
+                        task.wait(0.4)
+                        baseline = visibleSet()
+                        gotBite = false
+                        if castSteps then doCast() else gameCast(rod) end
+
+                        local t = os.clock()
+                        while S.On and not gotBite and os.clock() - t < 25 do task.wait(0.25) end
+                        local t2 = os.clock()
+                        while S.On and current and os.clock() - t2 < 30 do task.wait(0.25) end
+
+                        if gotBite then
+                            missed = 0
+                        else
+                            missed += 1
+                            if missed >= MAX_MISS then
+                                forgetCast("ไม่มีปลากินติดกัน " .. missed .. " รอบ")
+                                missed = 0
+                                notify("Auto Fish", "ไม่มีปลากิน ให้เกมโยนใหม่ที่จุดนี้")
+                            end
+                        end
+                        task.wait(rand(2, 3.5))
+                    end
+                end
+            end
+            running = false
+        end
+
+        fishSetEnabled = function(s)
+            S.On = s
+            if s then
+                S.Fails = 0
+                baseline = visibleSet()
+                task.spawn(function()
+                    local okL, errL = pcall(loop)
+                    if not okL then
+                        running = false
+                        warn("[Fish] loop error:", errL)
+                    end
+                end)
+            else
+                task.spawn(function()
+                    current = nil
+                    task.wait(0.3)
+                    restoreHidden()
+                    forgetCast("ปิดฟังก์ชัน")
+                end)
+            end
+        end
+    end)
+    if not ok then
+        warn("[DEKHOI][AutoFish] " .. tostring(err))
+    end
+end)
