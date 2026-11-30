@@ -638,7 +638,7 @@ end
 getgenv().MiscTab = MiscTab
 
 --------------------------------------------------------------------
--- ESP (ชื่อ / เลือด / ระยะ / โครงกระดูก / ของ-เป็นรูป) -> แท็บ Misc
+-- ESP (ชื่อ / เลือด / ระยะ / โครงกระดูก / ของ-วงกลม) -> แท็บ Misc
 --------------------------------------------------------------------
 do
     local Players = game:GetService("Players")
@@ -656,8 +656,8 @@ do
         MaxBarHeight = 90,
         BarWidth = 3,
         MaxItems = 3,
-        CardW = 20,
-        CardH = 26,
+        CardW = 18,
+        CardH = 18,
     }
 
     local env = (typeof(getgenv) == "function" and getgenv()) or _G
@@ -688,14 +688,106 @@ do
     }
 
     local RARITY_COLORS = {
-        common    = Color3.fromRGB(120, 120, 120),
-        uncommon  = Color3.fromRGB(60, 150, 70),
-        rare      = Color3.fromRGB(50, 100, 200),
-        epic      = Color3.fromRGB(150, 60, 220),
-        legendary = Color3.fromRGB(200, 140, 30),
-        mythic    = Color3.fromRGB(200, 50, 50),
+        common    = Color3.fromRGB(150, 150, 150),
+        uncommon  = Color3.fromRGB(60, 170, 80),
+        rare      = Color3.fromRGB(50, 110, 220),
+        epic      = Color3.fromRGB(160, 70, 230),
+        legendary = Color3.fromRGB(220, 150, 30),
+        mythic    = Color3.fromRGB(220, 50, 50),
     }
-    local UNKNOWN_BG = Color3.fromRGB(45, 45, 52)
+    local UNKNOWN_BG = Color3.fromRGB(110, 110, 110)
+
+    -- ตารางชื่อ -> ImageId จริง (ยืนยันจากของจริงในเกม ไม่พึ่งค่าที่อ่านจาก Tool ของคนอื่น เพราะเกมปลอมค่านั้น)
+    local ITEM_IMAGES = {
+        -- ปืน
+        Uzi = "rbxassetid://90298560036527",
+        P226 = "rbxassetid://121870435740930",
+        Remington = "rbxassetid://90228302596139",
+        RPG = "rbxassetid://100130798690176",
+        ["Firework Launcher"] = "rbxassetid://99280519927725",
+        M24 = "rbxassetid://77392001357113",
+        ["Hunting Rifle"] = "rbxassetid://132508095890032",
+        Glock = "rbxassetid://124650314626563",
+        Crossbow = "rbxassetid://82508110254503",
+        C9 = "rbxassetid://138119238907550",
+        Sawnoff = "rbxassetid://72844325245170",
+        Anaconda = "rbxassetid://82173679272274",
+        Draco = "rbxassetid://127482706029112",
+        ["Double Barrel"] = "rbxassetid://71632735510029",
+        M16 = "rbxassetid://71356435758626",
+        G3 = "rbxassetid://140622091922881",
+        MP5 = "rbxassetid://131421312637947",
+        Skorpion = "rbxassetid://89946915742950",
+        AUG = "rbxassetid://85610911035331",
+        AK47 = "rbxassetid://118795122403190",
+        ["Pumpkin Launcher"] = "rbxassetid://109712308224030",
+        Bizon = "rbxassetid://131343061061426",
+        P90 = "rbxassetid://133219130423205",
+        M249 = "rbxassetid://114173689186954",
+        M4A1 = "rbxassetid://134963821916649",
+        ["Titan .50"] = "rbxassetid://102805644410361",
+        ["Over Under"] = "rbxassetid://120903639865873",
+        Spitfire = "rbxassetid://82490509902692",
+        ["AKS-74U"] = "rbxassetid://98682157076308",
+
+        -- ของตกปลา / ฟาร์ม / แฮ็ก / ขุด
+        HackToolQuantum = "rbxassetid://92101186550540",
+        ["Bull Energy"] = "rbxassetid://92120615566345",
+        Bottle = "rbxassetid://139462480955915",
+        Dice = "rbxassetid://120816794952624",
+        ["Blood Bag"] = "rbxassetid://111611935967999",
+        ["Surgical Gloves"] = "rbxassetid://98219173671475",
+        ["Energy Shot"] = "rbxassetid://82182210950828",
+        Milkshake = "rbxassetid://104954156361077",
+        HackToolBasic = "rbxassetid://81576102145621",
+        Lockpick = "rbxassetid://108640513128521",
+        HackToolPro = "rbxassetid://109748523668606",
+        HackToolUltimate = "rbxassetid://89233085746124",
+        Shiesty = "rbxassetid://93819872832996",
+        PumpkinSeeds = "rbxassetid://95060246460592",
+        FishingLicense = "rbxassetid://78201158979716",
+        TomatoSeeds = "rbxassetid://130982454917456",
+        CornSeeds = "rbxassetid://79878333134757",
+        SilverSkillet = "rbxassetid://92963145773053",
+        PrawntecRegular = "rbxassetid://106381307929595",
+        RegularPot = "rbxassetid://95344123386075",
+        FishingRodRegular = "rbxassetid://128505151505107",
+        GoldenPot = "rbxassetid://114926012659218",
+        OrganicFertilizer = "rbxassetid://130249377331753",
+        GoldenTomatoSeeds = "rbxassetid://107584296326382",
+        DiamondPot = "rbxassetid://131063846403323",
+        PrawntecPro = "rbxassetid://114852048611124",
+        ["Gold Mop"] = "rbxassetid://85138152355715",
+        BronzeSkillet = "rbxassetid://83920453416579",
+        FishingRodPro = "rbxassetid://108079104339595",
+        ["Diamond Mop"] = "rbxassetid://119870097757680",
+        WormtecRegular = "rbxassetid://117341789852506",
+        WormtecPro = "rbxassetid://131234919563278",
+        GoldenSkillet = "rbxassetid://139465479053377",
+        FishingRodAdvanced = "rbxassetid://79342736791958",
+        Squidtec = "rbxassetid://80695278649088",
+        WormtecUltimate = "rbxassetid://120914608367836",
+        GoldenPumpkinSeeds = "rbxassetid://76382563073167",
+        RegularSoil = "rbxassetid://77193953354793",
+        SunflowerSeeds = "rbxassetid://134967026292788",
+        ["Bronze Mop"] = "rbxassetid://77177713960170",
+        FishingRodUltimate = "rbxassetid://78576332830123",
+        PrawntecUltimate = "rbxassetid://92970836663419",
+        WateringCan = "rbxassetid://133446652611789",
+        RegularFertilizer = "rbxassetid://105831496204785",
+        PremiumSoil = "rbxassetid://127256145087249",
+        ["Silver Mop"] = "rbxassetid://137644168081328",
+        ["Wooden Pickaxe"] = "rbxassetid://135241484982034",
+        ["Stone Pickaxe"] = "rbxassetid://129469325098961",
+        ["Emerald Pickaxe"] = "rbxassetid://104479279533683",
+        ["Diamond Pickaxe"] = "rbxassetid://105018340115341",
+        ["Iron Pickaxe"] = "rbxassetid://119958945008094",
+        AbyssTicket = "rbxassetid://107050777322636",
+        LeviathanLure = "rbxassetid://99669945752925",
+        FishingRodAbyss = "rbxassetid://78576332830123",
+        MoonveilBait = "rbxassetid://114489953876111",
+        MoonveilRod = "rbxthumb://type=Asset&id=115159140037081&w=420&h=420",
+    }
 
     local function readField(tool, key)
         local ok, v = pcall(function() return tool:GetAttribute(key) end)
@@ -711,22 +803,28 @@ do
         return v
     end
 
-    -- ยืนยันแล้ว: ปืนทุกกระบอกใน ReplicatedStorage.Items.gun มี Attribute "ImageId" ตรงตัวเอง
+    -- 1) ชื่อ Tool ตรงตาราง -> ใช้เลย
+    -- 2) ชื่อถูกบัง: ไล่ Attribute ทุกตัว หาค่าที่ตรงกับ key ในตาราง
+    -- 3) ลองดู StringValue ลูกของ Tool ด้วย
     local function findImageId(tool)
-        local ok, img = pcall(function() return tool:GetAttribute("ImageId") end)
-        if ok and type(img) == "string" and img ~= "" then return img end
-        -- สำรอง เผื่อของบางชิ้น (เช่นของตกปลา) ไม่มี Attribute นี้
-        local handle = tool:FindFirstChild("Handle")
-        local root = handle or tool
-        for _, d in ipairs(root:GetDescendants()) do
-            if d:IsA("Decal") or d:IsA("Texture") then
-                local okT, id = pcall(function() return d.Texture end)
-                if okT and type(id) == "string" and id ~= "" then return id end
-            elseif d:IsA("ImageLabel") or d:IsA("ImageButton") then
-                local okI, id = pcall(function() return d.Image end)
-                if okI and type(id) == "string" and id ~= "" then return id end
+        local direct = ITEM_IMAGES[tool.Name]
+        if direct then return direct end
+
+        local ok, attrs = pcall(function() return tool:GetAttributes() end)
+        if ok and type(attrs) == "table" then
+            for _, v in pairs(attrs) do
+                if type(v) == "string" and ITEM_IMAGES[v] then
+                    return ITEM_IMAGES[v]
+                end
             end
         end
+
+        for _, c in ipairs(tool:GetChildren()) do
+            if c:IsA("StringValue") and ITEM_IMAGES[c.Value] then
+                return ITEM_IMAGES[c.Value]
+            end
+        end
+
         return nil
     end
 
@@ -792,33 +890,38 @@ do
         return f
     end
 
+    -- การ์ดของ: วงกลมพื้นขาว ขอบสีตามความหายาก รูปถูกครอปกลมตามกรอบ
     local function itemCard()
+        local SIZE = CFG.CardW
+
         local card = Instance.new("Frame")
         card.AnchorPoint = Vector2.new(0, 0.5)
-        card.Size = UDim2.fromOffset(CFG.CardW, CFG.CardH)
-        card.BackgroundColor3 = UNKNOWN_BG
-        card.BackgroundTransparency = 0.15
+        card.Size = UDim2.fromOffset(SIZE, SIZE)
+        card.BackgroundColor3 = Color3.new(1, 1, 1)
+        card.BackgroundTransparency = 0.05
         card.BorderSizePixel = 0
         card.Visible = false
         card.Active = false
         card.Parent = gui
         local corner = Instance.new("UICorner", card)
-        corner.CornerRadius = UDim.new(0, 3)
+        corner.CornerRadius = UDim.new(1, 0)
         local stroke = Instance.new("UIStroke", card)
-        stroke.Color = Color3.new(1, 1, 1)
-        stroke.Transparency = 0.6
-        stroke.Thickness = 1
+        stroke.Color = UNKNOWN_BG
+        stroke.Thickness = 2
+        stroke.Transparency = 0
 
         local img = Instance.new("ImageLabel")
         img.BackgroundTransparency = 1
         img.AnchorPoint = Vector2.new(0.5, 0.5)
         img.Position = UDim2.fromScale(0.5, 0.5)
-        img.Size = UDim2.new(1, -4, 1, -4)
+        img.Size = UDim2.new(1, -6, 1, -6)
         img.ScaleType = Enum.ScaleType.Fit
         img.Image = ""
         img.Parent = card
+        local imgCorner = Instance.new("UICorner", img)
+        imgCorner.CornerRadius = UDim.new(1, 0)
 
-        return { card = card, img = img }
+        return { card = card, img = img, stroke = stroke }
     end
 
     local function newObj()
@@ -936,7 +1039,7 @@ do
                                 local data = items[i]
                                 if data then
                                     it.card.Visible = true
-                                    it.card.BackgroundColor3 = data.color
+                                    it.stroke.Color = data.color
                                     it.card.Position = UDim2.fromOffset(itemsX, startY + step * (i - 1))
                                     it.img.Image = data.img or ""
                                 else
@@ -999,7 +1102,7 @@ do
     MiscTab:Toggle({ Title = "ESP เลือด", Flag = "EspHealth", Value = CFG.Health, Callback = function(s) CFG.Health = s end })
     MiscTab:Toggle({ Title = "ESP ระยะ", Flag = "EspDistance", Value = CFG.Distance, Callback = function(s) CFG.Distance = s end })
     MiscTab:Toggle({ Title = "ESP โครงกระดูก", Flag = "EspSkeleton", Value = CFG.Skeleton, Callback = function(s) CFG.Skeleton = s end })
-    MiscTab:Toggle({ Title = "ESP ของ (รูป)", Flag = "EspItems", Value = CFG.Items, Callback = function(s) CFG.Items = s end })
+    MiscTab:Toggle({ Title = "ESP ของ (วงกลม)", Flag = "EspItems", Value = CFG.Items, Callback = function(s) CFG.Items = s end })
     MiscTab:Slider({
         Title = "ระยะสูงสุดที่แสดง (studs)",
         Flag = "EspMaxDist",
