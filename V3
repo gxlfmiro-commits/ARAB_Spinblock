@@ -635,42 +635,7 @@ do
     end)
 end
 
-MiscTab:Toggle({
-    Title = "Hide Name",
-    Flag = "HideNameEnabled",
-    Value = HideNameEnabled,
-    Callback = function(state)
-        HideNameEnabled = state
-        if state then
-            RemoveBillboardGui()
-        end
-    end
-})
--- อัปเดต BillboardGui ทุกเฟรม (Realtime)
-RunService.RenderStepped:Connect(function()
-    if HideNameEnabled and LocalPlayer.Character then
-        for _, gui in pairs(LocalPlayer.Character:GetDescendants()) do
-            if gui:IsA("BillboardGui") then
-                gui:Destroy()
-            end
-        end
-    end
-end)
 
--- ตรวจจับตอน Spawn ใหม่
-LocalPlayer.CharacterAdded:Connect(function(char)
-    if HideNameEnabled then
-        -- ตรวจสอบทุกตัวลูกที่ถูกสร้างใน Character ใหม่
-        char.DescendantAdded:Connect(function(desc)
-            if desc:IsA("BillboardGui") then
-                desc:Destroy()
-            end
-        end)
-        
-        -- ลบที่มีอยู่แล้วใน Character
-        RemoveBillboardGui()
-    end
-end)
 
 
 getgenv().MiscTab = MiscTab
