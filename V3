@@ -673,7 +673,7 @@ LocalPlayer.CharacterAdded:Connect(function(char)
 end)
 
 
-getgenv().MiscTab = end
+getgenv().MiscTab = MiscTab
 ------------------------------------------------------------------
 -- ESP (ชื่อ / เลือด / ระยะ / โครงกระดูก / ของ-วงกลม จากระบบ WeaponDB) -> แท็บ Misc
 --------------------------------------------------------------------
