@@ -656,8 +656,8 @@ do
         MaxBarHeight = 90,
         BarWidth = 3,
         MaxItems = 3,
-        CardW = 34,
-        CardH = 46,
+        CardW = 20,
+        CardH = 26,
     }
 
     local env = (typeof(getgenv) == "function" and getgenv()) or _G
@@ -687,7 +687,6 @@ do
         { "Torso", "Left Leg" }, { "Torso", "Right Leg" },
     }
 
-    -- สีตามระดับ: ยืนยันจากของจริงแค่ "Epic" ส่วนชื่ออื่นเป็นการเดา
     local RARITY_COLORS = {
         common    = Color3.fromRGB(120, 120, 120),
         uncommon  = Color3.fromRGB(60, 150, 70),
@@ -712,6 +711,25 @@ do
         return v
     end
 
+    -- ยืนยันแล้ว: ปืนทุกกระบอกใน ReplicatedStorage.Items.gun มี Attribute "ImageId" ตรงตัวเอง
+    local function findImageId(tool)
+        local ok, img = pcall(function() return tool:GetAttribute("ImageId") end)
+        if ok and type(img) == "string" and img ~= "" then return img end
+        -- สำรอง เผื่อของบางชิ้น (เช่นของตกปลา) ไม่มี Attribute นี้
+        local handle = tool:FindFirstChild("Handle")
+        local root = handle or tool
+        for _, d in ipairs(root:GetDescendants()) do
+            if d:IsA("Decal") or d:IsA("Texture") then
+                local okT, id = pcall(function() return d.Texture end)
+                if okT and type(id) == "string" and id ~= "" then return id end
+            elseif d:IsA("ImageLabel") or d:IsA("ImageButton") then
+                local okI, id = pcall(function() return d.Image end)
+                if okI and type(id) == "string" and id ~= "" then return id end
+            end
+        end
+        return nil
+    end
+
     local function itemRarityColor(tool)
         local v = readField(tool, "RarityName")
         if type(v) == "string" and v ~= "" then
@@ -719,27 +737,6 @@ do
             return RARITY_COLORS[key] or UNKNOWN_BG
         end
         return UNKNOWN_BG
-    end
-
-    -- หา ImageId: ไล่ descendants ของ Tool หา Decal/Texture ตัวแรกที่มี ImageId จริง
-    local IMG_CLASSES = { Decal = true, Texture = true }
-    local function findImageId(tool)
-        local handle = tool:FindFirstChild("Handle")
-        local root = handle or tool
-        for _, d in ipairs(root:GetDescendants()) do
-            if IMG_CLASSES[d.ClassName] then
-                local ok, id = pcall(function() return d.Texture or d.Image end)
-                if ok and type(id) == "string" and id ~= "" then return id end
-            end
-        end
-        -- บาง Tool เก็บไอคอนไว้ที่ตัวเอง (ImageLabel ลูก) ลองอีกชั้น
-        for _, d in ipairs(tool:GetDescendants()) do
-            if d:IsA("ImageLabel") or d:IsA("ImageButton") then
-                local ok, id = pcall(function() return d.Image end)
-                if ok and type(id) == "string" and id ~= "" then return id end
-            end
-        end
-        return nil
     end
 
     local function getItems(char, player)
@@ -795,7 +792,6 @@ do
         return f
     end
 
-    -- การ์ดไอเทม: กรอบพื้นหลังสี + รูปตรงกลางแนวตั้ง
     local function itemCard()
         local card = Instance.new("Frame")
         card.AnchorPoint = Vector2.new(0, 0.5)
@@ -806,7 +802,8 @@ do
         card.Visible = false
         card.Active = false
         card.Parent = gui
-        Instance.new("UICorner", card).CornerRadius = UDim.new(0, 4)
+        local corner = Instance.new("UICorner", card)
+        corner.CornerRadius = UDim.new(0, 3)
         local stroke = Instance.new("UIStroke", card)
         stroke.Color = Color3.new(1, 1, 1)
         stroke.Transparency = 0.6
@@ -816,7 +813,7 @@ do
         img.BackgroundTransparency = 1
         img.AnchorPoint = Vector2.new(0.5, 0.5)
         img.Position = UDim2.fromScale(0.5, 0.5)
-        img.Size = UDim2.new(1, -6, 1, -6)
+        img.Size = UDim2.new(1, -4, 1, -4)
         img.ScaleType = Enum.ScaleType.Fit
         img.Image = ""
         img.Parent = card
@@ -927,14 +924,13 @@ do
                             o.hpText.Position = UDim2.fromOffset(bx - 24, barTopY + barH / 2)
                         end
 
-                        -- ของ: การ์ดแนวตั้งเรียงขวาหลอดเลือด บนลงล่าง
                         if CFG.Items then
                             local ok, items = pcall(getItems, char, p)
                             if not ok then items = {} end
-                            local itemsX = cx + w / 2 + 10
-                            local step = CFG.CardH + 4
+                            local itemsX = cx + w / 2 + 6
+                            local step = CFG.CardH + 2
                             local totalH = step * CFG.MaxItems
-                            local startY = cx and (barTopY + barH / 2 - totalH / 2 + step / 2) or barTopY
+                            local startY = barTopY + barH / 2 - totalH / 2 + step / 2
                             for i = 1, CFG.MaxItems do
                                 local it = o.items[i]
                                 local data = items[i]
