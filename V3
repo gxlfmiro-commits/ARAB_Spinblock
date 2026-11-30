@@ -638,7 +638,7 @@ end
 getgenv().MiscTab = MiscTab
 
 --------------------------------------------------------------------
--- ESP (ชื่อ / เลือด / ระยะ / โครงกระดูก / ของ) -> แท็บ Misc
+-- ESP (ชื่อ / เลือด / ระยะ / โครงกระดูก / ของ-เป็นรูป) -> แท็บ Misc
 --------------------------------------------------------------------
 do
     local Players = game:GetService("Players")
@@ -649,13 +649,15 @@ do
     local CFG = {
         On = false, Name = true, Health = true, Distance = true, Skeleton = true, Items = true,
         MaxDist = 2000,
-        NameSize = 7,
-        DistSize = 7,
-        HpTextSize = 6,
-        ItemTextSize = 7,
-        MinBarHeight = 55,
+        NameSize = 10,
+        DistSize = 10,
+        HpTextSize = 8,
+        MinBarHeight = 18,
+        MaxBarHeight = 90,
         BarWidth = 3,
-        MaxItems = 5,
+        MaxItems = 3,
+        CardW = 34,
+        CardH = 46,
     }
 
     local env = (typeof(getgenv) == "function" and getgenv()) or _G
@@ -686,18 +688,16 @@ do
     }
 
     -- สีตามระดับ: ยืนยันจากของจริงแค่ "Epic" ส่วนชื่ออื่นเป็นการเดา
-    -- ถ้าเกมส่ง RarityName มาเป็นตัวเลขแทนข้อความ จะไม่มีสีในตารางนี้ให้ใช้ (ไม่รู้ตัวเลขแปลว่าระดับไหน)
     local RARITY_COLORS = {
-        common    = Color3.fromRGB(190, 190, 190),
-        uncommon  = Color3.fromRGB(100, 220, 100),
-        rare      = Color3.fromRGB(90, 160, 255),
-        epic      = Color3.fromRGB(200, 110, 255),
-        legendary = Color3.fromRGB(255, 190, 60),
-        mythic    = Color3.fromRGB(255, 90, 90),
+        common    = Color3.fromRGB(120, 120, 120),
+        uncommon  = Color3.fromRGB(60, 150, 70),
+        rare      = Color3.fromRGB(50, 100, 200),
+        epic      = Color3.fromRGB(150, 60, 220),
+        legendary = Color3.fromRGB(200, 140, 30),
+        mythic    = Color3.fromRGB(200, 50, 50),
     }
-    local UNKNOWN_RARITY_COLOR = Color3.fromRGB(180, 180, 180)
+    local UNKNOWN_BG = Color3.fromRGB(45, 45, 52)
 
-    -- อ่านจาก Attribute ก่อน ถ้าไม่มีลองอ่านจาก property หรือ Value ลูกของ Tool
     local function readField(tool, key)
         local ok, v = pcall(function() return tool:GetAttribute(key) end)
         if not ok then v = nil end
@@ -712,42 +712,45 @@ do
         return v
     end
 
-    -- ชื่อไอเทม: ลองหลาย Attribute ก่อน ไม่ใช้ tool.Name เป็นหลัก
-    -- เพราะ tool.Name อาจเป็นค่าที่เกมสุ่ม/บังไว้ (ยังไม่ยืนยันกลไกจริง)
-    -- ถ้าของชิ้นไหนขึ้นชื่อเป็นตัวเลขหรือไม่ตรง ให้เปิด Dex ดู field จริงแล้วบอกมา
-    local NAME_KEYS = { "ItemName", "DisplayName", "Title" }
-    local function itemName(tool)
-        for _, key in ipairs(NAME_KEYS) do
-            local v = readField(tool, key)
-            if type(v) == "string" and v ~= "" then return v end
-        end
-        -- ไม่เจอ Attribute ที่ตั้งใจไว้ ใช้ tool.Name เป็นทางสำรองสุดท้าย (อาจเป็นค่าที่ถูกบัง)
-        local ok, nm = pcall(function() return tool.Name end)
-        return (ok and type(nm) == "string" and nm) or "?"
-    end
-
-    local function itemRarity(tool)
+    local function itemRarityColor(tool)
         local v = readField(tool, "RarityName")
         if type(v) == "string" and v ~= "" then
             local key = v:lower():gsub("%s+", "")
-            return v, RARITY_COLORS[key] or UNKNOWN_RARITY_COLOR
-        elseif type(v) == "number" then
-            -- ตัวเลขที่ไม่รู้ว่าตรงกับระดับไหน แสดงไว้เฉย ๆ ไม่เดาสี
-            return "#" .. tostring(v), UNKNOWN_RARITY_COLOR
+            return RARITY_COLORS[key] or UNKNOWN_BG
         end
-        return nil, UNKNOWN_RARITY_COLOR
+        return UNKNOWN_BG
+    end
+
+    -- หา ImageId: ไล่ descendants ของ Tool หา Decal/Texture ตัวแรกที่มี ImageId จริง
+    local IMG_CLASSES = { Decal = true, Texture = true }
+    local function findImageId(tool)
+        local handle = tool:FindFirstChild("Handle")
+        local root = handle or tool
+        for _, d in ipairs(root:GetDescendants()) do
+            if IMG_CLASSES[d.ClassName] then
+                local ok, id = pcall(function() return d.Texture or d.Image end)
+                if ok and type(id) == "string" and id ~= "" then return id end
+            end
+        end
+        -- บาง Tool เก็บไอคอนไว้ที่ตัวเอง (ImageLabel ลูก) ลองอีกชั้น
+        for _, d in ipairs(tool:GetDescendants()) do
+            if d:IsA("ImageLabel") or d:IsA("ImageButton") then
+                local ok, id = pcall(function() return d.Image end)
+                if ok and type(id) == "string" and id ~= "" then return id end
+            end
+        end
+        return nil
     end
 
     local function getItems(char, player)
         local out = {}
         local function add(tool)
             if #out >= CFG.MaxItems then return end
-            local okN, name = pcall(itemName, tool)
-            local okR, rarity, color = pcall(itemRarity, tool)
+            local okI, img = pcall(findImageId, tool)
+            local okC, color = pcall(itemRarityColor, tool)
             out[#out + 1] = {
-                name = okN and name or "?",
-                rarity = (okR and rarity) or nil,
-                color = (okR and color) or UNKNOWN_RARITY_COLOR,
+                img = (okI and img) or nil,
+                color = (okC and color) or UNKNOWN_BG,
             }
         end
         for _, c in ipairs(char:GetChildren()) do
@@ -782,22 +785,6 @@ do
         return t
     end
 
-    -- ป้ายรายการของ: ชิดซ้าย (ขยายไปทางขวา) ต่างจาก label() ที่จัดกึ่งกลาง
-    local function itemLabel(size)
-        local t = Instance.new("TextLabel")
-        t.BackgroundTransparency = 1
-        t.Font = Enum.Font.Code
-        t.TextSize = size or 13
-        t.TextColor3 = Color3.new(1, 1, 1)
-        t.TextStrokeTransparency = 0.3
-        t.TextXAlignment = Enum.TextXAlignment.Left
-        t.AnchorPoint = Vector2.new(0, 0.5)
-        t.Size = UDim2.fromOffset(220, 14)
-        t.Visible = false
-        t.Parent = gui
-        return t
-    end
-
     local function frame(color)
         local f = Instance.new("Frame")
         f.BorderSizePixel = 0
@@ -806,6 +793,35 @@ do
         f.Active = false
         f.Parent = gui
         return f
+    end
+
+    -- การ์ดไอเทม: กรอบพื้นหลังสี + รูปตรงกลางแนวตั้ง
+    local function itemCard()
+        local card = Instance.new("Frame")
+        card.AnchorPoint = Vector2.new(0, 0.5)
+        card.Size = UDim2.fromOffset(CFG.CardW, CFG.CardH)
+        card.BackgroundColor3 = UNKNOWN_BG
+        card.BackgroundTransparency = 0.15
+        card.BorderSizePixel = 0
+        card.Visible = false
+        card.Active = false
+        card.Parent = gui
+        Instance.new("UICorner", card).CornerRadius = UDim.new(0, 4)
+        local stroke = Instance.new("UIStroke", card)
+        stroke.Color = Color3.new(1, 1, 1)
+        stroke.Transparency = 0.6
+        stroke.Thickness = 1
+
+        local img = Instance.new("ImageLabel")
+        img.BackgroundTransparency = 1
+        img.AnchorPoint = Vector2.new(0.5, 0.5)
+        img.Position = UDim2.fromScale(0.5, 0.5)
+        img.Size = UDim2.new(1, -6, 1, -6)
+        img.ScaleType = Enum.ScaleType.Fit
+        img.Image = ""
+        img.Parent = card
+
+        return { card = card, img = img }
     end
 
     local function newObj()
@@ -824,7 +840,7 @@ do
             o.lines[i] = l
         end
         for i = 1, CFG.MaxItems do
-            o.items[i] = itemLabel(CFG.ItemTextSize)
+            o.items[i] = itemCard()
         end
         return o
     end
@@ -833,7 +849,7 @@ do
         o.name.Visible, o.dist.Visible, o.hpText.Visible = false, false, false
         o.hpBack.Visible, o.hpFill.Visible = false, false
         for _, l in ipairs(o.lines) do l.Visible = false end
-        for _, it in ipairs(o.items) do it.Visible = false end
+        for _, it in ipairs(o.items) do it.card.Visible = false end
     end
 
     local function destroyObj(p)
@@ -841,7 +857,7 @@ do
         if not o then return end
         for _, k in ipairs({ "name", "dist", "hpText", "hpBack", "hpFill" }) do pcall(function() o[k]:Destroy() end) end
         for _, l in ipairs(o.lines) do pcall(function() l:Destroy() end) end
-        for _, it in ipairs(o.items) do pcall(function() it:Destroy() end) end
+        for _, it in ipairs(o.items) do pcall(function() it.card:Destroy() end) end
         objs[p] = nil
     end
 
@@ -876,7 +892,7 @@ do
                         local top = cam:WorldToViewportPoint(head.Position + Vector3.new(0, 1.2, 0))
                         local bot = cam:WorldToViewportPoint(root.Position - Vector3.new(0, 3.2, 0))
                         local h = math.max(math.abs(bot.Y - top.Y), 12)
-                        local barH = math.max(h, CFG.MinBarHeight)
+                        local barH = math.clamp(h, CFG.MinBarHeight, CFG.MaxBarHeight)
                         local w = h / 2
                         local cx = rsp.X
                         local topY, botY = top.Y, top.Y + h
@@ -911,26 +927,28 @@ do
                             o.hpText.Position = UDim2.fromOffset(bx - 24, barTopY + barH / 2)
                         end
 
-                        -- ของ: ฝั่งขวาของหลอดเลือด เรียงจากบนลงล่างในช่วงความสูงเดียวกับหลอด
+                        -- ของ: การ์ดแนวตั้งเรียงขวาหลอดเลือด บนลงล่าง
                         if CFG.Items then
                             local ok, items = pcall(getItems, char, p)
                             if not ok then items = {} end
-                            local itemsX = cx + w / 2 + 8
-                            local step = CFG.MaxItems > 1 and (barH / CFG.MaxItems) or 0
+                            local itemsX = cx + w / 2 + 10
+                            local step = CFG.CardH + 4
+                            local totalH = step * CFG.MaxItems
+                            local startY = cx and (barTopY + barH / 2 - totalH / 2 + step / 2) or barTopY
                             for i = 1, CFG.MaxItems do
                                 local it = o.items[i]
                                 local data = items[i]
                                 if data then
-                                    it.Text = ("[ ชิ้นที่ %d ] %s"):format(i, data.name)
-                                    it.TextColor3 = data.color or UNKNOWN_RARITY_COLOR
-                                    it.Position = UDim2.fromOffset(itemsX, barTopY + step * (i - 0.5))
-                                    it.Visible = true
+                                    it.card.Visible = true
+                                    it.card.BackgroundColor3 = data.color
+                                    it.card.Position = UDim2.fromOffset(itemsX, startY + step * (i - 1))
+                                    it.img.Image = data.img or ""
                                 else
-                                    it.Visible = false
+                                    it.card.Visible = false
                                 end
                             end
                         else
-                            for _, it in ipairs(o.items) do it.Visible = false end
+                            for _, it in ipairs(o.items) do it.card.Visible = false end
                         end
 
                         if CFG.Skeleton then
@@ -985,7 +1003,7 @@ do
     MiscTab:Toggle({ Title = "ESP เลือด", Flag = "EspHealth", Value = CFG.Health, Callback = function(s) CFG.Health = s end })
     MiscTab:Toggle({ Title = "ESP ระยะ", Flag = "EspDistance", Value = CFG.Distance, Callback = function(s) CFG.Distance = s end })
     MiscTab:Toggle({ Title = "ESP โครงกระดูก", Flag = "EspSkeleton", Value = CFG.Skeleton, Callback = function(s) CFG.Skeleton = s end })
-    MiscTab:Toggle({ Title = "ESP ของ", Flag = "EspItems", Value = CFG.Items, Callback = function(s) CFG.Items = s end })
+    MiscTab:Toggle({ Title = "ESP ของ (รูป)", Flag = "EspItems", Value = CFG.Items, Callback = function(s) CFG.Items = s end })
     MiscTab:Slider({
         Title = "ระยะสูงสุดที่แสดง (studs)",
         Flag = "EspMaxDist",
