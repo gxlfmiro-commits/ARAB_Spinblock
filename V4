@@ -1,0 +1,1149 @@
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local CoreGui = game:GetService("CoreGui")
+local UserInputService = game:GetService("UserInputService")
+local Lighting = game:GetService("Lighting")
+local Workspace = game:GetService("Workspace")
+local LocalPlayer = Players.LocalPlayer
+
+
+local WindUI = loadstring(game:HttpGet("https://github.com/Footagesus/WindUI/releases/latest/download/main.lua"))()
+local Window = WindUI:CreateWindow({
+    Title = "DEKHOI Hub PVP [ BS V2 ]",
+    Icon = "swords",
+    Author = "My Konpok8 ✓",
+    Folder = "MyXhub",
+    Size = UDim2.fromOffset(500, 350),
+    Transparent = true,
+    Theme = "Violet",
+    Resizable = true,
+    SideBarWidth = 200,
+    HideSearchBar = true,
+    ScrollBarEnabled = true,
+
+            Background = "rbxassetid://96810723288346", -- rbxassetid
+
+    User = {
+        Enabled = true,
+        Anonymous = false,
+        Callback = function()
+            print("clicked")
+        end,
+    },
+})
+
+Window:Tag({
+    Title = "Paid",
+    Icon = "lock-keyhole-open",
+    Color = Color3.fromHex("#63F86D"),
+    Radius = 13,
+})
+
+Window:EditOpenButton({ Enabled = false })
+
+local ScreenGui = Instance.new("ScreenGui")
+local ToggleBtn = Instance.new("ImageButton")
+
+ScreenGui.Name = "WindUI_Toggle"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.Parent = CoreGui
+
+ToggleBtn.Size = UDim2.new(0, 50, 0, 50)
+ToggleBtn.Position = UDim2.new(0, 20, 0.5, -25)
+ToggleBtn.BackgroundTransparency = 1
+ToggleBtn.Image = "rbxassetid://110173817504743" 
+ToggleBtn.Active = true
+ToggleBtn.Draggable = true
+ToggleBtn.Parent = ScreenGui
+
+local opened = true
+
+local function toggle()
+    opened = not opened
+    if Window.UI then
+        Window.UI.Enabled = opened
+    else
+        Window:Toggle()
+    end
+end
+
+ToggleBtn.MouseButton1Click:Connect(function()
+    ToggleBtn:TweenSize(
+        UDim2.new(0, 56, 0, 56),
+        Enum.EasingDirection.Out,
+        Enum.EasingStyle.Quad,
+        0.12,
+        true,
+        function()
+            ToggleBtn:TweenSize(
+                UDim2.new(0, 50, 0, 50),
+                Enum.EasingDirection.Out,
+                Enum.EasingStyle.Quad,
+                0.12,
+                true
+            )
+        end
+    )
+    toggle()
+end)
+
+UserInputService.InputBegan:Connect(function(input, gp)
+    if gp then return end
+    if input.KeyCode == Enum.KeyCode.G then
+        pcall(function() Window:Toggle() end) -- แก้จาก toggle() ที่ไม่เคยถูกประกาศ
+    end
+end)
+
+local infoTab = Window:Tab({ Title = "Info", Icon = "info" })
+
+Window:Divider()
+
+local MainSection = Window:Section({
+    Title = "Main",
+    Icon = "star",
+    Opened = false,
+})
+
+local LocalTab = MainSection:Tab({ Title = "PLAYER :", Icon = "rocket" })
+local MiscTab = MainSection:Tab({ Title = "Misc", Icon = "layout-grid" })
+local serverTab = MainSection:Tab({ Title = "server", Icon = "server" })
+Window:Divider()
+local ConfigTab = Window:Tab({ Title = "setting", Icon = "settings" })
+
+local function copyLink(name, url)
+    local function note(text)
+        pcall(function() WindUI:Notify({ Title = name, Content = text, Duration = 3 }) end)
+    end
+    if not url or url == "" then return note("ยังไม่ได้ใส่ลิงก์") end
+    local clip = setclipboard or toclipboard
+    if typeof(clip) ~= "function" then return note(url) end
+    note(pcall(clip, url) and "คัดลอกลิงก์แล้ว" or "คัดลอกไม่ได้")
+end
+
+infoTab:Button({
+    Title = '<font color="#5865F2">Discord</font>',
+    Icon = "message-circle",
+    Callback = function()
+        copyLink("Discord", "https://discord.gg/6nYtsQgpM2")
+    end,
+})
+
+infoTab:Button({
+    Title = '<font color="#000000">TikTok</font>',
+    Icon = "music",
+    Callback = function()
+        copyLink("TikTok", "tiktok.com/@gxlfmhenmht")
+    end,
+})
+
+--------------------------------------------------------------------
+-- AIM SILENT (8 ฟังก์ชันตามสั่ง) -> แท็บ PLAYER
+--------------------------------------------------------------------
+do
+    local Players = game:GetService("Players")
+    local RS = game:GetService("ReplicatedStorage")
+    local UIS = game:GetService("UserInputService")
+    local RunService = game:GetService("RunService")
+    local CoreGui = game:GetService("CoreGui")
+    local Debris = game:GetService("Debris")
+    local LP = Players.LocalPlayer
+
+    local caps = {
+        hookmetamethod = hookmetamethod, newcclosure = newcclosure,
+        checkcaller = checkcaller, getnamecallmethod = getnamecallmethod,
+        setnamecallmethod = setnamecallmethod,
+    }
+    for name, fn in pairs(caps) do
+        if typeof(fn) ~= "function" then
+            warn("[Aim] executor ไม่รองรับ " .. name)
+            return
+        end
+    end
+
+    local Remote = RS:WaitForChild("SpawnAnacondaAction", 10)
+    if not Remote then
+        warn("[Aim] ไม่เจอ SpawnAnacondaAction ในแมพนี้")
+        return
+    end
+
+    local CFG = {
+        On = true,
+        ShowFOV = true,
+        FOV = 250,
+        LockRange = 500,     -- studs: ไกลกว่านี้ไม่ล็อค
+        HitPercent = 100,    -- 100=หัว, 80≈คอ, 50=ตัว (คำนวณสอดแทรกระหว่างหัวกับ root)
+        WallCheck = true,
+        MinHealthSkip = 0,   -- เลือดเท่านี้หรือต่ำกว่า = ไม่ล็อค
+
+        Jitter = 0.2,
+        PickInterval = 0.01,
+        Stale = 0.1,
+        Lead = true,
+        PredictionFactor = 0.06,
+        CarMultiplier = 1.2,
+        PredictY = false,
+        MinSpeed = 2,
+        MaxLead = 8,
+        TracerEnabled = true,
+        TracerLife = 1,
+        TracerRainbowAt = 0.4,
+    }
+
+    local Excluded = {} -- [playerName] = true
+
+    local env = (typeof(getgenv) == "function" and getgenv()) or _G
+    env.AimGen = (env.AimGen or 0) + 1
+    local GEN = env.AimGen
+    local function alive() return env.AimGen == GEN end
+    if env.AimGui then pcall(function() env.AimGui:Destroy() end) end
+    if env.AimConns then
+        for _, c in ipairs(env.AimConns) do pcall(function() c:Disconnect() end) end
+    end
+    local conns = {}
+    env.AimConns = conns
+
+    -- ---------- highlight เป้าที่ยกเว้น ----------
+    local highlights = {}
+    local function applyHighlight(p)
+        local char = p.Character
+        if not char then return end
+        if highlights[p] and highlights[p].Parent then return end
+        local h = Instance.new("Highlight")
+        h.FillColor = Color3.fromRGB(0, 255, 0)
+        h.OutlineColor = Color3.fromRGB(0, 255, 0)
+        h.FillTransparency = 0.6
+        h.Adornee = char
+        h.Parent = char
+        highlights[p] = h
+    end
+    local function clearHighlight(p)
+        if highlights[p] then
+            pcall(function() highlights[p]:Destroy() end)
+            highlights[p] = nil
+        end
+    end
+    local function refreshHighlights()
+        for _, p in ipairs(Players:GetPlayers()) do
+            if Excluded[p.Name] then applyHighlight(p) else clearHighlight(p) end
+        end
+    end
+    conns[#conns + 1] = Players.PlayerAdded:Connect(function(p)
+        p.CharacterAdded:Connect(function()
+            if Excluded[p.Name] then task.wait(0.5) applyHighlight(p) end
+        end)
+    end)
+    for _, p in ipairs(Players:GetPlayers()) do
+        conns[#conns + 1] = p.CharacterAdded:Connect(function()
+            if Excluded[p.Name] then task.wait(0.5) applyHighlight(p) end
+        end)
+    end
+
+    -- ---------- รายชื่อเป้า ----------
+    local targets = {}
+    local function rescan()
+        local list = {}
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= LP and not Excluded[p.Name] then
+                local m = p.Character
+                local h = m and m:FindFirstChildOfClass("Humanoid")
+                local head = m and m:FindFirstChild("Head")
+                local root = m and m:FindFirstChild("HumanoidRootPart")
+                if h and h.Health > CFG.MinHealthSkip and head and head:IsA("BasePart") and root then
+                    list[#list + 1] = { hum = h, head = head, root = root }
+                end
+            end
+        end
+        targets = list
+    end
+    task.spawn(function()
+        while alive() do
+            pcall(rescan)
+            task.wait(1.5)
+        end
+    end)
+
+    -- ---------- จุดเล็ง: สอดแทรกตามเปอร์เซ็นต์ ----------
+    local function aimSpotOf(t)
+        local pct = math.clamp(CFG.HitPercent, 50, 100)
+        local a = (pct - 50) / 50 -- 0 ที่ตัว, 1 ที่หัว
+        return t.root.Position:Lerp(t.head.Position, a)
+    end
+
+    -- ---------- คาดเดาตำแหน่ง ----------
+    local function findVehiclePart(model, root)
+        local hum = model:FindFirstChildOfClass("Humanoid")
+        local seat = hum and hum.SeatPart
+        if seat then return seat end
+        local weld = root:FindFirstChildWhichIsA("Weld") or root:FindFirstChildWhichIsA("WeldConstraint")
+        local part = weld and weld.Part0
+        if part and not part:IsDescendantOf(model) then return part end
+        return nil
+    end
+
+    local function predictPosition(basePos, root)
+        if not (root and CFG.Lead) then return basePos end
+        local model = root.Parent
+        local velocity = root.AssemblyLinearVelocity
+        local factor = CFG.PredictionFactor
+        local seat = model and findVehiclePart(model, root)
+        if seat then
+            velocity = seat.AssemblyLinearVelocity
+            factor = factor * CFG.CarMultiplier
+        end
+        if not CFG.PredictY then
+            velocity = Vector3.new(velocity.X, 0, velocity.Z)
+        end
+        if velocity.Magnitude < CFG.MinSpeed then return basePos end
+        local offset = velocity * factor
+        if offset.Magnitude > CFG.MaxLead then offset = offset.Unit * CFG.MaxLead end
+        return basePos + offset
+    end
+
+    -- ---------- เลือกเป้า ----------
+    local rp = RaycastParams.new()
+    rp.FilterType = Enum.RaycastFilterType.Exclude
+    pcall(function() rp.RespectCanCollide = true end)
+
+    local function visible(cam, pos, excludeModel)
+        local o = cam.CFrame.Position
+        local hit = workspace:Raycast(o, pos - o, rp)
+        return not hit or hit.Instance:IsDescendantOf(excludeModel)
+    end
+
+    local function pick()
+        local cam = workspace.CurrentCamera
+        if not cam then return nil end
+        local filter = { cam }
+        if LP.Character then filter[#filter + 1] = LP.Character end
+        rp.FilterDescendantsInstances = filter
+
+        local vp = cam.ViewportSize
+        local c = Vector2.new(vp.X / 2, vp.Y / 2)
+        local myPos = LP.Character and LP.Character.PrimaryPart and LP.Character.PrimaryPart.Position
+        local best, bestD = nil, math.huge
+        for _, t in ipairs(targets) do
+            if t.head.Parent and t.hum.Health > CFG.MinHealthSkip
+                and t.hum:GetState() ~= Enum.HumanoidStateType.Dead then
+                local spot = aimSpotOf(t)
+                if myPos and (spot - myPos).Magnitude > CFG.LockRange then
+                    continue
+                end
+                local sp, on = cam:WorldToViewportPoint(spot)
+                if on then
+                    local d = (Vector2.new(sp.X, sp.Y) - c).Magnitude
+                    if d < CFG.FOV and d < bestD then
+                        if (not CFG.WallCheck) or visible(cam, spot, t.head.Parent) then
+                            best, bestD = t, d
+                        end
+                    end
+                end
+            end
+        end
+        return best
+    end
+
+    local cache = { target = nil, t = 0 }
+
+    -- ---------- เส้นกระสุนในโลกเกม ----------
+    local function spawnTracer(aimPos)
+        local char = LP.Character
+        local head = char and char:FindFirstChild("Head")
+        if not head then return end
+
+        local ok, err = pcall(function()
+            local distance = (aimPos - head.Position).Magnitude
+            if distance < 0.01 then return end
+            local beam = Instance.new("Part")
+            beam.Anchored = true
+            beam.CanCollide = false
+            beam.CanQuery = false
+            beam.Material = Enum.Material.Neon
+            beam.Size = Vector3.new(0.05, 0.05, distance)
+            beam.CFrame = CFrame.new(head.Position, aimPos) * CFrame.new(0, 0, -distance / 2)
+            beam.Color = Color3.new(1, 1, 1)
+            beam.Parent = workspace
+            Debris:AddItem(beam, CFG.TracerLife)
+            task.delay(CFG.TracerRainbowAt, function()
+                if beam and beam.Parent then beam.Color = Color3.fromHSV(math.random(), 1, 1) end
+            end)
+        end)
+        if not ok then warn("[Aim] tracer error: " .. tostring(err)) end
+    end
+
+    -- ---------- hook ----------
+    local function rewrite(a)
+        if a[2] ~= "shoot" or typeof(a[4]) ~= "Vector3" then return false end
+        local tgt = cache.target
+        if not (tgt and tgt.head.Parent and os.clock() - cache.t < CFG.Stale) then return false end
+        if tgt.hum.Health <= CFG.MinHealthSkip then return false end
+        local spot = aimSpotOf(tgt)
+        local predicted = predictPosition(spot, tgt.root)
+        local j = CFG.Jitter
+        local aimPos = predicted + Vector3.new(
+            (math.random() - 0.5) * 2 * j, (math.random() - 0.5) * 2 * j, (math.random() - 0.5) * 2 * j)
+        a[4] = aimPos
+        a[8] = { tgt.head }
+        if CFG.TracerEnabled then spawnTracer(aimPos) end
+        return true
+    end
+
+    local old
+    local okHook, errHook = pcall(function()
+        old = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
+            if self == Remote and CFG.On and alive() and not checkcaller()
+                and getnamecallmethod() == "FireServer" then
+                local a = table.pack(...)
+                local ok, changed = pcall(rewrite, a)
+                if ok and changed then
+                    setnamecallmethod("FireServer")
+                    return old(self, table.unpack(a, 1, a.n))
+                end
+            end
+            return old(self, ...)
+        end))
+    end)
+    if not okHook then
+        warn("[Aim] ติดตั้ง hook ไม่ได้: " .. tostring(errHook))
+        return
+    end
+
+    -- ---------- GUI: วงกลม FOV + เส้นแดง ----------
+    local okU, ui = pcall(function() return gethui and gethui() end)
+    local gui = Instance.new("ScreenGui")
+    gui.Name = "AimGui"
+    gui.ResetOnSpawn = false
+    gui.IgnoreGuiInset = true
+    gui.DisplayOrder = 999
+    gui.Parent = (okU and ui) or CoreGui
+    env.AimGui = gui
+
+    local ring = Instance.new("Frame")
+    ring.AnchorPoint = Vector2.new(0.5, 0.5)
+    ring.Position = UDim2.fromScale(0.5, 0.5)
+    ring.Size = UDim2.fromOffset(CFG.FOV * 2, CFG.FOV * 2)
+    ring.BackgroundTransparency = 1
+    ring.Active = false
+    ring.Parent = gui
+    Instance.new("UICorner", ring).CornerRadius = UDim.new(1, 0)
+    local rs = Instance.new("UIStroke", ring)
+    rs.Color = Color3.new(1, 1, 1)
+    rs.Thickness = 1.5
+    rs.Transparency = 0.2
+
+    local STRAND = {
+        Segments = 160, PerWave = 12, Amplitude = 1.8, Twists = 4.5,
+        Speed = 8, Thickness = 1, Transparency = 0.35,
+    }
+    local function makeStrand(color)
+        local segs = {}
+        for i = 1, STRAND.Segments do
+            local f = Instance.new("Frame")
+            f.AnchorPoint = Vector2.new(0.5, 0.5)
+            f.BackgroundColor3 = color
+            f.BackgroundTransparency = STRAND.Transparency
+            f.BorderSizePixel = 0
+            f.Visible = false
+            f.Active = false
+            f.Parent = gui
+            segs[i] = f
+        end
+        return segs
+    end
+    local blackSegs = makeStrand(Color3.new(0, 0, 0))
+    local whiteSegs = makeStrand(Color3.new(1, 1, 1))
+
+    local function hideStrands()
+        for i = 1, STRAND.Segments do
+            blackSegs[i].Visible = false
+            whiteSegs[i].Visible = false
+        end
+    end
+
+    local function drawStrands(c, e)
+        local d = e - c
+        local len = d.Magnitude
+        if len < 1 then hideStrands() return end
+        local u = d / len
+        local perp = Vector2.new(-u.Y, u.X)
+        local tm = os.clock() * STRAND.Speed
+        local cycles = STRAND.Twists
+        local N = math.clamp(math.ceil(cycles * STRAND.PerWave), 8, STRAND.Segments)
+
+        local function pts(phase)
+            local p = table.create(N + 1)
+            for k = 0, N do
+                local s = k / N
+                local envv = math.clamp(math.min(s, 1 - s) * len / 20, 0, 1)
+                local w = math.sin(2 * math.pi * s * cycles - tm + phase)
+                p[k + 1] = c + u * (len * s) + perp * (STRAND.Amplitude * envv * w)
+            end
+            return p
+        end
+        local pb, pw = pts(0), pts(math.pi)
+
+        local function place(segs, p, k, z)
+            local a, b = p[k], p[k + 1]
+            local v = b - a
+            local f = segs[k]
+            f.Visible = true
+            f.ZIndex = z
+            f.Size = UDim2.fromOffset(math.ceil(v.Magnitude) + 1, math.max(1, math.floor(STRAND.Thickness + 0.5)))
+            f.Position = UDim2.fromOffset(math.floor((a.X + b.X) / 2 + 0.5), math.floor((a.Y + b.Y) / 2 + 0.5))
+            f.Rotation = math.deg(math.atan2(v.Y, v.X))
+        end
+        for k = 1, N do
+            local s = (k - 0.5) / N
+            local blackFront = math.cos(2 * math.pi * s * cycles - tm) > 0
+            place(blackSegs, pb, k, blackFront and 2 or 1)
+            place(whiteSegs, pw, k, blackFront and 1 or 2)
+        end
+        for k = N + 1, STRAND.Segments do
+            blackSegs[k].Visible = false
+            whiteSegs[k].Visible = false
+        end
+    end
+
+    -- ---------- ลูปหลัก ----------
+    local acc, warned = 0, false
+    conns[#conns + 1] = RunService.RenderStepped:Connect(function(dt)
+        if not alive() then return end
+        ring.Visible = CFG.On and CFG.ShowFOV
+        ring.Size = UDim2.fromOffset(CFG.FOV * 2, CFG.FOV * 2)
+
+        if not CFG.On then
+            hideStrands()
+            cache.target = nil
+            return
+        end
+
+        acc += dt
+        if acc >= CFG.PickInterval then
+            acc = 0
+            local ok, tgt = pcall(pick)
+            if ok then
+                cache.target = tgt
+                if tgt then cache.t = os.clock() end
+            elseif not warned then
+                warned = true
+                warn("[Aim] pick error: " .. tostring(tgt))
+            end
+        end
+
+        local tgt = cache.target
+        local cam = workspace.CurrentCamera
+        if tgt and tgt.head.Parent and cam then
+            local spot = aimSpotOf(tgt)
+            local sp, on = cam:WorldToViewportPoint(spot)
+            if on then
+                local vp = cam.ViewportSize
+                drawStrands(Vector2.new(vp.X / 2, vp.Y / 2), Vector2.new(sp.X, sp.Y))
+                return
+            end
+        end
+        hideStrands()
+    end)
+
+    -- ---------- UI (WindUI) ----------
+    LocalTab:Section({ Title = "Aim Silent :" })
+
+    LocalTab:Toggle({
+        Title = "Aim Silent",
+        Flag = "AimOn",
+        Value = CFG.On,
+        Callback = function(s) CFG.On = s end,
+    })
+
+    LocalTab:Toggle({
+        Title = "Show FOV",
+        Flag = "AimShowFOV",
+        Value = CFG.ShowFOV,
+        Callback = function(s) CFG.ShowFOV = s end,
+    })
+
+    LocalTab:Slider({
+        Title = "ระยะล็อคเป้าหมาย (studs)",
+        Flag = "AimLockRange",
+        Value = { Min = 100, Max = 1500, Default = CFG.LockRange },
+        Callback = function(v) CFG.LockRange = v end,
+    })
+
+    LocalTab:Slider({
+        Title = "ตำแหน่งที่ล็อค (100=หัว 80≈คอ 50=ตัว)",
+        Flag = "AimHitPercent",
+        Value = { Min = 50, Max = 100, Default = CFG.HitPercent },
+        Callback = function(v) CFG.HitPercent = v end,
+    })
+
+    LocalTab:Toggle({
+        Title = "ล็อคทะลุกำแพง",
+        Flag = "AimWallCheck",
+        Value = not CFG.WallCheck,
+        Callback = function(s) CFG.WallCheck = not s end,
+    })
+
+    LocalTab:Slider({
+        Title = "ขนาด FOV",
+        Flag = "AimFOVSize",
+        Value = { Min = 100, Max = 2000, Default = CFG.FOV },
+        Callback = function(v) CFG.FOV = v end,
+    })
+
+    LocalTab:Slider({
+        Title = "เลือดต่ำกว่านี้ไม่ล็อค",
+        Flag = "AimMinHealthSkip",
+        Value = { Min = 0, Max = 30, Default = CFG.MinHealthSkip },
+        Callback = function(v) CFG.MinHealthSkip = v end,
+    })
+
+    -- Dropdown Multi: ยกเว้นคนที่เลือก (ไฮไลท์เขียว)
+    local function playerNames()
+        local names = {}
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= LP then names[#names + 1] = p.Name end
+        end
+        return names
+    end
+
+    local excludeDropdown = LocalTab:Dropdown({
+        Title = "ยกเว้นไม่ล็อคเป้า (ไฮไลท์เขียว)",
+        Values = playerNames(),
+        Multi = true,
+        Flag = "AimExcludedPlayers",
+        Value = {},
+        Callback = function(selected)
+            table.clear(Excluded)
+            if type(selected) == "table" then
+                for _, name in pairs(selected) do Excluded[name] = true end
+            end
+            refreshHighlights()
+        end,
+    })
+
+    -- พยายามรีเฟรชรายชื่อเมื่อมีคนเข้า/ออก (ยังไม่ยืนยัน method ของ WindUI รุ่นนี้)
+    local function tryRefreshDropdown()
+        if not excludeDropdown then return end
+        local names = playerNames()
+        local ok = pcall(function() excludeDropdown:Refresh(names) end)
+        if not ok then pcall(function() excludeDropdown:SetValues(names) end) end
+    end
+    conns[#conns + 1] = Players.PlayerAdded:Connect(function() task.wait(0.5) tryRefreshDropdown() end)
+    conns[#conns + 1] = Players.PlayerRemoving:Connect(function(p)
+        Excluded[p.Name] = nil
+        clearHighlight(p)
+        task.wait(0.5)
+        tryRefreshDropdown()
+    end)
+end
+
+do
+    local Players = game:GetService("Players")
+    local CoreGui = game:GetService("CoreGui")
+    local LP = Players.LocalPlayer
+
+    local env = (typeof(getgenv) == "function" and getgenv()) or _G
+    env.OwnTagGen = (env.OwnTagGen or 0) + 1
+    local GEN = env.OwnTagGen
+    local function alive() return env.OwnTagGen == GEN end
+    if env.OwnTagConns then
+        for _, c in ipairs(env.OwnTagConns) do pcall(function() c:Disconnect() end) end
+    end
+    local conns = {}
+    env.OwnTagConns = conns
+
+    local okU, hubUi = pcall(function() return gethui and gethui() end)
+    local hubParent = (okU and hubUi) or CoreGui
+
+    local hideOn = false
+    local original = setmetatable({}, { __mode = "k" }) -- gui -> ค่า Enabled เดิม
+    local guarded = setmetatable({}, { __mode = "k" })  -- gui ที่ผูกตัวกันเปิดกลับแล้ว
+    local savedDisplay = nil                            -- ค่า DisplayDistanceType เดิมของเรา
+
+    -- ป้ายนี้ชี้มาที่ตัวเราไหม (Adornee หรือชิ้นส่วนที่มันแปะอยู่)
+    local function isOwnTag(gui)
+        local char = LP.Character
+        if not char then return false end
+        local a = gui.Adornee
+        if not a then
+            local p = gui.Parent
+            if p and p:IsA("BasePart") then a = p end
+        end
+        return a ~= nil and (a == char or a:IsDescendantOf(char))
+    end
+
+    local function hideGui(gui)
+        if gui:IsDescendantOf(hubParent) then return end -- ไม่แตะ GUI ของฮับเอง
+        if original[gui] == nil then
+            original[gui] = gui.Enabled
+            print("[OwnTag] ซ่อน: " .. gui:GetFullName())
+        end
+        gui.Enabled = false
+        if not guarded[gui] then
+            guarded[gui] = true
+            -- เกมเปิดกลับมาเมื่อไหร่ ปิดซ้ำทันที
+            conns[#conns + 1] = gui:GetPropertyChangedSignal("Enabled"):Connect(function()
+                if alive() and hideOn and gui.Enabled and isOwnTag(gui) then
+                    gui.Enabled = false
+                end
+            end)
+        end
+    end
+
+    local function scan(root)
+        if not root then return 0 end
+        local n = 0
+        for _, d in ipairs(root:GetDescendants()) do
+            if d:IsA("BillboardGui") and isOwnTag(d) then
+                hideGui(d)
+                n += 1
+            end
+        end
+        return n
+    end
+
+    -- ถ้าไม่เจอเลย: พิมพ์รายชื่อ BillboardGui ที่อยู่ใกล้หัวเรา เอาไว้บอกฉันว่าตัวไหน
+    local function dumpNearby()
+        local char = LP.Character
+        local head = char and char:FindFirstChild("Head")
+        if not head then return end
+        local roots = { workspace, LP:FindFirstChildOfClass("PlayerGui") }
+        for _, root in ipairs(roots) do
+            for _, d in ipairs(root:GetDescendants()) do
+                if d:IsA("BillboardGui") and not d:IsDescendantOf(hubParent) then
+                    local a = d.Adornee or d.Parent
+                    local pos
+                    if a and a:IsA("BasePart") then pos = a.Position
+                    elseif a and a:IsA("Attachment") then pos = a.WorldPosition end
+                    if pos and (pos - head.Position).Magnitude < 12 then
+                        print("[OwnTag] ใกล้หัว: " .. d:GetFullName() .. " | adornee=" .. (a and a:GetFullName() or "nil"))
+                    end
+                end
+            end
+        end
+    end
+
+    local function scanAll()
+        local n = scan(LP.Character) + scan(LP:FindFirstChildOfClass("PlayerGui")) + scan(workspace)
+        return n
+    end
+
+    local function setHidden(state)
+        hideOn = state and true or false
+        if hideOn then
+            -- ป้าย default ของ Roblox (ถ้าเกมยังใช้อยู่)
+            local hum = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid")
+            if hum then
+                pcall(function()
+                    savedDisplay = savedDisplay or hum.DisplayDistanceType
+                    hum.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+                end)
+            end
+            local ok, n = pcall(scanAll)
+            if ok and n == 0 then
+                warn("[OwnTag] ยังไม่เจอป้ายที่ชี้มาที่ตัวเรา รายชื่อด้านล่างคือป้ายที่อยู่ใกล้หัว")
+                pcall(dumpNearby)
+            elseif not ok then
+                warn("[OwnTag] scan error: " .. tostring(n))
+            end
+        else
+            for gui, was in pairs(original) do
+                if gui.Parent then pcall(function() gui.Enabled = was end) end
+            end
+            table.clear(original)
+            local hum = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid")
+            if hum and savedDisplay then
+                pcall(function() hum.DisplayDistanceType = savedDisplay end)
+            end
+            savedDisplay = nil
+        end
+    end
+
+    -- ตัวใหม่ที่โผล่มาทีหลัง (เกิดใหม่ / เกมสร้างป้ายใหม่) ซ่อนทันที ไม่ต้องรอรอบสแกน
+    local function watch(root)
+        if not root then return end
+        conns[#conns + 1] = root.DescendantAdded:Connect(function(d)
+            if not hideOn or not d:IsA("BillboardGui") then return end
+            task.defer(function() -- รอให้เกมตั้ง Adornee เสร็จก่อน
+                if alive() and hideOn and d.Parent and isOwnTag(d) then pcall(hideGui, d) end
+            end)
+        end)
+    end
+    watch(LP:FindFirstChildOfClass("PlayerGui"))
+    watch(workspace)
+    conns[#conns + 1] = LP.CharacterAdded:Connect(function()
+        if not hideOn then return end
+        task.wait(1)
+        if alive() and hideOn then
+            local hum = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid")
+            if hum then
+                pcall(function() hum.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None end)
+            end
+            pcall(scanAll)
+        end
+    end)
+
+    -- สแกนซ้ำทุก 1 วินาที เผื่อเกมสร้างป้ายใหม่หลังเรากดซ่อน หรือตั้ง Adornee ช้า
+    task.spawn(function()
+        while alive() do
+            task.wait(1)
+            if hideOn then pcall(scanAll) end
+        end
+    end)
+
+    -- ---------- UI ----------
+    if MiscTab then
+        MiscTab:Toggle({
+            Title = "ซ่อนชื่อตัวเอง",
+            Flag = "HideOwnTag",
+            Value = false,
+            Callback = setHidden,
+        })
+    else
+        setHidden(true) -- รันแยกจากฮับ: ซ่อนเลย
+    end
+end
+
+
+do
+    local RS = game:GetService("ReplicatedStorage")
+    local RunService = game:GetService("RunService")
+    local lp = game:GetService("Players").LocalPlayer
+    local XX = RS:WaitForChild("XXSpin", 10)
+    local bf = XX and XX:FindFirstChild("XXSpinConsumeStamina")
+    if not bf then warn("[Stamina] ไม่เจอ XXSpinConsumeStamina") return end
+
+    -- ปิดบล็อกเก่าที่รันค้างอยู่ทุกเวอร์ชัน
+    local env = (getgenv and getgenv()) or _G
+    env.InfStaminaGen = (env.InfStaminaGen or 0) + 1
+    env.InfStamina2Gen = (env.InfStamina2Gen or 0) + 1
+    env.InfStamina3Gen = (env.InfStamina3Gen or 0) + 1
+    env.InfStamina4Gen = (env.InfStamina4Gen or 0) + 1
+    local GEN = env.InfStamina4Gen
+    local function alive() return env.InfStamina4Gen == GEN end
+
+    local function notify(text)
+        pcall(function()
+            WindUI:Notify({ Title = "Stamina", Content = text, Duration = 3 })
+        end)
+    end
+
+    local ST = { On = false, Orig = nil, PrevMult = nil, Warned = false }
+    local function free() return true end
+
+    local function grabOrig()
+        if ST.Orig then return ST.Orig end
+        if not getcallbackvalue then return end
+        local ok, f = pcall(getcallbackvalue, bf, "OnInvoke")
+        if not ok or type(f) ~= "function" then return end
+        local ok2, ups = pcall(debug.getupvalues, f)
+        if ok2 and typeof(ups[1]) == "Instance" and ups[1]:IsA("Humanoid") and type(ups[2]) == "number" then
+            ST.Orig = f
+        end
+        return ST.Orig
+    end
+
+    RunService.Heartbeat:Connect(function()
+        if not alive() or not ST.On then return end
+
+        -- ชั้นสำรอง: ตัวคูณการหักเป็น 0
+        if lp:GetAttribute("StaminaConsumeMultiplier") ~= 0 then
+            lp:SetAttribute("StaminaConsumeMultiplier", 0)
+        end
+
+        -- ชั้นหลัก: เขียนทับตัวแปรสตามิน่าจริงผ่าน upvalue
+        local f = grabOrig()
+        if f and debug.setupvalue then
+            local maxv = lp:GetAttribute("MaxStamina") or 110
+            pcall(debug.setupvalue, f, 2, maxv)   -- สตามิน่าปัจจุบัน
+            pcall(debug.setupvalue, f, 3, 0)      -- ตัวหน่วง regen
+            pcall(debug.setupvalue, f, 4, false)  -- สถานะหมดแรง
+        else
+            -- ล็อกค่าจริงไม่ได้ ให้ต่อย/ตีจ่ายได้เสมอแทน
+            pcall(function() bf.OnInvoke = free end)
+            if not ST.Warned then
+                ST.Warned = true
+                notify("ล็อกค่าจริงไม่ได้ ใช้ชั้นสำรอง (วิ่ง/ต่อยไม่หัก กระโดดยังหัก)")
+            end
+        end
+    end)
+
+    local function enable()
+        ST.PrevMult = lp:GetAttribute("StaminaConsumeMultiplier")
+        grabOrig() -- จับตัวจริงก่อนจะมีอะไรไปทับ
+        ST.On = true
+    end
+
+    local function disable()
+        ST.On = false
+        ST.Warned = false
+        lp:SetAttribute("StaminaConsumeMultiplier", ST.PrevMult)
+        if ST.Orig then pcall(function() bf.OnInvoke = ST.Orig end) end
+    end
+
+   MiscTabTab:Toggle({
+        Title = "Infinite Stamina",
+        Flag = "InfStamina",
+        Value = false,
+        Callback = function(s)
+            if s then enable() else disable() end
+        end,
+    })
+end
+
+
+getgenv().MiscTab = MiscTab
+------------------------------------------------------------------
+-- ESP (ชื่อ / เลือด / ระยะ / โครงกระดูก / ของ-วงกลม จากระบบ WeaponDB) -> แท็บ Misc
+--------------------------------------------------------------------
+do
+    local Players = game:GetService("Players")
+    local RunService = game:GetService("RunService")
+    local CoreGui = game:GetService("CoreGui")
+    local RS = game:GetService("ReplicatedStorage")
+    local ContentProvider = game:GetService("ContentProvider")
+    local LP = Players.LocalPlayer
+
+    local CFG = {
+        On = false, Name = true, Health = true, Distance = true, Skeleton = true, Items = true,
+        MaxDist = 2000,
+        NameSize = 10,
+        DistSize = 10,
+        HpTextSize = 8,
+        MinBarHeight = 18,
+        MaxBarHeight = 90,
+        BarWidth = 2,
+        MaxItems = 3,
+        CardW = 14,
+        CardH = 14,
+    }
+
+    local env = (typeof(getgenv) == "function" and getgenv()) or _G
+    env.EspGen = (env.EspGen or 0) + 1
+    local GEN = env.EspGen
+    if env.EspGui then pcall(function() env.EspGui:Destroy() end) end
+    if env.EspConn then pcall(function() env.EspConn:Disconnect() end) end
+
+    local okU, ui = pcall(function() return gethui and gethui() end)
+    local gui = Instance.new("ScreenGui")
+    gui.Name = "EspGui"
+    gui.ResetOnSpawn = false
+    gui.IgnoreGuiInset = true
+    gui.DisplayOrder = 900
+    gui.Parent = (okU and ui) or CoreGui
+    env.EspGui = gui
+
+    local R15 = {
+        { "Head", "UpperTorso" }, { "UpperTorso", "LowerTorso" },
+        { "UpperTorso", "LeftUpperArm" }, { "LeftUpperArm", "LeftLowerArm" }, { "LeftLowerArm", "LeftHand" },
+        { "UpperTorso", "RightUpperArm" }, { "RightUpperArm", "RightLowerArm" }, { "RightLowerArm", "RightHand" },
+        { "LowerTorso", "LeftUpperLeg" }, { "LeftUpperLeg", "LeftLowerLeg" }, { "LeftLowerLeg", "LeftFoot" },
+        { "LowerTorso", "RightUpperLeg" }, { "RightUpperLeg", "RightLowerLeg" }, { "RightLowerLeg", "RightFoot" },
+    }
+    local R6 = {
+        { "Head", "Torso" }, { "Torso", "Left Arm" }, { "Torso", "Right Arm" },
+        { "Torso", "Left Leg" }, { "Torso", "Right Leg" },
+    }
+
+    local RARITY_COLORS = {
+        Common    = Color3.fromRGB(150, 150, 150),
+        Uncommon  = Color3.fromRGB(60, 170, 80),
+        Rare      = Color3.fromRGB(50, 110, 220),
+        Epic      = Color3.fromRGB(160, 70, 230),
+        Legendary = Color3.fromRGB(220, 150, 30),
+        Omega     = Color3.fromRGB(220, 50, 50),
+    }
+    local UNKNOWN_BG = Color3.fromRGB(110, 110, 110)
+
+
+                        o.name.Visible = CFG.Name
+                        if CFG.Name then
+                            o.name.Text = p.DisplayName
+                            o.name.Position = UDim2.fromOffset(cx, topY - 10)
+                        end
+
+                        o.dist.Visible = CFG.Distance
+                        if CFG.Distance then
+                            o.dist.Text = math.floor(dist) .. " studs"
+                            o.dist.Position = UDim2.fromOffset(cx, botY + 10)
+                        end
+
+                        local show = CFG.Health
+                        o.hpBack.Visible, o.hpFill.Visible, o.hpText.Visible = show, show, show
+                        local bx = cx - w / 2 - 8
+                        if show then
+                            local ratio = math.clamp(hum.Health / math.max(hum.MaxHealth, 1), 0, 1)
+                            o.hpBack.Position = UDim2.fromOffset(bx - 2, barTopY - 1)
+                            o.hpBack.Size = UDim2.fromOffset(CFG.BarWidth + 2, barH + 2)
+                            o.hpFill.AnchorPoint = Vector2.new(0, 1)
+                            o.hpFill.Position = UDim2.fromOffset(bx - 1, barBotY)
+                            o.hpFill.Size = UDim2.fromOffset(CFG.BarWidth, barH * ratio)
+                            o.hpFill.BackgroundColor3 = Color3.fromHSV(ratio * 0.33, 0.55, 1)
+                            o.hpText.Text = math.floor(ratio * 100 + 0.5) .. "%"
+                            o.hpText.TextColor3 = Color3.fromRGB(140, 255, 170)
+                            o.hpText.Position = UDim2.fromOffset(bx - 24, barTopY + barH / 2)
+                        end
+
+                        if CFG.Items then
+                            local ok, items = pcall(getItems, char, p)
+                            if not ok then items = {} end
+                            local itemsX = cx + w / 2 + 6
+                            local step = CFG.CardH + 2
+                            local totalH = step * CFG.MaxItems
+                            local startY = barTopY + barH / 2 - totalH / 2 + step / 2
+                            for i = 1, CFG.MaxItems do
+                                local it = o.items[i]
+                                local data = items[i]
+                                if data then
+                                    it.card.Visible = true
+                                    it.stroke.Color = data.color
+                                    it.card.Position = UDim2.fromOffset(itemsX, startY + step * (i - 1))
+                                    it.img.Image = data.img or ""
+                                else
+                                    it.card.Visible = false
+                                end
+                            end
+                        else
+                            for _, it in ipairs(o.items) do it.card.Visible = false end
+                        end
+
+                        if CFG.Skeleton then
+                            local map = char:FindFirstChild("UpperTorso") and R15 or R6
+                            for i = 1, 14 do
+                                local pair = map[i]
+                                local f = o.lines[i]
+                                if pair then
+                                    local a, b = char:FindFirstChild(pair[1]), char:FindFirstChild(pair[2])
+                                    if a and b then
+                                        local pa, ona = cam:WorldToViewportPoint(a.Position)
+                                        local pb, onb = cam:WorldToViewportPoint(b.Position)
+                                        if ona and onb then
+                                            setLine(f, Vector2.new(pa.X, pa.Y), Vector2.new(pb.X, pb.Y))
+                                        else
+                                            f.Visible = false
+                                        end
+                                    else
+                                        f.Visible = false
+                                    end
+                                else
+                                    f.Visible = false
+                                end
+                            end
+                        else
+                            for _, l in ipairs(o.lines) do l.Visible = false end
+                        end
+                    else
+                        hide(o)
+                    end
+                else
+                    hide(o)
+                end
+            end
+        end
+    end
+
+    env.EspConn = RunService.RenderStepped:Connect(function()
+        local ok, err = pcall(update)
+        if not ok and not env.EspWarned then
+            env.EspWarned = true
+            warn("[ESP] error: " .. tostring(err))
+        end
+    end)
+    Players.PlayerRemoving:Connect(destroyObj)
+
+    -- ---------- UI ----------
+    MiscTab:Section({ Title = "ESP :" })
+
+    MiscTab:Toggle({ Title = "ESP", Flag = "EspOn", Value = CFG.On, Callback = function(s) CFG.On = s end })
+    MiscTab:Toggle({ Title = "ESP ชื่อ", Flag = "EspName", Value = CFG.Name, Callback = function(s) CFG.Name = s end })
+    MiscTab:Toggle({ Title = "ESP เลือด", Flag = "EspHealth", Value = CFG.Health, Callback = function(s) CFG.Health = s end })
+    MiscTab:Toggle({ Title = "ESP ระยะ", Flag = "EspDistance", Value = CFG.Distance, Callback = function(s) CFG.Distance = s end })
+    MiscTab:Toggle({ Title = "ESP โครงกระดูก", Flag = "EspSkeleton", Value = CFG.Skeleton, Callback = function(s) CFG.Skeleton = s end })
+    MiscTab:Toggle({ Title = "ESP ของ (วงกลม)", Flag = "EspItems", Value = CFG.Items, Callback = function(s) CFG.Items = s end })
+    MiscTab:Slider({
+        Title = "ระยะสูงสุดที่แสดง (studs)",
+        Flag = "EspMaxDist",
+        Value = { Min = 100, Max = 5000, Default = CFG.MaxDist },
+        Callback = function(v) CFG.MaxDist = v end,
+    })
+end
+
+local ConfigManager = Window.ConfigManager
+local SettingsTab = ConfigTab
+
+local AutoSaveName = "MyAutoConfig"
+_G.LastConfigName = _G.LastConfigName or AutoSaveName
+local Loaded = false
+
+local function SendNotify(title, content, icon)
+    pcall(function()
+        WindUI:Notify({
+            Title = title or "Notification",
+            Content = content or "",
+            Duration = 2,
+            Icon = icon or "zap",
+        })
+    end)
+end
+
+if not ConfigManager then
+    SendNotify("Config Manager", "WindUI รุ่นนี้ไม่มี ConfigManager เซฟไม่ได้", "alert")
+end
+
+local function getCfg()
+    return ConfigManager and ConfigManager:CreateConfig(AutoSaveName)
+end
+
+-- ปุ่มบันทึก
+SettingsTab:Button({
+    Title = "Save Config",
+    Icon = "save",
+    Callback = function()
+        local ok, err = pcall(function()
+            local c = getCfg()
+            if not c then error("ไม่มี ConfigManager") end
+            c:Save()
+        end)
+        if ok then
+            _G.LastConfigName = AutoSaveName
+            SendNotify("Config Manager", "Config Successfully Saved", "save")
+        else
+            SendNotify("Config Manager", "Save Failed: " .. tostring(err), "alert")
+        end
+    end,
+})
+
+-- ปุ่มโหลด
+SettingsTab:Button({
+    Title = "Load Config",
+    Icon = "clock",
+    Callback = function()
+        local ok, err = pcall(function()
+            local c = getCfg()
+            if not c then error("ไม่มี ConfigManager") end
+            c:Load()
+        end)
+        if ok then
+            _G.LastConfigName = AutoSaveName
+            SendNotify("Config Manager", "Config Successfully Loaded", "check")
+        else
+            SendNotify("Config Manager", "Load Failed: " .. tostring(err), "alert")
+        end
+    end,
+})
+
+-- ปุ่มลบ
+SettingsTab:Button({
+    Title = "Delete Config",
+    Icon = "trash",
+    Callback = function()
+        local ok, err = pcall(function()
+            local c = getCfg()
+            if not c then error("ไม่มี ConfigManager") end
+            c:Delete()
+        end)
+        if ok then
+            SendNotify("Config Manager", "Config Successfully Deleted", "trash")
+        else
+            SendNotify("Config Manager", "Delete Failed: " .. tostring(err), "alert")
+        end
+    end,
+})
