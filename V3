@@ -106,6 +106,7 @@ local MainSection = Window:Section({
 
 local LocalTab = MainSection:Tab({ Title = "PLAYER :", Icon = "rocket" })
 local MiscTab = MainSection:Tab({ Title = "Misc", Icon = "layout-grid" })
+local FarmTab = MainSection:Tab({ Title = "Auto Fish", Icon = "layout-grid" })
 local serverTab = MainSection:Tab({ Title = "server", Icon = "server" })
 Window:Divider()
 local ConfigTab = Window:Tab({ Title = "setting", Icon = "settings" })
@@ -1215,6 +1216,307 @@ do
         Value = { Min = 100, Max = 5000, Default = CFG.MaxDist },
         Callback = function(v) CFG.MaxDist = v end,
     })
+end
+
+do
+    local RS = game:GetService("ReplicatedStorage")
+    local Players = game:GetService("Players")
+    local VIM = game:GetService("VirtualInputManager")
+    local lp = Players.LocalPlayer
+
+    local XX = RS:WaitForChild("XXSpin", 10)
+    local FA = XX and XX:FindFirstChild("FishingAction")
+    local FE = XX and XX:FindFirstChild("FishingEvent")
+    local netMod = XX and XX:FindFirstChild("XXNet")
+    if not (FA and FE and netMod) then
+        warn("[Fish] ไม่เจอ remote ตกปลาในแมพนี้")
+        return
+    end
+    local XXNet = require(netMod)
+
+    local CFG = {
+        BITE_TIMEOUT = 60,
+        STEP_DELAY   = {0.12, 0.30},
+        CAST_DELAY   = {0.30, 0.80},
+        CLICK        = {x = 0.5, y = 0.6},
+        MAX_SLOW     = 4,
+        CLOSE_WAIT   = 0.4,
+        CAST_CHECK   = 1.5,
+        FAIL_BACKOFF = 3,
+        FAIL_STOP    = 8,
+    }
+
+    local running = false
+    local castTool, bite, lastFinish, castResult
+    local slow, consecFail, totalCaught = 1, 0, 0
+    local setToggle -- เผื่อใช้ปิด toggle เองตอนหยุดอัตโนมัติ
+
+    local function notify(text, dur)
+        pcall(function()
+            WindUI:Notify({ Title = "Auto Fish", Content = text, Duration = dur or 2 })
+        end)
+    end
+
+    -- ===== hook =====
+    local old
+    old = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
+        if self == FA and getnamecallmethod() == "InvokeServer" then
+            local a = { ... }
+            if running and bite and a[2] == "cancel" then return end
+            if a[2] == "cast" then
+                if typeof(a[3]) == "Instance" then castTool = a[3] end
+                local r = table.pack(old(self, ...))
+                castResult = r
+                return table.unpack(r, 1, r.n)
+            end
+            if a[2] == "finish" then
+                local r = table.pack(old(self, ...))
+                lastFinish = r
+                return table.unpack(r, 1, r.n)
+            end
+        end
+        return old(self, ...)
+    end))
+
+    FE.OnClientEvent:Connect(function(kind, id, name, steps)
+        if kind == "bite" then
+            bite = { id = id, name = name, steps = tonumber(steps) or 0 }
+        end
+    end)
+
+    -- ===== หาฟังก์ชัน finish ของเกม =====
+    local finisher
+    local function consts(f)
+        local ok, k = pcall(debug.getconstants, f)
+        if not ok then return nil end
+        local set = {}
+        for _, v in pairs(k) do if type(v) == "string" then set[v] = true end end
+        return set
+    end
+    local function isFinisher(f)
+        local c = consts(f)
+        return c and c["finish"] and c["caught"], c and c["You lost the fish"]
+    end
+    local function fromGC()
+        if not getgc then return nil end
+        local best
+        for _, f in ipairs(getgc(true)) do
+            if type(f) == "function"
+                and not (isexecutorclosure and isexecutorclosure(f))
+                and not (islclosure and not islclosure(f)) then
+                local ok, src = pcall(debug.info, f, "s")
+                if not ok or type(src) ~= "string" or src:find("FishingAndShopsClient", 1, true) then
+                    local match, strong = isFinisher(f)
+                    if match then
+                        if strong then return f end
+                        best = best or f
+                    end
+                end
+            end
+        end
+        return best
+    end
+    local function walk(f, depth, seen)
+        if seen[f] or depth > 4 then return end
+        seen[f] = true
+        if isFinisher(f) then return f end
+        local ok, ups = pcall(debug.getupvalues, f)
+        if not ok then return end
+        for _, u in pairs(ups) do
+            if type(u) == "function" then
+                local r = walk(u, depth + 1, seen)
+                if r then return r end
+            end
+        end
+    end
+    local function fromConnections()
+        local ok, conns = pcall(getconnections, FE.OnClientEvent)
+        if not ok then return nil end
+        for _, c in ipairs(conns) do
+            local f = c.Function
+            if f and not (isexecutorclosure and isexecutorclosure(f)) then
+                local r = walk(f, 0, {})
+                if r then return r end
+            end
+        end
+    end
+    local function getFinisher()
+        if finisher then return finisher end
+        finisher = fromGC() or fromConnections()
+        return finisher
+    end
+
+    -- ===== fallback (ใช้เมื่อหาฟังก์ชัน finish ไม่เจอ) =====
+    local function snapshotGui()
+        local s = {}
+        for _, d in ipairs(lp.PlayerGui:GetDescendants()) do
+            if d:IsA("GuiObject") and d.Visible then s[d] = true end
+        end
+        return s
+    end
+    local function softReset(snap, rod)
+        for _, d in ipairs(lp.PlayerGui:GetDescendants()) do
+            if d:IsA("GuiObject") and d.Visible and not snap[d] then d.Visible = false end
+        end
+        if rod then pcall(function() rod:SetAttribute("FishState", "idle") end) end
+        local hum = lp.Character and lp.Character:FindFirstChildOfClass("Humanoid")
+        if hum then
+            pcall(function() hum:UnequipTools() end)
+            task.wait(0.3)
+            if rod then pcall(function() hum:EquipTool(rod) end) end
+        end
+    end
+
+    -- ===== helpers =====
+    local function rnd(r) return (r[1] + math.random() * (r[2] - r[1])) * slow end
+    local function call(...) return pcall(FA.InvokeServer, FA, XXNet.token(), ...) end
+
+    local function findRod()
+        if castTool and castTool.Parent then return castTool end
+        for _, c in ipairs({ lp.Character, lp.Backpack }) do
+            if c then
+                for _, t in ipairs(c:GetChildren()) do
+                    if t:IsA("Tool") and t.Name:lower():find("rod") then return t end
+                end
+            end
+        end
+    end
+
+    local function clickCast()
+        local rod = findRod()
+        local hum = lp.Character and lp.Character:FindFirstChildOfClass("Humanoid")
+        if not (rod and hum) then
+            warn("[Fish] หาคันเบ็ดไม่เจอ ถือเองแล้วทิ้งเหยื่อ 1 ครั้งก่อน")
+            return false
+        end
+        if rod.Parent ~= lp.Character then
+            hum:EquipTool(rod)
+            task.wait(0.25)
+        end
+        local vp = workspace.CurrentCamera.ViewportSize
+        local x, y = vp.X * CFG.CLICK.x, vp.Y * CFG.CLICK.y
+        VIM:SendMouseButtonEvent(x, y, 0, true, game, 0)
+        task.wait(0.03)
+        VIM:SendMouseButtonEvent(x, y, 0, false, game, 0)
+        return true
+    end
+
+    local function castAndVerify()
+        castResult = nil
+        if not clickCast() then return false end
+
+        local t0 = os.clock()
+        while not castResult and os.clock() - t0 < CFG.CAST_CHECK do task.wait(0.03) end
+
+        if not castResult then
+            warn("[Fish] ตบไม่ออก: คลิกไม่เข้า เช็กว่าหันหน้าเข้าน้ำ/ไม่มีหน้าต่างบัง")
+            return false
+        end
+        local ok, kind = castResult[1], castResult[2]
+        if not ok then
+            if kind ~= "Cancelled" then warn("[Fish] เซิร์ฟเวอร์ปฏิเสธการตบ:", tostring(kind)) end
+            return false
+        end
+        if kind == "Moonveil" then
+            warn("[Fish] โหมด Moonveil ไม่มีสายออก ข้ามรอบนี้")
+            return false
+        end
+        return true
+    end
+
+    -- ===== 1 รอบ: ตบ -> รอกิน -> ดึง -> จบ -> แจ้งเตือน =====
+    local function cycle()
+        bite, lastFinish = nil, nil
+        local snap = snapshotGui()
+
+        if not castAndVerify() then
+            consecFail += 1
+            if consecFail >= CFG.FAIL_STOP then
+                running = false
+                notify("หยุดเอง: ตบไม่ออกติดกัน " .. consecFail .. " ครั้ง เช็กตำแหน่งยืน/คันเบ็ด", 5)
+                if setToggle then pcall(setToggle, false) end
+                return
+            end
+            task.wait(consecFail >= CFG.FAIL_BACKOFF and 3 or 1)
+            return
+        end
+        consecFail = 0
+
+        local t0 = os.clock()
+        while running and not bite and os.clock() - t0 < CFG.BITE_TIMEOUT do task.wait(0.03) end
+        if not bite then
+            if running then
+                call("cancel")
+                local rod = findRod()
+                if rod then pcall(function() rod:SetAttribute("FishState", "idle") end) end
+                task.wait(0.5)
+            end
+            return
+        end
+
+        local b = bite
+        for n = 2, b.steps do
+            if not running then return end
+            task.wait(rnd(CFG.STEP_DELAY))
+            call("reel_step", nil, n)
+        end
+        task.wait(rnd(CFG.STEP_DELAY))
+
+        local caught = false
+        local fin = getFinisher()
+        if fin then
+            task.spawn(function() pcall(fin, true) end)
+            local t1 = os.clock()
+            while not lastFinish and os.clock() - t1 < 6 do task.wait(0.03) end
+            local r = lastFinish
+            caught = r ~= nil and r[1] and r[2] == "caught"
+            task.wait(CFG.CLOSE_WAIT)
+        else
+            warn("[Fish] ไม่เจอฟังก์ชัน finish ของเกม ใช้ fallback (อาจไม่สมบูรณ์)")
+            local ok, s, r = call("finish", nil, true, b.id)
+            caught = ok and s and r == "caught"
+            softReset(snap, findRod())
+        end
+
+        if caught then
+            totalCaught += 1
+            slow = math.max(1, slow * 0.9)
+            notify(("จับได้ %s (รวม %d ตัว)"):format(tostring(b.name), totalCaught))
+        else
+            slow = math.min(CFG.MAX_SLOW, slow * 1.5)
+        end
+        bite = nil
+    end
+
+    local function start()
+        if running then return end
+        running = true
+        consecFail = 0
+        task.spawn(function()
+            while running do
+                cycle()
+                task.wait(rnd(CFG.CAST_DELAY))
+            end
+        end)
+    end
+    local function stop() running = false end
+
+    -- ===== UI (WindUI) : toggle เดียว =====
+    local FishTab = MainSection:Tab({ Title = "Auto Fish", Icon = "fish" })
+
+    local tg = FishTab:Toggle({
+        Title = "Auto Fish (ตก + มินิเกม + วนเอง)",
+        Flag = "FishOn",
+        Value = false,
+        Callback = function(s)
+            if s then start() else stop() end
+        end,
+    })
+    if tg and type(tg.Set) == "function" then
+        setToggle = function(v) tg:Set(v) end
+    end
+
+    _G.StartFish, _G.StopFish = start, stop
 end
 
 local ConfigManager = Window.ConfigManager
