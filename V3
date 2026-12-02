@@ -106,7 +106,6 @@ local MainSection = Window:Section({
 
 local LocalTab = MainSection:Tab({ Title = "PLAYER :", Icon = "rocket" })
 local MiscTab = MainSection:Tab({ Title = "Misc", Icon = "layout-grid" })
-local FishTab = MainSection:Tab({ Title = "Auto Fish", Icon = "fish" })
 local serverTab = MainSection:Tab({ Title = "server", Icon = "server" })
 Window:Divider()
 local ConfigTab = Window:Tab({ Title = "setting", Icon = "settings" })
