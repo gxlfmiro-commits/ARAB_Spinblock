@@ -882,8 +882,7 @@ do
         if ST.Orig then pcall(function() bf.OnInvoke = ST.Orig end) end
     end
 
-    local Tab = MainSection:Tab({ Title = "Stamina", Icon = "battery-charging" })
-    Tab:Toggle({
+   MiscTabTab:Toggle({
         Title = "Infinite Stamina",
         Flag = "InfStamina",
         Value = false,
@@ -914,7 +913,7 @@ do
         HpTextSize = 8,
         MinBarHeight = 18,
         MaxBarHeight = 90,
-        BarWidth = 3,
+        BarWidth = 2,
         MaxItems = 3,
         CardW = 14,
         CardH = 14,
