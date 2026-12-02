@@ -912,7 +912,7 @@ do
         HpTextSize = 8,
         MinBarHeight = 18,
         MaxBarHeight = 90,
-        BarWidth = 2,
+        BarWidth = 3,
         MaxItems = 3,
         CardW = 14,
         CardH = 14,
@@ -1286,7 +1286,6 @@ do
     end)
     Players.PlayerRemoving:Connect(destroyObj)
 
-    -- ---------- UI ----------
     MiscTab:Section({ Title = "ESP :" })
 
     MiscTab:Toggle({ Title = "ESP", Flag = "EspOn", Value = CFG.On, Callback = function(s) CFG.On = s end })
