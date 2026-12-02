@@ -879,7 +879,7 @@ do
         if ST.Orig then pcall(function() bf.OnInvoke = ST.Orig end) end
     end
 
-   MiscTabTab:Toggle({
+   MiscTab:Toggle({
         Title = "Infinite Stamina",
         Flag = "InfStamina",
         Value = false,
@@ -889,11 +889,6 @@ do
     })
 end
 
-
-getgenv().MiscTab = MiscTab
-------------------------------------------------------------------
--- ESP (ชื่อ / เลือด / ระยะ / โครงกระดูก / ของ-วงกลม จากระบบ WeaponDB) -> แท็บ Misc
---------------------------------------------------------------------
 do
     local Players = game:GetService("Players")
     local RunService = game:GetService("RunService")
@@ -910,7 +905,7 @@ do
         HpTextSize = 8,
         MinBarHeight = 18,
         MaxBarHeight = 90,
-        BarWidth = 2,
+        BarWidth = 3,
         MaxItems = 3,
         CardW = 14,
         CardH = 14,
@@ -953,6 +948,237 @@ do
     }
     local UNKNOWN_BG = Color3.fromRGB(110, 110, 110)
 
+    local WeaponDB = {}
+    local PreloadedImages = {}
+
+    local function generateUniqueKey(tool)
+        if not tool or not tool:IsA("Tool") then return nil end
+        local itemId = tool:GetAttribute("ItemId") or tool:GetAttribute("Id")
+            or tool:GetAttribute("WeaponId") or tool:GetAttribute("GunId")
+        if itemId and itemId ~= "" then
+            return "ITEMID_" .. tostring(itemId)
+        end
+
+        local partsData = {}
+        for _, part in ipairs(tool:GetDescendants()) do
+            if part:IsA("SpecialMesh") and part.MeshId and part.MeshId ~= "" then
+                table.insert(partsData, "MESH_" .. part.MeshId .. "|TEX_" .. (part.TextureId or "NOTEX"))
+            elseif part:IsA("MeshPart") and part.MeshId and part.MeshId ~= "" then
+                local okT, tex = pcall(function() return part.TextureID end)
+                table.insert(partsData, "MESH_" .. part.MeshId .. "|TEX_" .. ((okT and tex) or "NOTEX"))
+            elseif part:IsA("Decal") and part.Texture and part.Texture ~= "" then
+                table.insert(partsData, "DECAL_" .. part.Texture)
+            end
+        end
+        if #partsData > 0 then
+            table.sort(partsData)
+            return "MESHKEY_" .. table.concat(partsData, ";")
+        end
+
+        local displayName = tool:GetAttribute("DisplayName") or tool.Name
+        local rarity = tool:GetAttribute("RarityName") or tool:GetAttribute("Rarity") or "Common"
+        local imageId = tool:GetAttribute("ImageId") or "NOIMAGE"
+        return "NAME_" .. displayName .. "_" .. tool.Name .. "_" .. rarity .. "_" .. imageId
+    end
+
+    local function registerItems(folder)
+        for _, tool in ipairs(folder:GetDescendants()) do
+            if not tool:IsA("Tool") then continue end
+            local key = generateUniqueKey(tool)
+            if not key then continue end
+
+            local displayName = tool:GetAttribute("DisplayName") or tool.Name
+            local imageId = tool:GetAttribute("ImageId") or "rbxassetid://7072725737"
+            local rarity = tool:GetAttribute("RarityName") or tool:GetAttribute("Rarity") or "Common"
+
+            WeaponDB[key] = { Name = displayName, Rarity = rarity, ImageId = imageId, ToolName = tool.Name }
+
+            if imageId and imageId ~= "" and not PreloadedImages[imageId] then
+                PreloadedImages[imageId] = true
+                task.spawn(function()
+                    pcall(function() ContentProvider:PreloadAsync({ imageId }) end)
+                end)
+            end
+        end
+    end
+
+pcall(function()
+        local itemsFolder = RS:WaitForChild("Items", 5)
+        if itemsFolder then registerItems(itemsFolder) end
+        local info = RS:FindFirstChild("ConsumableItemsInfo")
+        if info then registerItems(info) end
+        for _, obj in ipairs(RS:GetChildren()) do
+            if obj:IsA("Folder") and (obj.Name:find("Weapon") or obj.Name:find("Item") or obj.Name:find("Tool")) then
+                registerItems(obj)
+            end
+        end
+        registerItems(game:GetService("StarterPack"))
+    end)
+
+    local function getWeaponInfo(tool)
+        if not tool or not tool:IsA("Tool") then return nil end
+        local key = generateUniqueKey(tool)
+        return key and WeaponDB[key]
+    end
+    ------------------------------------------------------------------
+
+    local function getItems(char, player)
+        local out = {}
+        local function add(tool)
+            if #out >= CFG.MaxItems then return end
+            if tool.Name == "Fists" then return end
+            local info = getWeaponInfo(tool)
+            out[#out + 1] = {
+                img = info and info.ImageId or nil,
+                color = (info and RARITY_COLORS[info.Rarity]) or UNKNOWN_BG,
+            }
+        end
+        for _, c in ipairs(char:GetChildren()) do
+            if #out >= CFG.MaxItems then break end
+            if c:IsA("Tool") then add(c) end
+        end
+        if #out < CFG.MaxItems then
+            local backpack = player:FindFirstChildOfClass("Backpack")
+            if backpack then
+                for _, c in ipairs(backpack:GetChildren()) do
+                    if #out >= CFG.MaxItems then break end
+                    if c:IsA("Tool") then add(c) end
+                end
+            end
+        end
+        return out
+    end
+
+local objs = {}
+
+    local function label(size)
+        local t = Instance.new("TextLabel")
+        t.BackgroundTransparency = 1
+        t.Font = Enum.Font.Code
+        t.TextSize = size or 13
+        t.TextColor3 = Color3.new(1, 1, 1)
+        t.TextStrokeTransparency = 0.3
+        t.AnchorPoint = Vector2.new(0.5, 0.5)
+        t.Size = UDim2.fromOffset(160, 16)
+        t.Visible = false
+        t.Parent = gui
+        return t
+    end
+
+    local function frame(color)
+        local f = Instance.new("Frame")
+        f.BorderSizePixel = 0
+        f.BackgroundColor3 = color or Color3.new(1, 1, 1)
+        f.Visible = false
+        f.Active = false
+        f.Parent = gui
+        return f
+    end
+
+    local function itemCard()
+        local SIZE = CFG.CardW
+        local card = Instance.new("Frame")
+        card.AnchorPoint = Vector2.new(0, 0.5)
+        card.Size = UDim2.fromOffset(SIZE, SIZE)
+        card.BackgroundColor3 = Color3.new(1, 1, 1)
+        card.BackgroundTransparency = 0.05
+        card.BorderSizePixel = 0
+        card.Visible = false
+        card.Active = false
+        card.Parent = gui
+        Instance.new("UICorner", card).CornerRadius = UDim.new(1, 0)
+        local stroke = Instance.new("UIStroke", card)
+        stroke.Color = UNKNOWN_BG
+        stroke.Thickness = 2
+        stroke.Transparency = 0
+
+        local img = Instance.new("ImageLabel")
+        img.BackgroundTransparency = 1
+        img.AnchorPoint = Vector2.new(0.5, 0.5)
+        img.Position = UDim2.fromScale(0.5, 0.5)
+        img.Size = UDim2.new(1, -4, 1, -4)
+        img.ScaleType = Enum.ScaleType.Fit
+        img.Image = ""
+        img.Parent = card
+        Instance.new("UICorner", img).CornerRadius = UDim.new(1, 0)
+
+        return { card = card, img = img, stroke = stroke }
+    end
+
+    local function newObj()
+        local o = {
+            name = label(CFG.NameSize), dist = label(CFG.DistSize), hpText = label(CFG.HpTextSize),
+            hpBack = frame(Color3.new(0, 0, 0)), hpFill = frame(Color3.fromRGB(0, 255, 90)),
+            lines = {}, items = {},
+        }
+        o.hpBack.BackgroundTransparency = 0.35
+        o.hpText.Size = UDim2.fromOffset(40, 14)
+        o.hpText.TextColor3 = Color3.fromRGB(140, 255, 170)
+        for i = 1, 14 do
+            local l = frame()
+            l.AnchorPoint = Vector2.new(0.5, 0.5)
+            l.BackgroundTransparency = 0.1
+            o.lines[i] = l
+        end
+        for i = 1, CFG.MaxItems do
+            o.items[i] = itemCard()
+        end
+        return o
+    end
+
+    local function hide(o)
+        o.name.Visible, o.dist.Visible, o.hpText.Visible = false, false, false
+        o.hpBack.Visible, o.hpFill.Visible = false, false
+        for _, l in ipairs(o.lines) do l.Visible = false end
+        for _, it in ipairs(o.items) do it.card.Visible = false end
+    end
+
+    local function destroyObj(p)
+        local o = objs[p]
+        if not o then return end
+        for _, k in ipairs({ "name", "dist", "hpText", "hpBack", "hpFill" }) do pcall(function() o[k]:Destroy() end) end
+        for _, l in ipairs(o.lines) do pcall(function() l:Destroy() end) end
+        for _, it in ipairs(o.items) do pcall(function() it.card:Destroy() end) end
+        objs[p] = nil
+    end
+
+    local function setLine(f, a, b)
+        local v = b - a
+        local len = v.Magnitude
+        if len < 1 then f.Visible = false return end
+        f.Visible = true
+        f.Size = UDim2.fromOffset(math.ceil(len), 1)
+        f.Position = UDim2.fromOffset((a.X + b.X) / 2, (a.Y + b.Y) / 2)
+        f.Rotation = math.deg(math.atan2(v.Y, v.X))
+    end
+
+local function update()
+        if GEN ~= env.EspGen then return end
+        local cam = workspace.CurrentCamera
+        if not cam then return end
+
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= LP then
+                local o = objs[p]
+                if not o then o = newObj() objs[p] = o end
+                local char = p.Character
+                local hum = char and char:FindFirstChildOfClass("Humanoid")
+                local head = char and char:FindFirstChild("Head")
+                local root = char and char:FindFirstChild("HumanoidRootPart")
+
+                if CFG.On and hum and head and root and hum.Health > 0 then
+                    local dist = (root.Position - cam.CFrame.Position).Magnitude
+                    local rsp, on = cam:WorldToViewportPoint(root.Position)
+                    if on and dist <= CFG.MaxDist then
+                        local top = cam:WorldToViewportPoint(head.Position + Vector3.new(0, 1.2, 0))
+                        local bot = cam:WorldToViewportPoint(root.Position - Vector3.new(0, 3.2, 0))
+                        local h = math.max(math.abs(bot.Y - top.Y), 12)
+                        local barH = math.clamp(h, CFG.MinBarHeight, CFG.MaxBarHeight)
+                        local w = h / 2
+                        local cx = rsp.X
+                        local topY, botY = top.Y, top.Y + h
+                        local barTopY = topY + (h - barH) / 2
+                        local barBotY = barTopY + barH
 
                         o.name.Visible = CFG.Name
                         if CFG.Name then
