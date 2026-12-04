@@ -803,34 +803,18 @@ do
         Callback = function(s) if s then start() else stop() end end,
     })
 
-    local function commas(n)
-        local s, k = tostring(n), 1
-        while k > 0 do s, k = s:gsub("^(-?%d+)(%d%d%d)", "%1,%2") end
-        return s
-    end
-    local AMOUNTS = { 10000, 50000, 100000, 250000, 500000, 1000000 }
-    local amLabels, amMap = {}, {}
-    for _, v in ipairs(AMOUNTS) do
-        local l = "$" .. commas(v)
-        amLabels[#amLabels + 1] = l
-        amMap[l] = v
-    end
-
-    FarmTab:Dropdown({
-        Title = "Money :",
-        Values = amLabels,
-        Value = "$" .. commas(BANK.At),
-        Callback = function(v)
-            if type(v) == "table" then v = v.Title or v[1] end
-            if amMap[v] then BANK.At = amMap[v] end
-        end,
-    })
-    FarmTab:Toggle({
-        Title = "Auto ATM",
-        Flag = "AutoBank",
-        Value = false,
-        Callback = function(s) BANK.On = s BANK.nextTry = 0 end,
-    })
-
-    _G.StartDeliver, _G.StopDeliver = start, stop
-end
+    local okUi, errUi = pcall(function()
+        FarmTab:Slider({
+            Title = "ฝากเมื่อเงินสดถึง ($)",
+            Flag = "BankAt",
+            Value = { Min = 10000, Max = 1000000, Default = BANK.At },
+            Callback = function(v) BANK.At = math.max(1000, math.floor(v / 1000) * 1000) end,
+        })
+        FarmTab:Toggle({
+            Title = "Auto ฝากเงิน ATM",
+            Flag = "AutoBank",
+            Value = false,
+            Callback = function(s) BANK.On = s BANK.nextTry = 0 end,
+        })
+    end)
+    if not okUi then warn("[Bank] สร้าง UI ไม่ได้: " .. tostring(errUi)) end
