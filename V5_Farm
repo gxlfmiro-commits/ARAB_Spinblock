@@ -1,0 +1,137 @@
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local CoreGui = game:GetService("CoreGui")
+local UserInputService = game:GetService("UserInputService")
+local Lighting = game:GetService("Lighting")
+local Workspace = game:GetService("Workspace")
+local LocalPlayer = Players.LocalPlayer
+
+
+local WindUI = loadstring(game:HttpGet("https://github.com/Footagesus/WindUI/releases/latest/download/main.lua"))()
+local Window = WindUI:CreateWindow({
+    Title = "DEKHOI Hub Farm 💵 [ BS V2 ]",
+    Icon = "swords",
+    Author = "My Konpok8 ✓",
+    Folder = "MyXhub",
+    Size = UDim2.fromOffset(500, 350),
+    Transparent = true,
+    Theme = "Violet",
+    Resizable = true,
+    SideBarWidth = 200,
+    HideSearchBar = true,
+    ScrollBarEnabled = true,
+
+            Background = "rbxassetid://96810723288346", -- rbxassetid
+
+    User = {
+        Enabled = true,
+        Anonymous = false,
+        Callback = function()
+            print("clicked")
+        end,
+    },
+})
+
+Window:Tag({
+    Title = "Paid",
+    Icon = "lock-keyhole-open",
+    Color = Color3.fromHex("#63F86D"),
+    Radius = 13,
+})
+
+Window:EditOpenButton({ Enabled = false })
+
+local ScreenGui = Instance.new("ScreenGui")
+local ToggleBtn = Instance.new("ImageButton")
+
+ScreenGui.Name = "WindUI_Toggle"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.Parent = CoreGui
+
+ToggleBtn.Size = UDim2.new(0, 50, 0, 50)
+ToggleBtn.Position = UDim2.new(0, 20, 0.5, -25)
+ToggleBtn.BackgroundTransparency = 1
+ToggleBtn.Image = "rbxassetid://110173817504743" 
+ToggleBtn.Active = true
+ToggleBtn.Draggable = true
+ToggleBtn.Parent = ScreenGui
+
+local opened = true
+
+local function toggle()
+    opened = not opened
+    if Window.UI then
+        Window.UI.Enabled = opened
+    else
+        Window:Toggle()
+    end
+end
+
+ToggleBtn.MouseButton1Click:Connect(function()
+    ToggleBtn:TweenSize(
+        UDim2.new(0, 56, 0, 56),
+        Enum.EasingDirection.Out,
+        Enum.EasingStyle.Quad,
+        0.12,
+        true,
+        function()
+            ToggleBtn:TweenSize(
+                UDim2.new(0, 50, 0, 50),
+                Enum.EasingDirection.Out,
+                Enum.EasingStyle.Quad,
+                0.12,
+                true
+            )
+        end
+    )
+    toggle()
+end)
+
+UserInputService.InputBegan:Connect(function(input, gp)
+    if gp then return end
+    if input.KeyCode == Enum.KeyCode.G then
+        pcall(function() Window:Toggle() end) -- แก้จาก toggle() ที่ไม่เคยถูกประกาศ
+    end
+end)
+
+local infoTab = Window:Tab({ Title = "Info", Icon = "info" })
+
+Window:Divider()
+
+local MainSection = Window:Section({
+    Title = "Main",
+    Icon = "star",
+    Opened = false,
+})
+
+local MiscTab = MainSection:Tab({ Title = "Misc", Icon = "layout-grid" })
+local FarmTab = MainSection:Tab({ Title = "Farm :", Icon = "rocket" })
+local serverTab = MainSection:Tab({ Title = "server", Icon = "server" })
+Window:Divider()
+local ConfigTab = Window:Tab({ Title = "setting", Icon = "settings" })
+
+local function copyLink(name, url)
+    local function note(text)
+        pcall(function() WindUI:Notify({ Title = name, Content = text, Duration = 3 }) end)
+    end
+    if not url or url == "" then return note("ยังไม่ได้ใส่ลิงก์") end
+    local clip = setclipboard or toclipboard
+    if typeof(clip) ~= "function" then return note(url) end
+    note(pcall(clip, url) and "คัดลอกลิงก์แล้ว" or "คัดลอกไม่ได้")
+end
+
+infoTab:Button({
+    Title = '<font color="#5865F2">Discord</font>',
+    Icon = "message-circle",
+    Callback = function()
+        copyLink("Discord", "https://discord.gg/6nYtsQgpM2")
+    end,
+})
+
+infoTab:Button({
+    Title = '<font color="#000000">TikTok</font>',
+    Icon = "music",
+    Callback = function()
+        copyLink("TikTok", "tiktok.com/@gxlfmhenmht")
+    end,
+})
