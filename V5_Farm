@@ -4,12 +4,12 @@ local CoreGui = game:GetService("CoreGui")
 local UserInputService = game:GetService("UserInputService")
 local Lighting = game:GetService("Lighting")
 local Workspace = game:GetService("Workspace")
-local LocalPlayer = Players.LocalPlayer
+ตัวทดลอง LocalPlayer = Players.LocalPlayer
 
 
 local WindUI = loadstring(game:HttpGet("https://github.com/Footagesus/WindUI/releases/latest/download/main.lua"))()
 local Window = WindUI:CreateWindow({
-    Title = "DEKHOI Hub Farm 💵 [ BS V2 ] ตัวทดลอง",
+    Title = "DEKHOI Hub Farm 💵 [ BS V2 ]",
     Icon = "swords",
     Author = "My Konpok8 ✓",
     Folder = "MyXhub",
