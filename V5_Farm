@@ -9,7 +9,7 @@ local LocalPlayer = Players.LocalPlayer
 
 local WindUI = loadstring(game:HttpGet("https://github.com/Footagesus/WindUI/releases/latest/download/main.lua"))()
 local Window = WindUI:CreateWindow({
-    Title = "DEKHOI Hub Farm 💵 [ BS V2 ]",
+    Title = "DEKHOI Hub Farm 💵 [ BS V2 ] ตัวทดลอง",
     Icon = "swords",
     Author = "My Konpok8 ✓",
     Folder = "MyXhub",
@@ -321,9 +321,8 @@ do
         BEACON_POS = Vector3.new(1544.5, 255.5, -527.8),
         SETTLE = 0.2,
         DELIVER_WAIT = 6,
-        FAIL_STOP = 5,
-        REQUIRE_ANIM = true, -- true = ต้องเห็นอนิเมชั่นนั่งก่อนถึงจะวาร์ป
-        ANIM_WAIT = 1.0,     -- รออนิเมชั่นนั่งกี่วินาทีต่อการลอง 1 ครั้ง
+        REQUIRE_ANIM = true,
+        ANIM_WAIT = 1.0,
     }
 
     local running, busy = false, false
@@ -332,16 +331,14 @@ do
     local lvlHint, curOrder = 1, nil
     local needBeacon = false
     local orders = {}
-    local setToggle
     local pool, lastScan, lastGood = {}, 0, nil
-    local moved = {}                                -- [seat] = ตำแหน่งเดิมของเก้าอี้
-    local bad = setmetatable({}, { __mode = "k" })  -- [seat] = เวลาที่พ้นโทษ
+    local moved = {}
+    local bad = setmetatable({}, { __mode = "k" })
 
     local function notify(t, d)
         pcall(function() WindUI:Notify({ Title = "Delivery", Content = t, Duration = d or 3 }) end)
     end
 
-    -- คืนเก้าอี้ทุกตัวที่ย้ายไปกลับที่เดิม (หลังรอบปัจจุบันจบ)
     local function restoreChair()
         task.spawn(function()
             local t0 = os.clock()
@@ -353,14 +350,6 @@ do
                 moved[seat] = nil
             end
         end)
-    end
-
-    local function halt(why)
-        running = false
-        notify("หยุดเอง: " .. why, 6)
-        warn("[Deliver] หยุดเอง: " .. why)
-        restoreChair()
-        if setToggle then pcall(setToggle, false) end
     end
 
     -- ===== สแกนตารางออเดอร์ของเกม =====
@@ -500,7 +489,7 @@ do
             if hum.SeatPart and hum.SeatPart ~= seat then hum.Sit = false task.wait(0.15) end
             hrp.AssemblyLinearVelocity = Vector3.zero
             seat.AssemblyLinearVelocity = Vector3.zero
-            seat.CFrame = hrp.CFrame * CFrame.new(0, -2.5, 0) -- ดึงเก้าอี้มาใต้ตัว
+            seat.CFrame = hrp.CFrame * CFrame.new(0, -2.5, 0)
             task.wait(0.08)
             pcall(seat.Sit, seat, hum)
             local t0 = os.clock()
@@ -537,7 +526,7 @@ do
             local seat = list[i]
             moved[seat] = moved[seat] or seat.CFrame
             if sitOn(seat, hum, hrp) then
-                seat.CFrame = CFrame.new(pos) -- นั่งแล้วและอนิเมชั่นเล่นแล้ว ค่อยวาร์ป
+                seat.CFrame = CFrame.new(pos)
                 local t0 = os.clock()
                 while (hrp.Position - pos).Magnitude > 12 and os.clock() - t0 < 0.8 do task.wait(0.03) end
                 local arrived = (hrp.Position - pos).Magnitude <= 12
@@ -652,10 +641,83 @@ do
         return true
     end
 
+    -- พลาดแล้วไม่ปิดระบบ: warn (ไม่ถี่) + รอเพิ่มทีละนิด + ล้างเก้าอี้ที่ถูกพักใช้
     local function failed(msg)
         fails += 1
-        warn("[Deliver] " .. msg)
-        if fails >= CFG.FAIL_STOP then halt(msg) end
+        if fails % 5 == 1 then warn("[Deliver] " .. msg .. " (พลาดติดกัน " .. fails .. ") ลองใหม่เรื่อยๆ") end
+        if fails % 3 == 0 then
+            table.clear(bad)
+            lastScan = 0
+        end
+        task.wait(math.min(0.5 * fails, 5))
+    end
+
+    -- ===== ฝากเงินเข้า ATM =====
+    local BK = XX:FindFirstChild("BankAction")
+    local BANK = { On = false, At = 50000, needATM = false, total = 0, atms = {}, scanned = 0, nextTry = 0 }
+
+    local function cashNow()
+        return tonumber(lp:GetAttribute("Money")) or tonumber(lp:GetAttribute("Cash")) or 0
+    end
+
+    local function scanATMs()
+        if #BANK.atms > 0 and os.clock() - BANK.scanned < 60 then return end
+        local list, n = {}, 0
+        for _, d in ipairs(workspace:GetDescendants()) do
+            if d:IsA("ProximityPrompt") and d.ActionText == "Open ATM"
+                and not d:GetFullName():find("MansionATM", 1, true) then
+                local p = promptPos(d)
+                if p then list[#list + 1] = p end
+            end
+            n += 1
+            if n % 4000 == 0 then task.wait() end
+        end
+        BANK.atms, BANK.scanned = list, os.clock()
+    end
+
+    local function depositCall(amount)
+        local ok, s, a, b = pcall(BK.InvokeServer, BK, XXNet.token(), "deposit", amount)
+        return ok and s == true, s, a, b
+    end
+
+    local function maybeBank()
+        if not (BANK.On and BK) or os.clock() < BANK.nextTry then return end
+        local amount = math.floor(cashNow())
+        if amount < BANK.At then return end
+
+        local ok, s, a, b = false
+        if not BANK.needATM then
+            ok, s, a, b = depositCall(amount)
+            if not ok then BANK.needATM = true end
+        end
+        if not ok then
+            scanATMs()
+            local hrp = lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
+            if not hrp or #BANK.atms == 0 then
+                warn("[Bank] ไม่เจอตู้ ATM ที่ใช้ได้")
+                BANK.nextTry = os.clock() + 10
+                return
+            end
+            table.sort(BANK.atms, function(x, y)
+                return (x - hrp.Position).Magnitude < (y - hrp.Position).Magnitude
+            end)
+            local okGo, why = seatTp(BANK.atms[1] + Vector3.new(0, 3, 0))
+            if not okGo then
+                warn("[Bank] ไป ATM ไม่ได้: " .. tostring(why))
+                BANK.nextTry = os.clock() + 10
+                return
+            end
+            amount = math.floor(cashNow())
+            ok, s, a, b = depositCall(amount)
+        end
+
+        if ok then
+            BANK.total += amount
+            notify(("ฝาก $%d แล้ว (ยอดธนาคาร $%s)"):format(amount, tostring(b)), 3)
+        else
+            warn("[Bank] ฝากไม่สำเร็จ:", tostring(s), tostring(a), "ลองใหม่ใน 10 วิ")
+            BANK.nextTry = os.clock() + 10
+        end
     end
 
     -- ===== 1 รอบ =====
@@ -670,10 +732,10 @@ do
             end
             if not ok then
                 local okB, whyB = goBeacon()
-                if not okB then failed("ไปบีคอนไม่ได้: " .. tostring(whyB)) task.wait(0.5) return end
+                if not okB then failed("ไปบีคอนไม่ได้: " .. tostring(whyB)) return end
                 tryOrder()
             end
-            if not (active and target) then failed("สั่งออเดอร์ไม่สำเร็จ") task.wait(0.5) return end
+            if not (active and target) then failed("สั่งออเดอร์ไม่สำเร็จ") return end
         end
 
         local dest = target.pos
@@ -704,15 +766,15 @@ do
             earned += gain
             active, target = false, nil
             notify(("ส่งแล้ว +$%d (รวม %d ครั้ง | $%d)"):format(gain, trips, earned), 2)
+            maybeBank()
         elseif result == "cancelled" then
             stuck = 0
             active, target = false, nil
             notify("ออเดอร์ถูกปิดโดยไม่ได้เงิน สั่งใหม่", 2)
         else
             stuck += 1
-            warn("[Deliver] ไม่ได้ toast ส่งสำเร็จ (ติดค้าง " .. stuck .. ")")
             if stuck >= 2 then active, target, stuck = false, nil, 0 end
-            failed("ส่งไม่สำเร็จ")
+            failed("ไม่ได้ toast ส่งสำเร็จ")
         end
     end
 
@@ -735,13 +797,41 @@ do
         restoreChair()
     end
 
-    local tg = FarmTab:Toggle({
-        Title = "Auto Delivery (สั่ง + วาร์ปส่ง + สลับงานตามเลเวล)",
+    FarmTab:Toggle({
+        Title = "Auto Delivery",
         Flag = "DeliveryOn",
         Value = false,
         Callback = function(s) if s then start() else stop() end end,
     })
-    if tg and type(tg.Set) == "function" then setToggle = function(v) tg:Set(v) end end
+
+    local function commas(n)
+        local s, k = tostring(n), 1
+        while k > 0 do s, k = s:gsub("^(-?%d+)(%d%d%d)", "%1,%2") end
+        return s
+    end
+    local AMOUNTS = { 10000, 50000, 100000, 250000, 500000, 1000000 }
+    local amLabels, amMap = {}, {}
+    for _, v in ipairs(AMOUNTS) do
+        local l = "$" .. commas(v)
+        amLabels[#amLabels + 1] = l
+        amMap[l] = v
+    end
+
+    FarmTab:Dropdown({
+        Title = "Money :",
+        Values = amLabels,
+        Value = "$" .. commas(BANK.At),
+        Callback = function(v)
+            if type(v) == "table" then v = v.Title or v[1] end
+            if amMap[v] then BANK.At = amMap[v] end
+        end,
+    })
+    FarmTab:Toggle({
+        Title = "Auto ATM",
+        Flag = "AutoBank",
+        Value = false,
+        Callback = function(s) BANK.On = s BANK.nextTry = 0 end,
+    })
 
     _G.StartDeliver, _G.StopDeliver = start, stop
 end
