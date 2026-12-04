@@ -549,7 +549,7 @@ do
         return false, ("%s (ลองแล้ว %d ตัว)"):format(why, tried)
     end
 
-    -- ===== prompt ส่งของ =====
+    -- ===== promendอง =====
     local function promptPos(p)
         local pp = p.Parent
         if pp and pp:IsA("Attachment") then return pp.WorldPosition end
@@ -818,3 +818,5 @@ do
         })
     end)
     if not okUi then warn("[Bank] สร้าง UI ไม่ได้: " .. tostring(errUi)) end
+    _G.StartDeliver, _G.StopDeliver = start, stop    -- <<< เพิ่มบรรทัดนี้
+end                                                  -- <<< เพิ่มบรรทัดนี้ (ชิดซ้ายสุด ไม่มียอหน้า
