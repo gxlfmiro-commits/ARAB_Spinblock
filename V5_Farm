@@ -305,6 +305,7 @@ end
 do
     local RS = game:GetService("ReplicatedStorage")
     local Players = game:GetService("Players")
+    local RunService = game:GetService("RunService")
     local lp = Players.LocalPlayer
     local XX = RS:WaitForChild("XXSpin", 10)
     local BA = XX and XX:FindFirstChild("BaysideJobAction")
@@ -322,8 +323,13 @@ do
         SETTLE = 0.2,
         DELIVER_WAIT = 6,
         FAIL_STOP = 5,
-        REQUIRE_ANIM = true, -- true = ต้องเห็นอนิเมชั่นนั่งก่อนถึงจะวาร์ป
-        ANIM_WAIT = 1.0,     -- รออนิเมชั่นนั่งกี่วินาทีต่อการลอง 1 ครั้ง
+        REQUIRE_ANIM = true,
+        ANIM_WAIT = 1.0,
+        SIT_COOLDOWN = 2,   -- รอหลังนั่งติดก่อนย้ายเก้าอี้ (วิ)
+        MOVE_SPEED = 140,   -- ความเร็วไหลไปจุดหมาย (studs/วิ)
+        MIN_MOVE = 0.6,
+        MAX_MOVE = 6,
+        PULL_TIME = 0.25,   -- เวลาไหลเก้าอี้มาหาตัว
     }
 
     local running, busy = false, false
@@ -334,18 +340,17 @@ do
     local orders = {}
     local setToggle
     local pool, lastScan, lastGood = {}, 0, nil
-    local moved = {}                                -- [seat] = ตำแหน่งเดิมของเก้าอี้
-    local bad = setmetatable({}, { __mode = "k" })  -- [seat] = เวลาที่พ้นโทษ
+    local moved = {}
+    local bad = setmetatable({}, { __mode = "k" })
 
     local function notify(t, d)
         pcall(function() WindUI:Notify({ Title = "Delivery", Content = t, Duration = d or 3 }) end)
     end
 
-    -- คืนเก้าอี้ทุกตัวที่ย้ายไปกลับที่เดิม (หลังรอบปัจจุบันจบ)
     local function restoreChair()
         task.spawn(function()
             local t0 = os.clock()
-            while busy and os.clock() - t0 < 8 do task.wait(0.1) end
+            while busy and os.clock() - t0 < 12 do task.wait(0.1) end
             local hum = lp.Character and lp.Character:FindFirstChildOfClass("Humanoid")
             if hum and hum.SeatPart and moved[hum.SeatPart] then hum.Sit = false task.wait(0.2) end
             for seat, home in pairs(moved) do
@@ -459,6 +464,7 @@ do
             if a == b then return false end
             if a == lastGood then return true end
             if b == lastGood then return false end
+            if a.Anchored ~= b.Anchored then return not a.Anchored end
             return (a.Position - hrp.Position).Magnitude < (b.Position - hrp.Position).Magnitude
         end)
         return list
@@ -494,14 +500,41 @@ do
         return hum.SeatPart == seat and hum.Sit and (hrp.Position - seat.Position).Magnitude < 8
     end
 
+    -- ไหลเก้าอี้ไปที่หมายแบบเร่งแล้วชะลอ ถ้าส่ง hum มา จะยกเลิกเมื่อตัวหลุดจากเก้าอี้
+    local function glide(seat, toCF, dur, hum)
+        local from, t0 = seat.CFrame, os.clock()
+        while true do
+            local a = math.clamp((os.clock() - t0) / dur, 0, 1)
+            local e = a * a * (3 - 2 * a)
+            seat.CFrame = from:Lerp(toCF, e)
+            seat.AssemblyLinearVelocity = Vector3.zero
+            seat.AssemblyAngularVelocity = Vector3.zero
+            if a >= 1 then return true end
+            if hum and hum.SeatPart ~= seat then return false end
+            RunService.Heartbeat:Wait()
+        end
+    end
+
+    local function pullSeat(seat, hrp)
+        local want = hrp.CFrame * CFrame.new(0, -2.5, 0)
+        glide(seat, want, CFG.PULL_TIME)
+        for _ = 1, 6 do
+            if (seat.Position - want.Position).Magnitude < 3 then return true end
+            task.wait(0.03)
+            seat.CFrame = want
+        end
+        return (seat.Position - hrp.Position).Magnitude < 6
+    end
+
     local function sitOn(seat, hum, hrp)
         for _ = 1, 2 do
             if hum.Health <= 0 then return false end
             if hum.SeatPart and hum.SeatPart ~= seat then hum.Sit = false task.wait(0.15) end
             hrp.AssemblyLinearVelocity = Vector3.zero
-            seat.AssemblyLinearVelocity = Vector3.zero
-            seat.CFrame = hrp.CFrame * CFrame.new(0, -2.5, 0) -- ดึงเก้าอี้มาใต้ตัว
-            task.wait(0.08)
+            if not pullSeat(seat, hrp) then
+                print(("[Deliver] ดึงเก้าอี้ไม่มา anchored=%s %s"):format(tostring(seat.Anchored), seat:GetFullName()))
+                return false
+            end
             pcall(seat.Sit, seat, hum)
             local t0 = os.clock()
             while os.clock() - t0 < CFG.ANIM_WAIT do
@@ -531,28 +564,47 @@ do
         local list = candidates(hrp)
         if #list == 0 then return false, "ไม่เจอที่นั่งที่ใช้ได้ในแมพ" end
 
+        local near = (hrp.Position - pos).Magnitude < 25
         local why = "นั่งไม่ติด/อนิเมชั่นนั่งไม่เล่น"
         local tried = math.min(#list, 6)
         for i = 1, tried do
             local seat = list[i]
             moved[seat] = moved[seat] or seat.CFrame
+            local okMove = false
+
             if sitOn(seat, hum, hrp) then
-                seat.CFrame = CFrame.new(pos) -- นั่งแล้วและอนิเมชั่นเล่นแล้ว ค่อยวาร์ป
-                local t0 = os.clock()
-                while (hrp.Position - pos).Magnitude > 12 and os.clock() - t0 < 0.8 do task.wait(0.03) end
-                local arrived = (hrp.Position - pos).Magnitude <= 12
+                if near then
+                    seat.CFrame = CFrame.new(pos)
+                    okMove = true
+                else
+                    task.wait(CFG.SIT_COOLDOWN) -- พักหลังนั่งติด
+                    if isSeated(hum, hrp, seat) then
+                        local dist = (hrp.Position - pos).Magnitude
+                        local dur = math.clamp(dist / CFG.MOVE_SPEED, CFG.MIN_MOVE, CFG.MAX_MOVE)
+                        okMove = glide(seat, CFrame.new(pos), dur, hum)
+                        if not okMove then why = "ตัวหลุดจากเก้าอี้ระหว่างย้าย" end
+                    else
+                        why = "ตัวหลุดจากเก้าอี้ระหว่างพัก"
+                    end
+                end
+
+                if okMove then
+                    local t0 = os.clock()
+                    while (hrp.Position - pos).Magnitude > 12 and os.clock() - t0 < 0.8 do task.wait(0.03) end
+                    okMove = (hrp.Position - pos).Magnitude <= 12
+                    if not okMove then why = "ตัวละครไม่ตามที่นั่งไป" end
+                end
 
                 hum.Sit = false
                 local t1 = os.clock()
                 while hum.SeatPart and os.clock() - t1 < 0.5 do task.wait(0.03) end
 
-                if arrived then
+                if okMove then
                     lastGood = seat
                     task.wait(CFG.SETTLE)
                     return true
                 end
                 dropSeat(seat)
-                why = "ตัวละครไม่ตามที่นั่งไป"
             else
                 hum.Sit = false
                 dropSeat(seat)
@@ -597,7 +649,6 @@ do
         end
     end
 
-    -- "delivered" = ส่งสำเร็จ, "cancelled" = เซิร์ฟเวอร์ปิดออเดอร์โดยไม่มี toast ส่งสำเร็จ, "timeout"
     local function waitResult(sec)
         local t0 = os.clock()
         while running and os.clock() - t0 < sec do
@@ -736,7 +787,7 @@ do
     end
 
     -- ===== UI (WindUI) =====
-        local tg = FarmTab:Toggle({
+    local tg = FarmTab:Toggle({
         Title = "Auto Delivery (สั่ง + วาร์ปส่ง + สลับงานตามเลเวล)",
         Flag = "DeliveryOn",
         Value = false,
