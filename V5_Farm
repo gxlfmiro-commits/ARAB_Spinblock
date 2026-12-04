@@ -1,10 +1,10 @@
-local Players = game:GetService("Players")
+local players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local CoreGui = game:GetService("CoreGui")
 local UserInputService = game:GetService("UserInputService")
 local Lighting = game:GetService("Lighting")
 local Workspace = game:GetService("Workspace")
-ตัวทดลอง LocalPlayer = Players.LocalPlayer
+LocalPlayer = Players.LocalPlayer
 
 
 local WindUI = loadstring(game:HttpGet("https://github.com/Footagesus/WindUI/releases/latest/download/main.lua"))()
