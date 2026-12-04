@@ -302,3 +302,447 @@ do
     end
 end
 
+do
+    local RS = game:GetService("ReplicatedStorage")
+    local Players = game:GetService("Players")
+    local lp = Players.LocalPlayer
+    local XX = RS:WaitForChild("XXSpin", 10)
+    local BA = XX and XX:FindFirstChild("BaysideJobAction")
+    local BE = XX and XX:FindFirstChild("BaysideJobEvent")
+    local JE = XX and XX:FindFirstChild("JobEvent")
+    local netMod = XX and XX:FindFirstChild("XXNet")
+    if not (BA and BE and JE and netMod) then warn("[Deliver] ไม่เจอ remote งานส่งของ") return end
+    local XXNet = require(netMod)
+
+    local CFG = {
+        AUTO_SWITCH = true,
+        ORDER = "drink",
+        PROBE_EVERY = 4,
+        BEACON_POS = Vector3.new(1544.5, 255.5, -527.8),
+        SETTLE = 0.2,
+        DELIVER_WAIT = 6,
+        FAIL_STOP = 5,
+        REQUIRE_ANIM = true, -- true = ต้องเห็นอนิเมชั่นนั่งก่อนถึงจะวาร์ป
+        ANIM_WAIT = 1.0,     -- รออนิเมชั่นนั่งกี่วินาทีต่อการลอง 1 ครั้ง
+    }
+
+    local running, busy = false, false
+    local target, active, delivered, clearedAt, gain = nil, false, false, nil, 0
+    local fails, stuck, trips, earned = 0, 0, 0, 0
+    local lvlHint, curOrder = 1, nil
+    local needBeacon = false
+    local orders = {}
+    local setToggle
+    local pool, lastScan, lastGood = {}, 0, nil
+    local moved = {}                                -- [seat] = ตำแหน่งเดิมของเก้าอี้
+    local bad = setmetatable({}, { __mode = "k" })  -- [seat] = เวลาที่พ้นโทษ
+
+    local function notify(t, d)
+        pcall(function() WindUI:Notify({ Title = "Delivery", Content = t, Duration = d or 3 }) end)
+    end
+
+    -- คืนเก้าอี้ทุกตัวที่ย้ายไปกลับที่เดิม (หลังรอบปัจจุบันจบ)
+    local function restoreChair()
+        task.spawn(function()
+            local t0 = os.clock()
+            while busy and os.clock() - t0 < 8 do task.wait(0.1) end
+            local hum = lp.Character and lp.Character:FindFirstChildOfClass("Humanoid")
+            if hum and hum.SeatPart and moved[hum.SeatPart] then hum.Sit = false task.wait(0.2) end
+            for seat, home in pairs(moved) do
+                if seat.Parent then seat.CFrame = home end
+                moved[seat] = nil
+            end
+        end)
+    end
+
+    local function halt(why)
+        running = false
+        notify("หยุดเอง: " .. why, 6)
+        warn("[Deliver] หยุดเอง: " .. why)
+        restoreChair()
+        if setToggle then pcall(setToggle, false) end
+    end
+
+    -- ===== สแกนตารางออเดอร์ของเกม =====
+    local function loadOrders()
+        if #orders > 0 then return end
+        local seen = {}
+        if getgc then
+            for _, t in ipairs(getgc(true)) do
+                if type(t) == "table" then
+                    local ok, id, lv, mu, nm, ic = pcall(function()
+                        return rawget(t, "id"), rawget(t, "level"), rawget(t, "mult"), rawget(t, "name"), rawget(t, "icon")
+                    end)
+                    if ok and type(id) == "string" and type(lv) == "number" and type(mu) == "number"
+                        and type(nm) == "string" and type(ic) == "string" and not seen[id] then
+                        seen[id] = true
+                        orders[#orders + 1] = { id = id, level = lv, mult = mu, name = nm }
+                    end
+                end
+            end
+        end
+        if #orders == 0 then
+            warn("[Deliver] สแกนตารางออเดอร์ไม่เจอ ใช้ drink อย่างเดียว (executor ไม่มี getgc?)")
+            orders[1] = { id = "drink", level = 1, mult = 0.5, name = "Drink" }
+        end
+        table.sort(orders, function(a, b) return a.mult > b.mult end)
+        for _, o in ipairs(orders) do
+            print(("[Deliver] ออเดอร์ %s (%s) เลเวล %d ตัวคูณ %s"):format(o.id, o.name, o.level, tostring(o.mult)))
+        end
+    end
+
+    -- ===== อีเวนต์จากเซิร์ฟเวอร์ =====
+    BE.OnClientEvent:Connect(function(kind, a, b, c)
+        if kind == "target" and a == "delivery" and typeof(b) == "Vector3" then
+            target, active, clearedAt = { pos = b, label = c }, true, nil
+        elseif kind == "clear" and a == "delivery" then
+            active, clearedAt = false, os.clock()
+        elseif kind == "toast" and type(a) == "string" and a:find("^Delivered") then
+            delivered = true
+            gain = tonumber(((a:match("%$([%d,]+)") or "0"):gsub(",", ""))) or 0
+        elseif kind == "orderMenu" then
+            if type(a) == "number" then lvlHint = math.max(lvlHint, a) end
+            task.delay(0.3, function()
+                for _, g in ipairs(lp.PlayerGui:GetChildren()) do
+                    if g:IsA("ScreenGui") and g.Enabled then
+                        for _, d in ipairs(g:GetDescendants()) do
+                            if d:IsA("TextLabel") and d.Text == "Wacdonlas Orders" then g.Enabled = false break end
+                        end
+                    end
+                end
+            end)
+        end
+    end)
+
+    -- เลข 2 ใน ("xp","delivery",125,2,true) น่าจะเป็นเลเวล แต่ยังไม่ยืนยัน
+    JE.OnClientEvent:Connect(function(kind, a, b, c)
+        if kind == "xp" and a == "delivery" and type(c) == "number" then
+            lvlHint = math.max(lvlHint, c)
+        end
+    end)
+
+    -- ===== หาที่นั่งทุกตัวในแมพ =====
+    local function usable(s)
+        if not (s.Parent and s:IsA("Seat")) or s.Occupant or s.Disabled then return false end
+        local veh = workspace:FindFirstChild("Vehicles")
+        if veh and s:IsDescendantOf(veh) then return false end
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p.Character and s:IsDescendantOf(p.Character) then return false end
+        end
+        return true
+    end
+
+    local function scanSeats()
+        local list, n = {}, 0
+        for _, d in ipairs(workspace:GetDescendants()) do
+            if d:IsA("Seat") then list[#list + 1] = d end
+            n += 1
+            if n % 4000 == 0 then task.wait() end
+        end
+        pool, lastScan = list, os.clock()
+        if not lastGood then
+            local ok, s = pcall(function()
+                return workspace.Map.Tiles.MedicalClinicTIle.MedicalClinic.Interior:GetChildren()[11].FurnitureSeat
+            end)
+            if ok and s and s:IsA("Seat") then lastGood = s end
+        end
+        print(("[Deliver] สแกนเจอที่นั่ง %d ตัว"):format(#list))
+    end
+
+    local function candidates(hrp)
+        if #pool == 0 or os.clock() - lastScan > 30 then scanSeats() end
+        local list, now = {}, os.clock()
+        for _, s in ipairs(pool) do
+            if usable(s) and (bad[s] or 0) < now then list[#list + 1] = s end
+        end
+        table.sort(list, function(a, b)
+            if a == b then return false end
+            if a == lastGood then return true end
+            if b == lastGood then return false end
+            return (a.Position - hrp.Position).Magnitude < (b.Position - hrp.Position).Magnitude
+        end)
+        return list
+    end
+
+    -- ===== ตรวจว่านั่งจริง: SeatPart + ระยะ + อนิเมชั่นนั่งกำลังเล่น =====
+    local function sitAnimId(ch)
+        local a = ch and ch:FindFirstChild("Animate")
+        local s = a and a:FindFirstChild("sit")
+        local anim = s and s:FindFirstChildWhichIsA("Animation")
+        return anim and anim.AnimationId
+    end
+
+    local warnedAnim = false
+    local function animOk(hum)
+        if not CFG.REQUIRE_ANIM then return true end
+        local animator = hum:FindFirstChildOfClass("Animator")
+        local id = sitAnimId(hum.Parent)
+        if not (animator and id and id ~= "") then
+            if not warnedAnim then
+                warnedAnim = true
+                warn("[Deliver] หาอนิเมชั่นนั่งของเกมไม่เจอ ใช้สถานะ Seated แทน")
+            end
+            return hum:GetState() == Enum.HumanoidStateType.Seated
+        end
+        for _, t in ipairs(animator:GetPlayingAnimationTracks()) do
+            if t.IsPlaying and t.Animation and t.Animation.AnimationId == id then return true end
+        end
+        return false
+    end
+
+    local function isSeated(hum, hrp, seat)
+        return hum.SeatPart == seat and hum.Sit and (hrp.Position - seat.Position).Magnitude < 8
+    end
+
+    local function sitOn(seat, hum, hrp)
+        for _ = 1, 2 do
+            if hum.Health <= 0 then return false end
+            if hum.SeatPart and hum.SeatPart ~= seat then hum.Sit = false task.wait(0.15) end
+            hrp.AssemblyLinearVelocity = Vector3.zero
+            seat.AssemblyLinearVelocity = Vector3.zero
+            seat.CFrame = hrp.CFrame * CFrame.new(0, -2.5, 0) -- ดึงเก้าอี้มาใต้ตัว
+            task.wait(0.08)
+            pcall(seat.Sit, seat, hum)
+            local t0 = os.clock()
+            while os.clock() - t0 < CFG.ANIM_WAIT do
+                if isSeated(hum, hrp, seat) and animOk(hum) then
+                    task.wait(0.15)
+                    if isSeated(hum, hrp, seat) and animOk(hum) then return true end
+                end
+                task.wait(0.03)
+            end
+        end
+        return false
+    end
+
+    local function dropSeat(seat)
+        if moved[seat] and seat.Parent then seat.CFrame = moved[seat] end
+        moved[seat] = nil
+        bad[seat] = os.clock() + 90
+    end
+
+    local function seatTp(pos)
+        local ch = lp.Character
+        local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+        local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+        if not (hrp and hum) then return false, "ไม่มีตัวละคร" end
+        if hum.SeatPart then hum.Sit = false task.wait(0.15) end
+
+        local list = candidates(hrp)
+        if #list == 0 then return false, "ไม่เจอที่นั่งที่ใช้ได้ในแมพ" end
+
+        local why = "นั่งไม่ติด/อนิเมชั่นนั่งไม่เล่น"
+        local tried = math.min(#list, 6)
+        for i = 1, tried do
+            local seat = list[i]
+            moved[seat] = moved[seat] or seat.CFrame
+            if sitOn(seat, hum, hrp) then
+                seat.CFrame = CFrame.new(pos) -- นั่งแล้วและอนิเมชั่นเล่นแล้ว ค่อยวาร์ป
+                local t0 = os.clock()
+                while (hrp.Position - pos).Magnitude > 12 and os.clock() - t0 < 0.8 do task.wait(0.03) end
+                local arrived = (hrp.Position - pos).Magnitude <= 12
+
+                hum.Sit = false
+                local t1 = os.clock()
+                while hum.SeatPart and os.clock() - t1 < 0.5 do task.wait(0.03) end
+
+                if arrived then
+                    lastGood = seat
+                    task.wait(CFG.SETTLE)
+                    return true
+                end
+                dropSeat(seat)
+                why = "ตัวละครไม่ตามที่นั่งไป"
+            else
+                hum.Sit = false
+                dropSeat(seat)
+            end
+        end
+        return false, ("%s (ลองแล้ว %d ตัว)"):format(why, tried)
+    end
+
+    -- ===== prompt ส่งของ =====
+    local function promptPos(p)
+        local pp = p.Parent
+        if pp and pp:IsA("Attachment") then return pp.WorldPosition end
+        if pp and pp:IsA("BasePart") then return pp.Position end
+    end
+
+    local function findPrompt(pos)
+        local best, bd = nil, math.huge
+        for _, part in ipairs(workspace:GetPartBoundsInRadius(pos, 60)) do
+            for _, d in ipairs(part:GetDescendants()) do
+                if d:IsA("ProximityPrompt") and (d.ActionText:find("Deliver") or d.ObjectText == "House") then
+                    local pp = promptPos(d)
+                    if pp then
+                        local dist = (pp - pos).Magnitude
+                        if dist < bd then best, bd = d, dist end
+                    end
+                end
+            end
+        end
+        return best
+    end
+
+    local function trigger(p, byHold)
+        p.RequiresLineOfSight = false
+        if not byHold and fireproximityprompt then
+            pcall(fireproximityprompt, p)
+        else
+            pcall(function()
+                p:InputHoldBegin()
+                task.wait((p.HoldDuration or 0) + 0.15)
+                p:InputHoldEnd()
+            end)
+        end
+    end
+
+    -- "delivered" = ส่งสำเร็จ, "cancelled" = เซิร์ฟเวอร์ปิดออเดอร์โดยไม่มี toast ส่งสำเร็จ, "timeout"
+    local function waitResult(sec)
+        local t0 = os.clock()
+        while running and os.clock() - t0 < sec do
+            if delivered then return "delivered" end
+            if not active and clearedAt and os.clock() - clearedAt > 0.7 then return "cancelled" end
+            task.wait(0.05)
+        end
+        return delivered and "delivered" or "timeout"
+    end
+
+    -- ===== เลือก/สั่งออเดอร์ =====
+    local function tryOrder()
+        local list = orders
+        if not CFG.AUTO_SWITCH then
+            list = { { id = CFG.ORDER, level = 1, mult = 0, name = CFG.ORDER } }
+        end
+        local probe = trips % CFG.PROBE_EVERY == 0
+        local held = active and target or nil
+        local lastMsg
+        for _, o in ipairs(list) do
+            if CFG.AUTO_SWITCH and not probe and o.level > lvlHint then continue end
+            target = nil
+            local ok, s, msg = pcall(BA.InvokeServer, BA, XXNet.token(), "order", o.id)
+            if ok and s == true then
+                local t0 = os.clock()
+                while running and not target and os.clock() - t0 < 3 do task.wait(0.05) end
+                if target then
+                    lvlHint = math.max(lvlHint, o.level)
+                    if curOrder ~= o.id then
+                        curOrder = o.id
+                        notify("ทำออเดอร์: " .. o.name, 4)
+                    end
+                    return true
+                end
+                lastMsg = "ไม่ได้รับจุดส่ง"
+            else
+                lastMsg = tostring(msg or s)
+            end
+        end
+        target = held
+        return false, lastMsg
+    end
+
+    local function goBeacon()
+        local ok, why = seatTp(CFG.BEACON_POS)
+        if not ok then return false, why end
+        if lp:GetAttribute("Job") ~= "wacdonlas_delivery" then
+            local beacon = workspace:FindFirstChild("WacdonlasBeacon", true)
+            if beacon then pcall(JE.FireServer, JE, XXNet.token(), "apply", beacon) end
+            task.wait(0.8)
+        end
+        return true
+    end
+
+    local function failed(msg)
+        fails += 1
+        warn("[Deliver] " .. msg)
+        if fails >= CFG.FAIL_STOP then halt(msg) end
+    end
+
+    -- ===== 1 รอบ =====
+    local function cycle()
+        delivered, clearedAt = false, nil
+
+        if not (active and target) then
+            local ok
+            if lp:GetAttribute("Job") == "wacdonlas_delivery" and not needBeacon then
+                ok = tryOrder()
+                if not ok then needBeacon = true end
+            end
+            if not ok then
+                local okB, whyB = goBeacon()
+                if not okB then failed("ไปบีคอนไม่ได้: " .. tostring(whyB)) task.wait(0.5) return end
+                tryOrder()
+            end
+            if not (active and target) then failed("สั่งออเดอร์ไม่สำเร็จ") task.wait(0.5) return end
+        end
+
+        local dest = target.pos
+        local ok2, why2 = seatTp(dest + Vector3.new(0, 4, 0))
+        if not ok2 then failed("ไปจุดส่งไม่ได้: " .. tostring(why2)) return end
+
+        if active and not delivered then
+            local prompt = findPrompt(dest)
+            if prompt then
+                local hrp = lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
+                local pp = promptPos(prompt)
+                if hrp and pp and (hrp.Position - pp).Magnitude > math.max(prompt.MaxActivationDistance - 2, 4) then
+                    local dir = Vector3.new(dest.X - pp.X, 0, dest.Z - pp.Z)
+                    dir = dir.Magnitude > 0.1 and dir.Unit or Vector3.new(0, 0, 1)
+                    seatTp(pp + dir * 3 + Vector3.new(0, 3, 0))
+                end
+                trigger(prompt, false)
+                if waitResult(1.2) == "timeout" then trigger(prompt, true) end
+            else
+                warn("[Deliver] ไม่เจอ prompt Deliver ใกล้จุดส่ง รอให้เซิร์ฟเวอร์ตรวจเอง")
+            end
+        end
+
+        local result = waitResult(CFG.DELIVER_WAIT)
+        if result == "delivered" then
+            fails, stuck = 0, 0
+            trips += 1
+            earned += gain
+            active, target = false, nil
+            notify(("ส่งแล้ว +$%d (รวม %d ครั้ง | $%d)"):format(gain, trips, earned), 2)
+        elseif result == "cancelled" then
+            stuck = 0
+            active, target = false, nil
+            notify("ออเดอร์ถูกปิดโดยไม่ได้เงิน สั่งใหม่", 2)
+        else
+            stuck += 1
+            warn("[Deliver] ไม่ได้ toast ส่งสำเร็จ (ติดค้าง " .. stuck .. ")")
+            if stuck >= 2 then active, target, stuck = false, nil, 0 end
+            failed("ส่งไม่สำเร็จ")
+        end
+    end
+
+    local function start()
+        if running then return end
+        running, fails, stuck = true, 0, 0
+        task.spawn(function()
+            loadOrders()
+            while running do
+                busy = true
+                local ok, err = pcall(cycle)
+                busy = false
+                if not ok then warn("[Deliver] error: " .. tostring(err)) task.wait(1) end
+                task.wait()
+            end
+        end)
+    end
+    local function stop()
+        running = false
+        restoreChair()
+    end
+
+    -- ===== UI (WindUI) =====
+        local tg = FarmTab:Toggle({
+        Title = "Auto Delivery (สั่ง + วาร์ปส่ง + สลับงานตามเลเวล)",
+        Flag = "DeliveryOn",
+        Value = false,
+        Callback = function(s) if s then start() else stop() end end,
+    })
+    if tg and type(tg.Set) == "function" then setToggle = function(v) tg:Set(v) end end
+
+    _G.StartDeliver, _G.StopDeliver = start, stop
+end
