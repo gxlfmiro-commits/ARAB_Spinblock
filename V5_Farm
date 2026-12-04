@@ -135,3 +135,170 @@ infoTab:Button({
         copyLink("TikTok", "tiktok.com/@gxlfmhenmht")
     end,
 })
+
+do
+    local Players = game:GetService("Players")
+    local CoreGui = game:GetService("CoreGui")
+    local LP = Players.LocalPlayer
+
+    local env = (typeof(getgenv) == "function" and getgenv()) or _G
+    env.OwnTagGen = (env.OwnTagGen or 0) + 1
+    local GEN = env.OwnTagGen
+    local function alive() return env.OwnTagGen == GEN end
+    if env.OwnTagConns then
+        for _, c in ipairs(env.OwnTagConns) do pcall(function() c:Disconnect() end) end
+    end
+    local conns = {}
+    env.OwnTagConns = conns
+
+    local okU, hubUi = pcall(function() return gethui and gethui() end)
+    local hubParent = (okU and hubUi) or CoreGui
+
+    local hideOn = false
+    local original = setmetatable({}, { __mode = "k" }) -- gui -> ค่า Enabled เดิม
+    local guarded = setmetatable({}, { __mode = "k" })  -- gui ที่ผูกตัวกันเปิดกลับแล้ว
+    local savedDisplay = nil                            -- ค่า DisplayDistanceType เดิมของเรา
+
+    -- ป้ายนี้ชี้มาที่ตัวเราไหม (Adornee หรือชิ้นส่วนที่มันแปะอยู่)
+    local function isOwnTag(gui)
+        local char = LP.Character
+        if not char then return false end
+        local a = gui.Adornee
+        if not a then
+            local p = gui.Parent
+            if p and p:IsA("BasePart") then a = p end
+        end
+        return a ~= nil and (a == char or a:IsDescendantOf(char))
+    end
+
+    local function hideGui(gui)
+        if gui:IsDescendantOf(hubParent) then return end -- ไม่แตะ GUI ของฮับเอง
+        if original[gui] == nil then
+            original[gui] = gui.Enabled
+            print("[OwnTag] ซ่อน: " .. gui:GetFullName())
+        end
+        gui.Enabled = false
+        if not guarded[gui] then
+            guarded[gui] = true
+            -- เกมเปิดกลับมาเมื่อไหร่ ปิดซ้ำทันที
+            conns[#conns + 1] = gui:GetPropertyChangedSignal("Enabled"):Connect(function()
+                if alive() and hideOn and gui.Enabled and isOwnTag(gui) then
+                    gui.Enabled = false
+                end
+            end)
+        end
+    end
+
+    local function scan(root)
+        if not root then return 0 end
+        local n = 0
+        for _, d in ipairs(root:GetDescendants()) do
+            if d:IsA("BillboardGui") and isOwnTag(d) then
+                hideGui(d)
+                n += 1
+            end
+        end
+        return n
+    end
+
+    -- ถ้าไม่เจอเลย: พิมพ์รายชื่อ BillboardGui ที่อยู่ใกล้หัวเรา เอาไว้บอกฉันว่าตัวไหน
+    local function dumpNearby()
+        local char = LP.Character
+        local head = char and char:FindFirstChild("Head")
+        if not head then return end
+        local roots = { workspace, LP:FindFirstChildOfClass("PlayerGui") }
+        for _, root in ipairs(roots) do
+            for _, d in ipairs(root:GetDescendants()) do
+                if d:IsA("BillboardGui") and not d:IsDescendantOf(hubParent) then
+                    local a = d.Adornee or d.Parent
+                    local pos
+                    if a and a:IsA("BasePart") then pos = a.Position
+                    elseif a and a:IsA("Attachment") then pos = a.WorldPosition end
+                    if pos and (pos - head.Position).Magnitude < 12 then
+                        print("[OwnTag] ใกล้หัว: " .. d:GetFullName() .. " | adornee=" .. (a and a:GetFullName() or "nil"))
+                    end
+                end
+            end
+        end
+    end
+
+    local function scanAll()
+        local n = scan(LP.Character) + scan(LP:FindFirstChildOfClass("PlayerGui")) + scan(workspace)
+        return n
+    end
+
+    local function setHidden(state)
+        hideOn = state and true or false
+        if hideOn then
+            -- ป้าย default ของ Roblox (ถ้าเกมยังใช้อยู่)
+            local hum = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid")
+            if hum then
+                pcall(function()
+                    savedDisplay = savedDisplay or hum.DisplayDistanceType
+                    hum.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+                end)
+            end
+            local ok, n = pcall(scanAll)
+            if ok and n == 0 then
+                warn("[OwnTag] ยังไม่เจอป้ายที่ชี้มาที่ตัวเรา รายชื่อด้านล่างคือป้ายที่อยู่ใกล้หัว")
+                pcall(dumpNearby)
+            elseif not ok then
+                warn("[OwnTag] scan error: " .. tostring(n))
+            end
+        else
+            for gui, was in pairs(original) do
+                if gui.Parent then pcall(function() gui.Enabled = was end) end
+            end
+            table.clear(original)
+            local hum = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid")
+            if hum and savedDisplay then
+                pcall(function() hum.DisplayDistanceType = savedDisplay end)
+            end
+            savedDisplay = nil
+        end
+    end
+
+    -- ตัวใหม่ที่โผล่มาทีหลัง (เกิดใหม่ / เกมสร้างป้ายใหม่) ซ่อนทันที ไม่ต้องรอรอบสแกน
+    local function watch(root)
+        if not root then return end
+        conns[#conns + 1] = root.DescendantAdded:Connect(function(d)
+            if not hideOn or not d:IsA("BillboardGui") then return end
+            task.defer(function() -- รอให้เกมตั้ง Adornee เสร็จก่อน
+                if alive() and hideOn and d.Parent and isOwnTag(d) then pcall(hideGui, d) end
+            end)
+        end)
+    end
+    watch(LP:FindFirstChildOfClass("PlayerGui"))
+    watch(workspace)
+    conns[#conns + 1] = LP.CharacterAdded:Connect(function()
+        if not hideOn then return end
+        task.wait(1)
+        if alive() and hideOn then
+            local hum = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid")
+            if hum then
+                pcall(function() hum.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None end)
+            end
+            pcall(scanAll)
+        end
+    end)
+
+    -- สแกนซ้ำทุก 1 วินาที เผื่อเกมสร้างป้ายใหม่หลังเรากดซ่อน หรือตั้ง Adornee ช้า
+    task.spawn(function()
+        while alive() do
+            task.wait(1)
+            if hideOn then pcall(scanAll) end
+        end
+    end)
+
+    if MiscTab then
+        MiscTab:Toggle({
+            Title = "ซ่อนชื่อตัวเอง",
+            Flag = "HideOwnTag",
+            Value = false,
+            Callback = setHidden,
+        })
+    else
+        setHidden(true) -- รันแยกจากฮับ: ซ่อนเลย
+    end
+end
+
