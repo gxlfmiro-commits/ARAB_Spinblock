@@ -294,7 +294,7 @@ local MainSection = Window:Section({
 })
 
 local MiscTab = MainSection:Tab({ Title = "Misc", Icon = "layout-grid" })
-local FarmTab = MainSection:Tab({ Title = "Farm :", Icon = "rocket" })
+    local FarmTab = Window:Tab({ Title = "Farm", Icon = "package" })
 local serverTab = MainSection:Tab({ Title = "server", Icon = "server" })
 Window:Divider()
 local ConfigTab = Window:Tab({ Title = "setting", Icon = "settings" })
@@ -324,3 +324,417 @@ infoTab:Button({
         copyLink("TikTok", "tiktok.com/@gxlfmhenmht")
     end,
 })
+
+
+local Players = game:GetService("Players")
+local RS = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local PathfindingService = game:GetService("PathfindingService")
+local lp = Players.LocalPlayer
+
+local CFG = {
+    STACK = 3,            -- หยิบกี่กล่องต่อรอบ
+    TRIGGER_GAP = 0.6,    -- เว้นระหว่างกดหยิบแต่ละครั้ง
+    PROGRESS_WAIT = 8,    -- รอแถบ 3 วิจบสูงสุดกี่วินาที
+    ARRIVE_WAIT = 2.5,    -- ถึงชั้นแล้วแถบยังไม่ขึ้น รอก่อนขยับจุดยืน
+    FLY = true,           -- false = เดินอย่างเดียว
+    FLY_SPEED = 22,       -- ความเร็วบิน (เกมเดินปกติ 10) ลดถ้าโดน AntiTeleport
+    FLY_HEIGHT = 5,       -- ลอยเหนือพื้นกี่ studs
+    LOOK = 9,             -- มองไปข้างหน้ากี่ studs เพื่อหลบ
+    RADIUS = 1.4,         -- ขนาดตัวที่ใช้ตรวจชน
+    MAX_CLIMB = 10,       -- ไต่ข้ามสูงสุดจากพื้น
+}
+
+local WindUI
+local function notify(text, dur)
+    if WindUI then
+        pcall(function() WindUI:Notify({ Title = "Box Farm", Content = text, Duration = dur or 3 }) end)
+    end
+    print("[Box] " .. text)
+end
+
+local shelfEv = RS:WaitForChild("ShelfAssigned", 10)
+local progEv = RS:WaitForChild("StockProgress", 10)
+if not (shelfEv and progEv) then warn("[Box] ไม่เจอ ShelfAssigned/StockProgress (ผิดเกม?)") return end
+
+local running, fails = false, 0
+local assigned, assignedAt = nil, 0
+local progressRunning, doneCount, doneAt = false, 0, 0
+
+shelfEv.OnClientEvent:Connect(function(shelf)
+    assigned = typeof(shelf) == "Instance" and shelf or nil
+    assignedAt = os.clock()
+end)
+progEv.OnClientEvent:Connect(function(state)
+    if state == true then
+        progressRunning = true
+    elseif state == false then
+        progressRunning = false
+        doneCount += 1
+        doneAt = os.clock()
+    end
+end)
+lp.CharacterAdded:Connect(function() assigned, progressRunning = nil, false end)
+
+local function char()
+    local c = lp.Character
+    local h = c and c:FindFirstChildOfClass("Humanoid")
+    local r = c and c:FindFirstChild("HumanoidRootPart")
+    if h and r and h.Health > 0 then return c, h, r end
+end
+local function flatDist(a, b) return Vector3.new(a.X - b.X, 0, a.Z - b.Z).Magnitude end
+local function stopMoving()
+    local _, hum, root = char()
+    if hum and root then hum:MoveTo(root.Position) end
+end
+
+-- ===== เดิน (สำรอง) =====
+local function pathTo(pos, tol, stopWhen)
+    local _, hum, root = char()
+    if not hum then return false end
+    local path = PathfindingService:CreatePath({ AgentRadius = 2, AgentHeight = 5, AgentCanJump = true })
+    local ok = pcall(path.ComputeAsync, path, root.Position, pos)
+    if not ok or path.Status ~= Enum.PathStatus.Success then return false end
+    for _, wp in ipairs(path:GetWaypoints()) do
+        if not running or (stopWhen and stopWhen()) then return true end
+        if wp.Action == Enum.PathWaypointAction.Jump then hum.Jump = true end
+        hum:MoveTo(wp.Position)
+        local done, t0 = false, os.clock()
+        local conn = hum.MoveToFinished:Connect(function() done = true end)
+        while not done and running and os.clock() - t0 < 3 do
+            if stopWhen and stopWhen() then break end
+            task.wait(0.05)
+        end
+        conn:Disconnect()
+        local _, h2, r2 = char()
+        if not h2 then return false end
+        if flatDist(r2.Position, pos) <= tol then return true end
+    end
+    local _, _, r3 = char()
+    return r3 ~= nil and flatDist(r3.Position, pos) <= tol
+end
+
+local function walkTo(pos, tol, stopWhen, timeout)
+    local _, hum, root = char()
+    if not hum then return false end
+    local t0, lastPos, lastMove, lastIssue = os.clock(), root.Position, os.clock(), os.clock()
+    hum:MoveTo(pos)
+    while running and os.clock() - t0 < timeout do
+        local _, h2, r2 = char()
+        if not h2 then return false end
+        if stopWhen and stopWhen() then return true end
+        if flatDist(r2.Position, pos) <= tol then return true end
+        if os.clock() - lastIssue > 2 then h2:MoveTo(pos) lastIssue = os.clock() end
+        if (r2.Position - lastPos).Magnitude > 1 then
+            lastPos, lastMove = r2.Position, os.clock()
+        elseif os.clock() - lastMove > 1.2 then
+            if pathTo(pos, tol, stopWhen) then return true end
+            lastMove = os.clock()
+            h2:MoveTo(pos)
+        end
+        task.wait(0.1)
+    end
+    return false
+end
+
+-- ===== บินต่ำ หลบสิ่งกีดขวาง =====
+local ANGLES = { 0, 20, -20, 40, -40, 65, -65, 90, -90, 125, -125 }
+local castParams = RaycastParams.new()
+castParams.FilterType = Enum.RaycastFilterType.Exclude
+pcall(function() castParams.RespectCanCollide = true end)
+
+local function blocked(origin, dir)
+    for _, dy in ipairs({ 0, -1.2 }) do -- ระดับลำตัว + ระดับเท้า
+        local o = origin + Vector3.new(0, dy, 0)
+        local ok, hit = pcall(workspace.Spherecast, workspace, o, CFG.RADIUS, dir * CFG.LOOK, castParams)
+        if not ok then hit = workspace:Raycast(o, dir * CFG.LOOK, castParams) end
+        if hit then return true end
+    end
+    return false
+end
+
+local function floorBelow(pos)
+    local r = workspace:Raycast(pos, Vector3.new(0, -200, 0), castParams)
+    return r and r.Position.Y
+end
+
+local function flyTo(target, tol, stopWhen, timeout)
+    local _, hum0 = char()
+    if not hum0 then return false, "ไม่มีตัวละคร" end
+    hum0.PlatformStand = true
+    local t0, lastPick = os.clock(), 0
+    local side, flips, bestD, bestT = 1, 0, math.huge, os.clock()
+    local heading, climbing
+    while running do
+        local _, hum, root = char()
+        if not hum then return false, "ตัวละครหาย" end
+        if stopWhen and stopWhen() then break end
+        local pos = root.Position
+        local flat = Vector3.new(target.X - pos.X, 0, target.Z - pos.Z)
+        local dist = flat.Magnitude
+        if dist <= tol then break end
+        if os.clock() - t0 > timeout then return false, "หมดเวลา" end
+        local goal = flat.Unit
+
+        -- ไม่คืบหน้า 2.5 วิ = สลับข้างที่หลบ ถ้าสลับ 3 ครั้งแล้วยังไม่ไปต่อ = ทางตัน
+        if dist < bestD - 2 then
+            bestD, bestT = dist, os.clock()
+        elseif os.clock() - bestT > 2.5 then
+            flips += 1
+            if flips >= 3 then return false, "ทางตัน (ไม่คืบหน้า)" end
+            side, bestT = -side, os.clock()
+        end
+
+        if os.clock() - lastPick > 0.1 then
+            lastPick, heading = os.clock(), nil
+            for _, a in ipairs(ANGLES) do
+                local d = CFrame.Angles(0, math.rad(a * side), 0):VectorToWorldSpace(goal)
+                if not blocked(pos, d) then heading = d break end
+            end
+            climbing = heading == nil
+        end
+
+        local floorY = floorBelow(pos)
+        local vel
+        if climbing then
+            if floorY and pos.Y - floorY > CFG.MAX_CLIMB then return false, "ทางตัน (ไต่ข้ามไม่พ้น)" end
+            if workspace:Raycast(pos, Vector3.new(0, 4, 0), castParams) then return false, "ทางตัน (มีเพดาน)" end
+            vel = Vector3.new(goal.X * 3, 20, goal.Z * 3)
+        else
+            local wantY = (floorY or pos.Y - CFG.FLY_HEIGHT) + CFG.FLY_HEIGHT
+            local vy = math.clamp((wantY - pos.Y) * 5, -20, 20)
+            local sp = math.min(CFG.FLY_SPEED, dist * 3 + 5)
+            vel = Vector3.new(heading.X * sp, vy, heading.Z * sp)
+        end
+        root.AssemblyLinearVelocity = vel
+        root.AssemblyAngularVelocity = Vector3.zero
+        local look = heading or goal
+        root.CFrame = CFrame.lookAt(pos, pos + Vector3.new(look.X, 0, look.Z))
+        RunService.Heartbeat:Wait()
+    end
+    local _, _, r = char()
+    if r then r.AssemblyLinearVelocity = Vector3.zero end
+    return true
+end
+
+-- ลงมายืนบนพื้นจริง
+local function landing()
+    local _, hum, root = char()
+    if not hum then return end
+    hum.PlatformStand = false
+    local t0 = os.clock()
+    while hum.FloorMaterial == Enum.Material.Air and os.clock() - t0 < 1.5 do task.wait(0.05) end
+    if root then root.AssemblyLinearVelocity = Vector3.zero end
+end
+
+-- บินไปก่อน ถ้าบินไม่ได้ (ทางตัน/หมดเวลา) ค่อยเดิน
+local function goTo(pos, tol, stopWhen, timeout)
+    if CFG.FLY then
+        castParams.FilterDescendantsInstances = { lp.Character }
+        local okc, ok, why = pcall(flyTo, pos, tol, stopWhen, timeout)
+        landing()
+        if okc and ok then return true end
+        if not running then return false end
+        warn("[Box] บินไม่สำเร็จ: " .. tostring(okc and why or ok) .. " -> เดินแทน")
+    end
+    return walkTo(pos, tol, stopWhen, timeout)
+end
+
+-- ===== กล่อง =====
+local function boxes()
+    local c = lp.Character
+    return (c and c:FindFirstChild("Boxes")) or lp.Backpack:FindFirstChild("Boxes")
+end
+local function stackCount()
+    local b = boxes()
+    return b and (tonumber(b:GetAttribute("StackCount")) or 1) or 0
+end
+local function ensureEquipped()
+    local b = boxes()
+    local _, hum = char()
+    if b and hum and b.Parent ~= lp.Character then pcall(hum.EquipTool, hum, b) end
+end
+
+local function trigger(p)
+    if fireproximityprompt and pcall(fireproximityprompt, p) then return end
+    pcall(function()
+        p:InputHoldBegin()
+        task.wait((p.HoldDuration or 0) + 0.1)
+        p:InputHoldEnd()
+    end)
+end
+
+local function promptPos(p)
+    local pp = p.Parent
+    if pp and pp:IsA("Attachment") then return pp.WorldPosition end
+    if pp and pp:IsA("BasePart") then return pp.Position end
+end
+
+-- หา prompt "Stack Boxes" จากข้อความ (ชื่อ Pad ซ้ำกันหลายตัว ใช้ชื่อหาไม่ได้)
+local boxPrompt, lastScan = nil, 0
+local function findBoxPrompt()
+    if boxPrompt and boxPrompt.Parent and boxPrompt.Enabled then return boxPrompt end
+    if os.clock() - lastScan < 3 then return nil end
+    lastScan = os.clock()
+    local _, _, root = char()
+    local best, bd = nil, math.huge
+    for i, d in ipairs(workspace:GetDescendants()) do
+        if d:IsA("ProximityPrompt") and d.ActionText:lower():find("stack", 1, true) then
+            local pos = promptPos(d)
+            if pos then
+                local dist = root and (pos - root.Position).Magnitude or 0
+                if dist < bd then best, bd = d, dist end
+            end
+        end
+        if i % 5000 == 0 then task.wait() end
+    end
+    boxPrompt = best
+    if best then print("[Box] เจอ prompt หยิบกล่อง: " .. best:GetFullName()) end
+    return best
+end
+
+local function pickup()
+    local prompt = findBoxPrompt()
+    if not prompt then return false, "ไม่เจอ prompt 'Stack Boxes' ในแมพ" end
+    local pp = promptPos(prompt)
+    local _, _, root = char()
+    if not root then return false, "ไม่มีตัวละคร" end
+    if flatDist(root.Position, pp) > 5 and not goTo(pp, 3.5, nil, 40) then
+        return false, "ไปจุดหยิบกล่องไม่ถึง"
+    end
+
+    local want = math.max(1, CFG.STACK)
+    while running and stackCount() < want do
+        local before = stackCount()
+        trigger(prompt)
+        local t0 = os.clock()
+        while os.clock() - t0 < 1.5 and stackCount() <= before do task.wait(0.1) end
+        if stackCount() <= before then
+            if before == 0 then
+                boxPrompt = nil
+                return false, "กดแล้วไม่ได้กล่อง (prompt ที่กด: " .. prompt:GetFullName() .. ")"
+            end
+            break -- เพิ่มไม่ได้แล้ว (เต็ม/คูลดาวน์)
+        end
+        task.wait(CFG.TRIGGER_GAP)
+    end
+    return stackCount() >= 1
+end
+
+-- ===== วางที่ชั้น: ไปใกล้ ยืนนิ่งจนแถบ 3 วิจบ =====
+local function placeOne(shelf)
+    local padPart = shelf:FindFirstChild("Pad")
+    local target = (padPart and padPart:IsA("BasePart")) and padPart.Position or shelf:GetPivot().Position
+    local doneBefore = doneCount
+    local function started() return progressRunning or doneCount > doneBefore end
+
+    goTo(target, 1.5, started, 25)
+    stopMoving()
+    local t1 = os.clock()
+    while running and not started() and os.clock() - t1 < CFG.ARRIVE_WAIT do task.wait(0.1) end
+
+    if running and not started() then -- แถบยังไม่ขึ้น ลองขยับจุดยืนรอบชั้น
+        for _, off in ipairs({ Vector3.new(3, 0, 0), Vector3.new(-3, 0, 0), Vector3.new(0, 0, 3), Vector3.new(0, 0, -3) }) do
+            walkTo(target + off, 1.2, started, 6)
+            stopMoving()
+            local t2 = os.clock()
+            while running and not started() and os.clock() - t2 < 1.2 do task.wait(0.1) end
+            if started() then break end
+        end
+    end
+    if not started() then return false, "ยืนที่ชั้นแล้วแถบไม่ขึ้น" end
+
+    local t3 = os.clock()
+    while running and doneCount == doneBefore and os.clock() - t3 < CFG.PROGRESS_WAIT do task.wait(0.1) end
+    if doneCount == doneBefore then return false, "แถบไม่จบในเวลา" end
+    return true
+end
+
+local function placeAll()
+    local placedHere, wait0 = 0, os.clock()
+    while running do
+        if not boxes() then return true end
+        ensureEquipped()
+        local shelf = assigned
+        if shelf and shelf.Parent then
+            local ok, why = placeOne(shelf)
+            if not ok then return false, why end
+            placedHere += 1
+            local t = os.clock()
+            while running and assignedAt < doneAt and os.clock() - t < 1.5 do task.wait(0.05) end
+            wait0 = os.clock()
+        else
+            if os.clock() - wait0 > 6 then
+                if placedHere > 0 then return true end
+                return false, "เกมไม่บอกชั้นที่ต้องวาง"
+            end
+            task.wait(0.2)
+        end
+    end
+    return true
+end
+
+local function failed(msg)
+    fails += 1
+    if fails % 5 == 1 then warn("[Box] " .. tostring(msg) .. " (พลาดติดกัน " .. fails .. ") ลองใหม่เรื่อยๆ") end
+    task.wait(math.min(0.5 * fails, 5))
+end
+
+local function cycle()
+    if not char() then task.wait(1) return end
+    local before = doneCount
+    if not boxes() then
+        local ok, why = pickup()
+        if not ok then failed(why) return end
+        task.wait(0.3)
+    end
+    local ok, why = placeAll()
+    if ok then
+        fails = 0
+        if doneCount > before then
+            notify(("วางแล้ว %d กล่อง (รวม %d)"):format(doneCount - before, doneCount), 2)
+        end
+    else
+        failed(why)
+    end
+end
+
+local function start()
+    if running then return end
+    running, fails = true, 0
+    task.spawn(function()
+        while running do
+            local ok, err = pcall(cycle)
+            if not ok then warn("[Box] error: " .. tostring(err)) task.wait(1) end
+            task.wait(0.1)
+        end
+        stopMoving()
+        landing()
+    end)
+end
+local function stop() running = false end
+_G.StartBox, _G.StopBox = start, stop
+
+-- ===== UI (WindUI) =====
+local okUi, errUi = pcall(function()
+    WindUI = loadstring(game:HttpGet("https://github.com/Footagesus/WindUI/releases/latest/download/main.lua"))()
+    local Window = WindUI:CreateWindow({
+        Title = "Box Farm",
+        Icon = "package",
+        Folder = "BoxFarm",
+        Size = UDim2.fromOffset(420, 260),
+        Transparent = true,
+        Theme = "Violet",
+    })
+
+    FarmTab:Toggle({
+        Title = "Auto ยกกล่อง (บินไปหยิบ + บินไปวางชั้น)",
+        Flag = "BoxFarmOn",
+        Value = false,
+        Callback = function(s) if s then start() else stop() end end,
+    })
+end)
+if not okUi then
+    warn("[Box] สร้าง UI ไม่ได้: " .. tostring(errUi) .. " | เริ่มทำงานเลย (หยุดด้วย _G.StopBox())")
+    start()
+end
