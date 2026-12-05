@@ -322,33 +322,20 @@ do
         DELIVER_WAIT = 6,
         REQUIRE_ANIM = true,
         ANIM_WAIT = 1.0,
+        DELIVER_DIST = 5,  -- ลงยืนห่างจุดส่งกี่ studs
+        ATM_DIST = 2.5,    -- ยืนห่างหน้าตู้กี่ studs (นับจากขอบตู้)
+        ATM_FLIP = false,  -- true = ถ้ามันไปยืนหลังตู้ ให้สลับด้าน
     }
 
-    local running, busy = false, false
+    local running = false
     local target, active, delivered, clearedAt, gain = nil, false, false, nil, 0
     local fails, stuck, trips, earned = 0, 0, 0, 0
     local lvlHint, curOrder = 1, nil
     local needBeacon = false
     local orders = {}
-    local pool, lastScan, lastGood = {}, 0, nil
-    local moved = {}
-    local bad = setmetatable({}, { __mode = "k" })
 
     local function notify(t, d)
         pcall(function() WindUI:Notify({ Title = "Delivery", Content = t, Duration = d or 3 }) end)
-    end
-
-    local function restoreChair()
-        task.spawn(function()
-            local t0 = os.clock()
-            while busy and os.clock() - t0 < 8 do task.wait(0.1) end
-            local hum = lp.Character and lp.Character:FindFirstChildOfClass("Humanoid")
-            if hum and hum.SeatPart and moved[hum.SeatPart] then hum.Sit = false task.wait(0.2) end
-            for seat, home in pairs(moved) do
-                if seat.Parent then seat.CFrame = home end
-                moved[seat] = nil
-            end
-        end)
     end
 
     -- ===== สแกนตารางออเดอร์ของเกม =====
@@ -409,50 +396,7 @@ do
         end
     end)
 
-    -- ===== หาที่นั่งทุกตัวในแมพ =====
-    local function usable(s)
-        if not (s.Parent and s:IsA("Seat")) or s.Occupant or s.Disabled then return false end
-        local veh = workspace:FindFirstChild("Vehicles")
-        if veh and s:IsDescendantOf(veh) then return false end
-        for _, p in ipairs(Players:GetPlayers()) do
-            if p.Character and s:IsDescendantOf(p.Character) then return false end
-        end
-        return true
-    end
-
-    local function scanSeats()
-        local list, n = {}, 0
-        for _, d in ipairs(workspace:GetDescendants()) do
-            if d:IsA("Seat") then list[#list + 1] = d end
-            n += 1
-            if n % 4000 == 0 then task.wait() end
-        end
-        pool, lastScan = list, os.clock()
-        if not lastGood then
-            local ok, s = pcall(function()
-                return workspace.Map.Tiles.MedicalClinicTIle.MedicalClinic.Interior:GetChildren()[11].FurnitureSeat
-            end)
-            if ok and s and s:IsA("Seat") then lastGood = s end
-        end
-        print(("[Deliver] สแกนเจอที่นั่ง %d ตัว"):format(#list))
-    end
-
-    local function candidates(hrp)
-        if #pool == 0 or os.clock() - lastScan > 30 then scanSeats() end
-        local list, now = {}, os.clock()
-        for _, s in ipairs(pool) do
-            if usable(s) and (bad[s] or 0) < now then list[#list + 1] = s end
-        end
-        table.sort(list, function(a, b)
-            if a == b then return false end
-            if a == lastGood then return true end
-            if b == lastGood then return false end
-            return (a.Position - hrp.Position).Magnitude < (b.Position - hrp.Position).Magnitude
-        end)
-        return list
-    end
-
-    -- ===== ตรวจว่านั่งจริง: SeatPart + ระยะ + อนิเมชั่นนั่งกำลังเล่น =====
+    -- ===== วาร์ปแบบสั่งนั่ง (ไม่ใช้เก้าอี้) =====
     local function sitAnimId(ch)
         local a = ch and ch:FindFirstChild("Animate")
         local s = a and a:FindFirstChild("sit")
@@ -478,78 +422,105 @@ do
         return false
     end
 
-    local function isSeated(hum, hrp, seat)
-        return hum.SeatPart == seat and hum.Sit and (hrp.Position - seat.Position).Magnitude < 8
+    local function isPerson(inst)
+        local m = inst and inst:FindFirstAncestorOfClass("Model")
+        return m ~= nil and m:FindFirstChildOfClass("Humanoid") ~= nil
     end
 
-    local function sitOn(seat, hum, hrp)
-        for _ = 1, 2 do
-            if hum.Health <= 0 then return false end
-            if hum.SeatPart and hum.SeatPart ~= seat then hum.Sit = false task.wait(0.15) end
-            hrp.AssemblyLinearVelocity = Vector3.zero
-            seat.AssemblyLinearVelocity = Vector3.zero
-            seat.CFrame = hrp.CFrame * CFrame.new(0, -2.5, 0)
-            task.wait(0.08)
-            pcall(seat.Sit, seat, hum)
-            local t0 = os.clock()
-            while os.clock() - t0 < CFG.ANIM_WAIT do
-                if isSeated(hum, hrp, seat) and animOk(hum) then
-                    task.wait(0.15)
-                    if isSeated(hum, hrp, seat) and animOk(hum) then return true end
-                end
-                task.wait(0.03)
-            end
-        end
-        return false
-    end
-
-    local function dropSeat(seat)
-        if moved[seat] and seat.Parent then seat.CFrame = moved[seat] end
-        moved[seat] = nil
-        bad[seat] = os.clock() + 90
-    end
-
-    local function seatTp(pos)
+    -- จุดลงยืนบนพื้น ห่างจากจุดสนใจ dist studs (dist = nil คือใช้พิกัดตรงๆ เช่นบีคอน)
+    local function landing(pos, dist)
+        if not dist then return pos end
         local ch = lp.Character
         local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
         local hum = ch and ch:FindFirstChildOfClass("Humanoid")
-        if not (hrp and hum) then return false, "ไม่มีตัวละคร" end
-        if hum.SeatPart then hum.Sit = false task.wait(0.15) end
+        local rp = RaycastParams.new()
+        rp.FilterType = Enum.RaycastFilterType.Exclude
+        rp.FilterDescendantsInstances = { ch }
+        local up = Vector3.new(0, 3, 0)
+        local height = (hum.RigType == Enum.HumanoidRigType.R6 and 3 or (hum.HipHeight + hrp.Size.Y / 2)) + 0.2
+        local toMe = Vector3.new(hrp.Position.X - pos.X, 0, hrp.Position.Z - pos.Z)
+        toMe = toMe.Magnitude > 1 and toMe.Unit or Vector3.new(0, 0, 1)
 
-        local list = candidates(hrp)
-        if #list == 0 then return false, "ไม่เจอที่นั่งที่ใช้ได้ในแมพ" end
-
-        local why = "นั่งไม่ติด/อนิเมชั่นนั่งไม่เล่น"
-        local tried = math.min(#list, 6)
-        for i = 1, tried do
-            local seat = list[i]
-            moved[seat] = moved[seat] or seat.CFrame
-            if sitOn(seat, hum, hrp) then
-                seat.CFrame = CFrame.new(pos)
-                local t0 = os.clock()
-                while (hrp.Position - pos).Magnitude > 12 and os.clock() - t0 < 0.8 do task.wait(0.03) end
-                local arrived = (hrp.Position - pos).Magnitude <= 12
-
-                hum.Sit = false
-                local t1 = os.clock()
-                while hum.SeatPart and os.clock() - t1 < 0.5 do task.wait(0.03) end
-
-                if arrived then
-                    lastGood = seat
-                    task.wait(CFG.SETTLE)
-                    return true
+        for _, ang in ipairs({ 0, 90, -90, 180, 45, -45, 135, -135 }) do
+            local dir = CFrame.Angles(0, math.rad(ang), 0):VectorToWorldSpace(toMe)
+            local spot = pos + dir * dist
+            local wall = workspace:Raycast(pos + up, dir * dist, rp)
+            local blocked = wall and (wall.Instance.CanCollide or isPerson(wall.Instance))
+            if not blocked then
+                local g = workspace:Raycast(spot + up, Vector3.new(0, -40, 0), rp)
+                if g and not isPerson(g.Instance) then
+                    return g.Position + Vector3.new(0, height, 0)
                 end
-                dropSeat(seat)
-                why = "ตัวละครไม่ตามที่นั่งไป"
-            else
-                hum.Sit = false
-                dropSeat(seat)
             end
         end
-        return false, ("%s (ลองแล้ว %d ตัว)"):format(why, tried)
+        local g = workspace:Raycast(pos + up, Vector3.new(0, -40, 0), rp)
+        return (g and g.Position or pos) + Vector3.new(0, height, 0)
     end
 
-    -- ===== promendอง =====
+    -- pos เป็น CFrame = จุดยืนที่คำนวณมาแล้ว (ใช้ตรงๆ) / เป็น Vector3 = หาจุดลงเอง
+    local function seatTp(pos, dist)
+        local ch = lp.Character
+        local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+        local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+        if not (hrp and hum) or hum.Health <= 0 then return false, "ไม่มีตัวละคร" end
+        if hum.SeatPart then hum.Sit = false task.wait(0.15) end
+
+        local goal = typeof(pos) == "CFrame" and pos or nil
+        local spot = goal and goal.Position or landing(pos, dist)
+
+        -- 1) สั่งนั่ง แล้วรอให้อนิเมชั่นนั่งเล่นจริงก่อนถึงจะวาร์ป
+        local seated = false
+        for _ = 1, 3 do
+            hum.Sit = true
+            pcall(hum.ChangeState, hum, Enum.HumanoidStateType.Seated)
+            local t0 = os.clock()
+            while os.clock() - t0 < CFG.ANIM_WAIT do
+                if hum.Sit and animOk(hum) then
+                    task.wait(0.1)
+                    if hum.Sit and animOk(hum) then seated = true break end
+                end
+                task.wait(0.03)
+            end
+            if seated then break end
+            hum.Sit = false
+            task.wait(0.1)
+        end
+        if not seated then
+            hum.Sit = false
+            return false, "สั่งนั่งไม่ติด (อนิเมชั่นนั่งไม่เล่น)"
+        end
+
+        -- 2) วาร์ปตอนนั่งอยู่
+        hrp.AssemblyLinearVelocity = Vector3.zero
+        hrp.AssemblyAngularVelocity = Vector3.zero
+        if goal then
+            hrp.CFrame = goal
+        elseif dist then
+            local face = Vector3.new(pos.X, spot.Y, pos.Z)
+            hrp.CFrame = (face - spot).Magnitude > 0.5 and CFrame.lookAt(spot, face) or CFrame.new(spot)
+        else
+            hrp.CFrame = CFrame.new(spot) * hrp.CFrame.Rotation
+        end
+        task.wait(0.15)
+        local arrived = (hrp.Position - spot).Magnitude < 12
+
+        -- 3) ลุกยืนอิสระ
+        local t1 = os.clock()
+        repeat
+            hum.Sit = false
+            pcall(hum.ChangeState, hum, Enum.HumanoidStateType.GettingUp)
+            task.wait(0.05)
+        until (not hum.Sit and hum:GetState() ~= Enum.HumanoidStateType.Seated) or os.clock() - t1 > 1
+        hum.PlatformStand = false
+        hrp.Anchored = false
+        hrp.AssemblyLinearVelocity = Vector3.zero
+
+        if not arrived then return false, "ตำแหน่งไม่เปลี่ยน (โดนดึงกลับ?)" end
+        task.wait(CFG.SETTLE)
+        return true
+    end
+
+    -- ===== prompt ส่งของ =====
     local function promptPos(p)
         local pp = p.Parent
         if pp and pp:IsA("Attachment") then return pp.WorldPosition end
@@ -640,14 +611,10 @@ do
         return true
     end
 
-    -- พลาดแล้วไม่ปิดระบบ: warn (ไม่ถี่) + รอเพิ่มทีละนิด + ล้างเก้าอี้ที่ถูกพักใช้
+    -- พลาดแล้วไม่ปิดระบบ: warn (ไม่ถี่) + รอเพิ่มทีละนิด
     local function failed(msg)
         fails += 1
         if fails % 5 == 1 then warn("[Deliver] " .. msg .. " (พลาดติดกัน " .. fails .. ") ลองใหม่เรื่อยๆ") end
-        if fails % 3 == 0 then
-            table.clear(bad)
-            lastScan = 0
-        end
         task.wait(math.min(0.5 * fails, 5))
     end
 
@@ -665,13 +632,66 @@ do
         for _, d in ipairs(workspace:GetDescendants()) do
             if d:IsA("ProximityPrompt") and d.ActionText == "Open ATM"
                 and not d:GetFullName():find("MansionATM", 1, true) then
-                local p = promptPos(d)
-                if p then list[#list + 1] = p end
+                local part = d.Parent
+                if part and part:IsA("BasePart") then
+                    list[#list + 1] = { part = part, face = part:GetAttribute("XXATMFace") }
+                end
             end
             n += 1
             if n % 4000 == 0 then task.wait() end
         end
         BANK.atms, BANK.scanned = list, os.clock()
+    end
+
+    -- จุดยืนบนพื้นหน้าตู้ คืน CFrame หันเข้าตู้ (nil = หาจุดไม่ได้)
+    local function atmStand(entry)
+        local part = entry.part
+        if not (part and part.Parent) then return nil end
+        local ch = lp.Character
+        local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+        local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+        if not (hum and hrp) then return nil end
+
+        local rp = RaycastParams.new()
+        rp.FilterType = Enum.RaycastFilterType.Exclude
+        local ex = { ch }
+        if part.Parent ~= workspace then ex[#ex + 1] = part.Parent end -- ไม่นับตัวตู้เป็นสิ่งกีดขวาง/พื้น
+        rp.FilterDescendantsInstances = ex
+
+        local height = (hum.RigType == Enum.HumanoidRigType.R6 and 3 or (hum.HipHeight + hrp.Size.Y / 2)) + 0.2
+        local cf = part.CFrame
+
+        -- ลองด้านที่มีหน้าจอก่อน (XXATMFace) แล้วค่อยด้านอื่น
+        local dirs = {}
+        local fname = entry.face and tostring(entry.face):match("(%a+)$")
+        local okN, normal = pcall(function() return fname and Enum.NormalId:FromName(fname) end)
+        if okN and normal then
+            local d = cf:VectorToWorldSpace(Vector3.FromNormalId(normal))
+            dirs[#dirs + 1] = CFG.ATM_FLIP and -d or d
+        end
+        for _, d in ipairs({ cf.LookVector, -cf.LookVector, cf.RightVector, -cf.RightVector }) do
+            dirs[#dirs + 1] = d
+        end
+
+        for _, d in ipairs(dirs) do
+            local flat = Vector3.new(d.X, 0, d.Z)
+            if flat.Magnitude > 0.3 then
+                flat = flat.Unit
+                local l = cf:VectorToObjectSpace(flat)
+                local half = (math.abs(l.X) * part.Size.X + math.abs(l.Y) * part.Size.Y + math.abs(l.Z) * part.Size.Z) / 2
+                local reach = half + CFG.ATM_DIST
+                local wall = workspace:Raycast(part.Position, flat * reach, rp)
+                if not (wall and wall.Instance.CanCollide) then
+                    local xz = part.Position + flat * reach
+                    local g = workspace:Raycast(Vector3.new(xz.X, part.Position.Y + 1, xz.Z), Vector3.new(0, -25, 0), rp)
+                    if g and not isPerson(g.Instance) then
+                        local stand = Vector3.new(xz.X, g.Position.Y + height, xz.Z)
+                        return CFrame.lookAt(stand, Vector3.new(part.Position.X, stand.Y, part.Position.Z))
+                    end
+                end
+            end
+        end
+        return nil
     end
 
     local function depositCall(amount)
@@ -698,11 +718,18 @@ do
                 return
             end
             table.sort(BANK.atms, function(x, y)
-                return (x - hrp.Position).Magnitude < (y - hrp.Position).Magnitude
+                return (x.part.Position - hrp.Position).Magnitude < (y.part.Position - hrp.Position).Magnitude
             end)
-            local okGo, why = seatTp(BANK.atms[1] + Vector3.new(0, 3, 0))
-            if not okGo then
-                warn("[Bank] ไป ATM ไม่ได้: " .. tostring(why))
+            local went, whyGo = false, "หาจุดยืนหน้าตู้ไม่ได้ (ทุกด้านติดสิ่งกีดขวาง)"
+            for i = 1, math.min(3, #BANK.atms) do
+                local cf = atmStand(BANK.atms[i])
+                if cf then
+                    went, whyGo = seatTp(cf)
+                    break
+                end
+            end
+            if not went then
+                warn("[Bank] ไป ATM ไม่ได้: " .. tostring(whyGo))
                 BANK.nextTry = os.clock() + 10
                 return
             end
@@ -738,7 +765,7 @@ do
         end
 
         local dest = target.pos
-        local ok2, why2 = seatTp(dest + Vector3.new(0, 4, 0))
+        local ok2, why2 = seatTp(dest, CFG.DELIVER_DIST)
         if not ok2 then failed("ไปจุดส่งไม่ได้: " .. tostring(why2)) return end
 
         if active and not delivered then
@@ -747,9 +774,7 @@ do
                 local hrp = lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
                 local pp = promptPos(prompt)
                 if hrp and pp and (hrp.Position - pp).Magnitude > math.max(prompt.MaxActivationDistance - 2, 4) then
-                    local dir = Vector3.new(dest.X - pp.X, 0, dest.Z - pp.Z)
-                    dir = dir.Magnitude > 0.1 and dir.Unit or Vector3.new(0, 0, 1)
-                    seatTp(pp + dir * 3 + Vector3.new(0, 3, 0))
+                    seatTp(pp, 3)
                 end
                 trigger(prompt, false)
                 if waitResult(1.2) == "timeout" then trigger(prompt, true) end
@@ -765,7 +790,11 @@ do
             earned += gain
             active, target = false, nil
             notify(("ส่งแล้ว +$%d (รวม %d ครั้ง | $%d)"):format(gain, trips, earned), 2)
-            maybeBank()
+            local okB, errB = pcall(maybeBank)
+            if not okB then
+                warn("[Bank] error: " .. tostring(errB))
+                BANK.nextTry = os.clock() + 10
+            end
         elseif result == "cancelled" then
             stuck = 0
             active, target = false, nil
@@ -783,19 +812,15 @@ do
         task.spawn(function()
             loadOrders()
             while running do
-                busy = true
                 local ok, err = pcall(cycle)
-                busy = false
                 if not ok then warn("[Deliver] error: " .. tostring(err)) task.wait(1) end
                 task.wait()
             end
         end)
     end
-    local function stop()
-        running = false
-        restoreChair()
-    end
+    local function stop() running = false end
 
+    -- ===== UI (WindUI) =====
     FarmTab:Toggle({
         Title = "Auto Delivery",
         Flag = "DeliveryOn",
@@ -803,13 +828,48 @@ do
         Callback = function(s) if s then start() else stop() end end,
     })
 
-    local okUi, errUi = pcall(function()
-        FarmTab:Slider({
-            Title = "ฝากเมื่อเงินสดถึง ($)",
-            Flag = "BankAt",
-            Value = { Min = 10000, Max = 1000000, Default = BANK.At },
-            Callback = function(v) BANK.At = math.max(1000, math.floor(v / 1000) * 1000) end,
+    -- รับ 50000 / 50,000 / $50000 / 50k / 1.5m
+    local function parseAmount(text)
+        local s = tostring(text or ""):lower():gsub("[%s,$]", "")
+        local num, suf = s:match("^(%d+%.?%d*)([km]?)$")
+        if not num then return nil end
+        local v = tonumber(num)
+        if suf == "k" then v = v * 1000 elseif suf == "m" then v = v * 1000000 end
+        v = math.floor(v)
+        return v >= 1 and v or nil
+    end
+
+    local function setAt(text)
+        local v = parseAmount(text)
+        if not v then notify("ใส่เป็นตัวเลขเท่านั้น เช่น 50000 หรือ 50k", 3) return end
+        if v ~= BANK.At then
+            BANK.At = v
+            notify(("ฝากเมื่อเงินสดถึง $%d"):format(v), 2)
+        end
+    end
+
+    local okIn, errIn = pcall(function()
+        FarmTab:Input({
+            Title = "ฝากเมื่อเงินสดถึง ($) พิมพ์ตัวเลข",
+            Flag = "BankAtText",
+            Value = tostring(BANK.At),
+            Placeholder = "เช่น 50000 หรือ 50k",
+            Callback = function(text) setAt(text) end,
         })
+    end)
+    if not okIn then
+        warn("[Bank] Input ใช้ไม่ได้ ใช้ Slider แทน: " .. tostring(errIn))
+        pcall(function()
+            FarmTab:Slider({
+                Title = "ฝากเมื่อเงินสดถึง ($)",
+                Flag = "BankAt",
+                Value = { Min = 10000, Max = 1000000, Default = BANK.At },
+                Callback = function(v) BANK.At = math.max(1000, math.floor(v / 1000) * 1000) end,
+            })
+        end)
+    end
+
+    local okUi, errUi = pcall(function()
         FarmTab:Toggle({
             Title = "Auto ฝากเงิน ATM",
             Flag = "AutoBank",
@@ -818,5 +878,6 @@ do
         })
     end)
     if not okUi then warn("[Bank] สร้าง UI ไม่ได้: " .. tostring(errUi)) end
-    _G.StartDeliver, _G.StopDeliver = start, stop    -- <<< เพิ่มบรรทัดนี้
-end                                                  -- <<< เพิ่มบรรทัดนี้ (ชิดซ้ายสุด ไม่มียอหน้า
+
+    _G.StartDeliver, _G.StopDeliver = start, stop
+end
