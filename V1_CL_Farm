@@ -293,9 +293,12 @@ local MainSection = Window:Section({
     Opened = false,
 })
 
-local MiscTab = MainSection:Tab({ Title = "Misc", Icon = "layout-grid" })
-    local FarmTab = Window:Tab({ Title = "Farm", Icon = "package" })
-local serverTab = MainSection:Tab({ Title = "server", Icon = "server" })
+local CombatTab = Window:Tab({ Title = "Pvp :", Icon = "swords" })
+local applyTab = Window:Tab({ Title = "apply gun :", Icon = "box" })
+local CheaterTab = Window:Tab({ Title = "Character :", Icon = "user-pen" })
+local EspTab = Window:Tab({ Title = "Visual :", Icon = "scan-eye" })
+local farmingTab = Window:Tab({ Title = "Farming :", Icon = "tractor" })
+local teleportTab = Window:Tab({ Title = "teleport To :", Icon = "goal" })
 Window:Divider()
 local ConfigTab = Window:Tab({ Title = "setting", Icon = "settings" })
 
@@ -325,404 +328,2055 @@ infoTab:Button({
     end,
 })
 
+local hitboxEnabled = false
+local hitboxConnection = nil
+local hitboxSize = 6
+local hitboxDeathConns = {}
 
-local Players = game:GetService("Players")
-local RS = game:GetService("ReplicatedStorage")
-local RunService = game:GetService("RunService")
-local PathfindingService = game:GetService("PathfindingService")
-local lp = Players.LocalPlayer
+local function applyHitbox(player)
+    pcall(function()
+        local char = player.Character
+        if not char then return end
+        local head = char:FindFirstChild("Head")
+        if not head then return end
 
-local CFG = {
-    STACK = 3,            -- หยิบกี่กล่องต่อรอบ
-    TRIGGER_GAP = 0.6,    -- เว้นระหว่างกดหยิบแต่ละครั้ง
-    PROGRESS_WAIT = 8,    -- รอแถบ 3 วิจบสูงสุดกี่วินาที
-    ARRIVE_WAIT = 2.5,    -- ถึงชั้นแล้วแถบยังไม่ขึ้น รอก่อนขยับจุดยืน
-    FLY = true,           -- false = เดินอย่างเดียว
-    FLY_SPEED = 22,       -- ความเร็วบิน (เกมเดินปกติ 10) ลดถ้าโดน AntiTeleport
-    FLY_HEIGHT = 5,       -- ลอยเหนือพื้นกี่ studs
-    LOOK = 9,             -- มองไปข้างหน้ากี่ studs เพื่อหลบ
-    RADIUS = 1.4,         -- ขนาดตัวที่ใช้ตรวจชน
-    MAX_CLIMB = 10,       -- ไต่ข้ามสูงสุดจากพื้น
+        head.Size = Vector3.new(hitboxSize, hitboxSize, hitboxSize)
+        head.LocalTransparencyModifier = 1
+        head.CanCollide = false
+        head.Massless = true
+    end)
+end
+
+local function removeHitbox(player)
+    pcall(function()
+        local char = player.Character
+        if not char then return end
+        local head = char:FindFirstChild("Head")
+        if not head then return end
+
+        head.Size = Vector3.new(2, 1, 1)
+        head.LocalTransparencyModifier = 0
+        head.CanCollide = true
+        head.Massless = false
+    end)
+end
+
+local function setupDeathWatch(player)
+    pcall(function()
+        -- ลบ connection เก่า
+        if hitboxDeathConns[player] then
+            for _, conn in ipairs(hitboxDeathConns[player]) do
+                pcall(function() conn:Disconnect() end)
+            end
+            hitboxDeathConns[player] = nil
+        end
+
+        local char = player.Character
+        if not char then return end
+        local humanoid = char:FindFirstChildOfClass("Humanoid")
+        if not humanoid then return end
+
+        hitboxDeathConns[player] = {}
+
+        -- ตรวจจับตาย
+        local diedConn = humanoid.Died:Connect(function()
+            pcall(function()
+                removeHitbox(player)
+            end)
+        end)
+        table.insert(hitboxDeathConns[player], diedConn)
+
+        -- ตรวจจับเกิดใหม่
+        local charConn = player.CharacterAdded:Connect(function()
+            task.wait(0.5)
+            if hitboxEnabled then
+                setupDeathWatch(player)
+                applyHitbox(player)
+            end
+        end)
+        table.insert(hitboxDeathConns[player], charConn)
+    end)
+end
+
+CombatTab:Toggle({
+    Title = "Expand Hitbox",
+    Desc = "This will enlarge the heads of all players, making it easier to shoot.",
+    Value = false,
+    Flag = "ExpandHitbox",
+    Callback = function(v)
+        hitboxEnabled = v
+
+        if v then
+            -- setup ทุกคน
+            for _, player in ipairs(Players:GetPlayers()) do
+                if player ~= LocalPlayer then
+                    setupDeathWatch(player)
+                    applyHitbox(player)
+                end
+            end
+
+            -- จับคนที่เข้ามาใหม่
+            Players.PlayerAdded:Connect(function(player)
+                if hitboxEnabled then
+                    player.CharacterAdded:Connect(function()
+                        task.wait(0.5)
+                        if hitboxEnabled then
+                            setupDeathWatch(player)
+                            applyHitbox(player)
+                        end
+                    end)
+                end
+            end)
+
+            hitboxConnection = RunService.Heartbeat:Connect(function()
+                pcall(function()
+                    for _, player in ipairs(Players:GetPlayers()) do
+                        if player ~= LocalPlayer then
+                            local char = player.Character
+                            if not char then continue end
+                            local humanoid = char:FindFirstChildOfClass("Humanoid")
+                            local head = char:FindFirstChild("Head")
+                            if not head or not humanoid then continue end
+
+                            -- ถ้าเลือด > 0 apply hitbox
+                            if humanoid.Health > 0 then
+                                pcall(function()
+                                    head.Size = Vector3.new(hitboxSize, hitboxSize, hitboxSize)
+                                    head.LocalTransparencyModifier = 1
+                                    head.CanCollide = false
+                                    head.Massless = true
+                                end)
+                            else
+                                -- เลือด 0 ลบออก
+                                pcall(function()
+                                    head.Size = Vector3.new(2, 1, 1)
+                                    head.LocalTransparencyModifier = 0
+                                    head.CanCollide = true
+                                    head.Massless = false
+                                end)
+                            end
+                        end
+                    end
+                end)
+            end)
+
+            SendNotify("Hitbox", "Expand Hitbox ON", "zap")
+        else
+            if hitboxConnection then
+                hitboxConnection:Disconnect()
+                hitboxConnection = nil
+            end
+
+            -- ลบ death connections
+            for _, conns in pairs(hitboxDeathConns) do
+                for _, conn in ipairs(conns) do
+                    pcall(function() conn:Disconnect() end)
+                end
+            end
+            hitboxDeathConns = {}
+
+            -- คืนค่าเดิม
+            for _, player in ipairs(Players:GetPlayers()) do
+                if player ~= LocalPlayer then
+                    removeHitbox(player)
+                end
+            end
+
+            SendNotify("Hitbox", "Expand Hitbox OFF", "zap")
+        end
+    end
+})
+
+CombatTab:Slider({
+    Title = "Hitbox Size",
+    Desc = "Adjusting the hitbox size will make shooting easier.",
+    Step = 1,
+    Value = {
+        Min = 2,
+        Max = 255,
+        Default = 6,
+    },
+    Flag = "HitboxSize",
+    Callback = function(v)
+        hitboxSize = v
+    end
+})
+
+local applyWeaponBtn = applyTab:Button({
+    Title = "apply weapon :",
+    Desc = "None",
+    Locked = false,
+    Callback = function()
+    end
+})
+
+RunService.RenderStepped:Connect(function()
+    if applyWeaponBtn and applyWeaponBtn.SetDesc then
+        local char = LocalPlayer.Character
+        local tool = char and char:FindFirstChildOfClass("Tool")
+        local name = tool and tool.Name or "None"
+        applyWeaponBtn:SetDesc(name)
+    end
+end)
+
+local godGunEnabled = false
+local godGunConnection = nil
+
+applyTab:Toggle({
+    Title = "God Gun",
+    Desc = "Shotguns will be supported in the Godgun version for all guns.",
+    Value = false,
+    Flag = "GodGun",
+    Callback = function(v)
+        godGunEnabled = v
+
+        if v then
+            godGunConnection = RunService.Heartbeat:Connect(function()
+                local backpack = LocalPlayer:FindFirstChild("Backpack")
+                if not backpack then return end
+
+                for _, tool in ipairs(backpack:GetChildren()) do
+                    local config = tool:FindFirstChild("Configuration")
+                    if config then
+                        -- FullDamageDistance = 9999
+                        local fullDmg = config:FindFirstChild("FullDamageDistance")
+                        if fullDmg and fullDmg:IsA("NumberValue") then
+                            fullDmg.Value = 9999
+                        end
+
+                        -- UpKick = 0
+                        local upKick = config:FindFirstChild("UpKick")
+                        if upKick and upKick:IsA("NumberValue") then
+                            upKick.Value = 0
+                        end
+
+                        -- SideKick = 0
+                        local sideKick = config:FindFirstChild("SideKick")
+                        if sideKick and sideKick:IsA("NumberValue") then
+                            sideKick.Value = 0
+                        end
+                    end
+                end
+
+                -- ปืนที่ถืออยู่ด้วย
+                local char = LocalPlayer.Character
+                if char then
+                    local tool = char:FindFirstChildOfClass("Tool")
+                    if tool then
+                        local config = tool:FindFirstChild("Configuration")
+                        if config then
+                            local fullDmg = config:FindFirstChild("FullDamageDistance")
+                            if fullDmg and fullDmg:IsA("NumberValue") then
+                                fullDmg.Value = 9999
+                            end
+                            local upKick = config:FindFirstChild("UpKick")
+                            if upKick and upKick:IsA("NumberValue") then
+                                upKick.Value = 0
+                            end
+                            local sideKick = config:FindFirstChild("SideKick")
+                            if sideKick and sideKick:IsA("NumberValue") then
+                                sideKick.Value = 0
+                            end
+                        end
+                    end
+                end
+            end)
+            SendNotify("God Gun", "God Gun ON", "zap")
+        else
+            if godGunConnection then
+                godGunConnection:Disconnect()
+                godGunConnection = nil
+            end
+            SendNotify("God Gun", "God Gun OFF", "zap")
+        end
+    end
+})
+
+applyTab:Divider()
+applyTab:Space()
+
+local noRecoilEnabled = false
+local noRecoilConnection = nil
+
+local function setNoRecoil(tool)
+    local config = tool:FindFirstChild("Configuration")
+    if config then
+        local recoilMin = config:FindFirstChild("RecoilMin")
+        local recoilMax = config:FindFirstChild("RecoilMax")
+        local recoilDecay = config:FindFirstChild("RecoilDecay")
+
+        if recoilMin and recoilMin:IsA("NumberValue") then
+            recoilMin.Value = 0
+        end
+        if recoilMax and recoilMax:IsA("NumberValue") then
+            recoilMax.Value = 0
+        end
+        if recoilDecay and recoilDecay:IsA("NumberValue") then
+            recoilDecay.Value = 0
+        end
+    end
+end
+
+applyTab:Toggle({
+    Title = "No Recoil",
+    Desc = "Set Recoil to 0 for all weapons",
+    Value = false,
+    Flag = "NoRecoil",
+    Callback = function(v)
+        noRecoilEnabled = v
+
+        if v then
+            noRecoilConnection = RunService.Heartbeat:Connect(function()
+                local backpack = LocalPlayer:FindFirstChild("Backpack")
+                if backpack then
+                    for _, tool in ipairs(backpack:GetChildren()) do
+                        if tool:IsA("Tool") then
+                            setNoRecoil(tool)
+                        end
+                    end
+                end
+
+                local char = LocalPlayer.Character
+                if char then
+                    local tool = char:FindFirstChildOfClass("Tool")
+                    if tool then
+                        setNoRecoil(tool)
+                    end
+                end
+            end)
+            SendNotify("Weapon", "No Recoil ON", "zap")
+        else
+            if noRecoilConnection then
+                noRecoilConnection:Disconnect()
+                noRecoilConnection = nil
+            end
+            SendNotify("Weapon", "No Recoil OFF", "zap")
+        end
+    end
+})
+
+local noSpreadEnabled = false
+local noSpreadConnection = nil
+
+local function setMaxSpread(tool)
+    local config = tool:FindFirstChild("Configuration")
+    if config then
+        local maxSpread = config:FindFirstChild("MaxSpread")
+        if maxSpread and maxSpread:IsA("NumberValue") then
+            maxSpread.Value = 0
+        end
+    end
+end
+
+applyTab:Toggle({
+    Title = "No Spread",
+    Desc = "Set MaxSpread to 0 for all weapons",
+    Value = false,
+    Flag = "NoSpread",
+    Callback = function(v)
+        noSpreadEnabled = v
+
+        if v then
+            noSpreadConnection = RunService.Heartbeat:Connect(function()
+                local backpack = LocalPlayer:FindFirstChild("Backpack")
+                if backpack then
+                    for _, tool in ipairs(backpack:GetChildren()) do
+                        if tool:IsA("Tool") then
+                            setMaxSpread(tool)
+                        end
+                    end
+                end
+
+                local char = LocalPlayer.Character
+                if char then
+                    local tool = char:FindFirstChildOfClass("Tool")
+                    if tool then
+                        setMaxSpread(tool)
+                    end
+                end
+            end)
+            SendNotify("Weapon", "No Spread ON", "zap")
+        else
+            if noSpreadConnection then
+                noSpreadConnection:Disconnect()
+                noSpreadConnection = nil
+            end
+            SendNotify("Weapon", "No Spread OFF", "zap")
+        end
+    end
+})
+
+local fastFireEnabled = false
+local fastFireConnection = nil
+
+local function setFastFire(tool)
+    local config = tool:FindFirstChild("Configuration")
+    if config then
+        local shotCooldown = config:FindFirstChild("ShotCooldown")
+        if shotCooldown and shotCooldown:IsA("NumberValue") then
+            shotCooldown.Value = 0.10
+        end
+    end
+end
+
+applyTab:Toggle({
+    Title = "Automatic",
+    Desc = "Set Fast Fire for all weapons",
+    Value = false,
+    Flag = "FastFire",
+    Callback = function(v)
+        fastFireEnabled = v
+
+        if v then
+            fastFireConnection = RunService.Heartbeat:Connect(function()
+                local backpack = LocalPlayer:FindFirstChild("Backpack")
+                if backpack then
+                    for _, tool in ipairs(backpack:GetChildren()) do
+                        if tool:IsA("Tool") then
+                            setFastFire(tool)
+                        end
+                    end
+                end
+
+                local char = LocalPlayer.Character
+                if char then
+                    local tool = char:FindFirstChildOfClass("Tool")
+                    if tool then
+                        setFastFire(tool)
+                    end
+                end
+            end)
+            SendNotify("Weapon", "Fast Fire ON", "zap")
+        else
+            if fastFireConnection then
+                fastFireConnection:Disconnect()
+                fastFireConnection = nil
+            end
+            SendNotify("Weapon", "Fast Fire OFF", "zap")
+        end
+    end
+})
+
+local muzzleFlashEnabled = false
+local muzzleFlashConnection = nil
+
+applyTab:Toggle({
+    Title = "No Muzzle Flash",
+    Desc = "Remove Muzzle Flash to eliminate the weapon's effect.",
+    Value = false,
+    Flag = "MuzzleFlashDisable",
+    Callback = function(v)
+        muzzleFlashEnabled = v
+        local backpack = game:GetService("Players").LocalPlayer.Backpack
+
+        local function applyToWeapon(weapon)
+            local config = weapon:FindFirstChild("Configuration")
+            if not config then return end
+            local flash0 = config:FindFirstChild("MuzzleFlashSize0")
+            local flash1 = config:FindFirstChild("MuzzleFlashSize1")
+            if flash0 then flash0.Value = 0 end
+            if flash1 then flash1.Value = 0 end
+        end
+
+        if v then
+            for _, weapon in ipairs(backpack:GetChildren()) do
+                applyToWeapon(weapon)
+            end
+            muzzleFlashConnection = backpack.ChildAdded:Connect(function(weapon)
+                applyToWeapon(weapon)
+            end)
+            SendNotify("Weapon", "Muzzle Flash ปิดแล้ว", "zap")
+        else
+            if muzzleFlashConnection then
+                muzzleFlashConnection:Disconnect()
+                muzzleFlashConnection = nil
+            end
+            SendNotify("Weapon", "Muzzle Flash เปิดแล้ว", "zap")
+        end
+    end
+})
+
+local autoReloadEnabled = false
+local autoReloadConnection = nil
+
+local function performReloadAll()
+    local backpack = LocalPlayer:FindFirstChild("Backpack")
+    if backpack then
+        for _, tool in ipairs(backpack:GetChildren()) do
+            if tool:IsA("Tool") then
+                local args = { tool }
+                pcall(function()
+                    game:GetService("ReplicatedStorage"):WaitForChild("WeaponsSystem"):WaitForChild("Network"):WaitForChild("WeaponReloadRequest"):FireServer(unpack(args))
+                end)
+            end
+        end
+    end
+
+    local char = LocalPlayer.Character
+    if char then
+        local tool = char:FindFirstChildOfClass("Tool")
+        if tool then
+            local args = { tool }
+            pcall(function()
+                game:GetService("ReplicatedStorage"):WaitForChild("WeaponsSystem"):WaitForChild("Network"):WaitForChild("WeaponReloadRequest"):FireServer(unpack(args))
+            end)
+        end
+    end
+end
+
+applyTab:Toggle({
+    Title = "Auto Reload",
+    Desc = "Auto reload all weapons every frame",
+    Value = false,
+    Flag = "AutoReload",
+    Callback = function(v)
+        autoReloadEnabled = v
+
+        if v then
+            autoReloadConnection = RunService.Heartbeat:Connect(function()
+                performReloadAll()
+            end)
+            SendNotify("Weapon", "Auto Reload ON", "zap")
+        else
+            if autoReloadConnection then
+                autoReloadConnection:Disconnect()
+                autoReloadConnection = nil
+            end
+            SendNotify("Weapon", "Auto Reload OFF", "zap")
+        end
+    end
+})
+
+local speedEnabled = false
+local speedConnection = nil
+
+-- ลบ Stamina GUI
+pcall(function()
+    local stamGui = LocalPlayer.PlayerGui:FindFirstChild("Stamina")
+    if stamGui then
+        stamGui:Destroy()
+    end
+end)
+
+-- ลบ Stamina GUI ตลอด
+task.spawn(function()
+    while true do
+        task.wait(1)
+        pcall(function()
+            local stamGui = LocalPlayer.PlayerGui:FindFirstChild("Stamina")
+            if stamGui then
+                stamGui:Destroy()
+            end
+        end)
+    end
+end)
+
+local speedEnabled = false
+local speedConnection = nil
+local walkSpeedValue = 30
+local jumpPowerValue = 50
+local jumpEnabled2 = false
+local jumpConnection2 = nil
+
+-- ลบ Stamina GUI
+pcall(function()
+    local stamGui = LocalPlayer.PlayerGui:FindFirstChild("Stamina")
+    if stamGui then
+        stamGui:Destroy()
+    end
+end)
+
+task.spawn(function()
+    while true do
+        task.wait(1)
+        pcall(function()
+            local stamGui = LocalPlayer.PlayerGui:FindFirstChild("Stamina")
+            if stamGui then
+                stamGui:Destroy()
+            end
+        end)
+    end
+end)
+
+CheaterTab:Toggle({
+    Title = "Speed Boost",
+    Desc = "You will run without limits until it is disabled.",
+    Value = false,
+    Flag = "SpeedBoost",
+    Callback = function(v)
+        speedEnabled = v
+
+        if v then
+            speedConnection = RunService.Heartbeat:Connect(function()
+                local char = LocalPlayer.Character
+                if not char then return end
+                local humanoid = char:FindFirstChildOfClass("Humanoid")
+                if humanoid then
+                    humanoid.WalkSpeed = walkSpeedValue
+                end
+            end)
+            SendNotify("Speed", "Speed Boost ON", "zap")
+        else
+            if speedConnection then
+                speedConnection:Disconnect()
+                speedConnection = nil
+            end
+            local char = LocalPlayer.Character
+            if char then
+                local humanoid = char:FindFirstChildOfClass("Humanoid")
+                if humanoid then
+                    humanoid.WalkSpeed = 16
+                end
+            end
+            SendNotify("Speed", "Speed Boost OFF", "zap")
+        end
+    end
+})
+
+CheaterTab:Slider({
+    Title = "Walk Speed",
+    Step = 1,
+    Value = {
+        Min = 16,
+        Max = 40,
+        Default = 30,
+    },
+    Flag = "WalkSpeedSlider",
+    Callback = function(v)
+        walkSpeedValue = v
+        if speedEnabled then
+            local char = LocalPlayer.Character
+            if char then
+                local humanoid = char:FindFirstChildOfClass("Humanoid")
+                if humanoid then
+                    humanoid.WalkSpeed = v
+                end
+            end
+        end
+    end
+})
+
+CheaterTab:Toggle({
+    Title = "Jump Boost",
+    Value = false,
+    Flag = "JumpBoost",
+    Callback = function(v)
+        jumpEnabled2 = v
+
+        if v then
+            jumpConnection2 = RunService.Heartbeat:Connect(function()
+                local char = LocalPlayer.Character
+                if not char then return end
+                local humanoid = char:FindFirstChildOfClass("Humanoid")
+                if humanoid then
+                    humanoid.JumpPower = jumpPowerValue
+                end
+            end)
+            SendNotify("Jump", "Jump Boost ON", "zap")
+        else
+            if jumpConnection2 then
+                jumpConnection2:Disconnect()
+                jumpConnection2 = nil
+            end
+            local char = LocalPlayer.Character
+            if char then
+                local humanoid = char:FindFirstChildOfClass("Humanoid")
+                if humanoid then
+                    humanoid.JumpPower = 50
+                end
+            end
+            SendNotify("Jump", "Jump Boost OFF", "zap")
+        end
+    end
+})
+
+CheaterTab:Slider({
+    Title = "Jump Power",
+    Step = 1,
+    Value = {
+        Min = 10,
+        Max = 50,
+        Default = 30,
+    },
+    Flag = "JumpPowerSlider",
+    Callback = function(v)
+        jumpPowerValue = v
+        if jumpEnabled2 then
+            local char = LocalPlayer.Character
+            if char then
+                local humanoid = char:FindFirstChildOfClass("Humanoid")
+                if humanoid then
+                    humanoid.JumpPower = v
+                end
+            end
+        end
+    end
+})
+
+CheaterTab:Divider()
+CheaterTab:Space()
+
+CheaterTab:Toggle({
+    Title = "Infinite Jump",
+    Desc = "It will allow you to jump without limits.",
+    Value = false,
+    Flag = "InfiniteJump",
+    Callback = function(v)
+        jumpEnabled = v
+
+        if v then
+            jumpConnection = UserInputService.JumpRequest:Connect(function()
+                local char = LocalPlayer.Character
+                if not char then return end
+                local humanoid = char:FindFirstChildOfClass("Humanoid")
+                if humanoid then
+                    humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
+                end
+            end)
+            SendNotify("Jump", "Infinite Jump ON", "zap")
+        else
+            if jumpConnection then
+                jumpConnection:Disconnect()
+                jumpConnection = nil
+            end
+            SendNotify("Jump", "Infinite Jump OFF", "zap")
+        end
+    end
+})
+
+local noclipEnabled = false
+local noclipConnection = nil
+
+CheaterTab:Toggle({
+    Title = "Noclip",
+    Desc = "This will allow you to walk through walls (for collecting items or hiding).",
+    Value = false,
+    Flag = "Noclip",
+    Callback = function(v)
+        noclipEnabled = v
+
+        if v then
+            noclipConnection = RunService.Stepped:Connect(function()
+                local char = LocalPlayer.Character
+                if not char then return end
+                for _, part in ipairs(char:GetDescendants()) do
+                    if part:IsA("BasePart") then
+                        part.CanCollide = false
+                    end
+                end
+            end)
+            SendNotify("Noclip", "Noclip ON", "zap")
+        else
+            if noclipConnection then
+                noclipConnection:Disconnect()
+                noclipConnection = nil
+            end
+            local char = LocalPlayer.Character
+            if char then
+                for _, part in ipairs(char:GetDescendants()) do
+                    if part:IsA("BasePart") then
+                        part.CanCollide = true
+                    end
+                end
+            end
+            SendNotify("Noclip", "Noclip OFF", "zap")
+        end
+    end
+})
+
+
+
+local antiDieEnabled = false
+local antiDieConnection = nil
+local charAddedConn = nil
+local monitorConn = nil
+local teleported = false
+local savedUnderPos = nil
+local isDead = false
+
+local function resetAll()
+    teleported = false
+    savedUnderPos = nil
+    isDead = false
+end
+
+local function startAntiDie()
+    if antiDieConnection then
+        antiDieConnection:Disconnect()
+        antiDieConnection = nil
+    end
+    resetAll()
+
+    antiDieConnection = RunService.Heartbeat:Connect(function()
+        local ok, err = pcall(function()
+            local char = LocalPlayer.Character
+            if not char then return end
+            local humanoid = char:FindFirstChildOfClass("Humanoid")
+            local root = char:FindFirstChild("HumanoidRootPart")
+            local lowerTorso = char:FindFirstChild("LowerTorso")
+            if not humanoid or not root then return end
+
+            local currentHealth = humanoid.Health
+
+            if currentHealth <= 0 and not isDead then
+                isDead = true
+            end
+
+            if isDead and currentHealth > 0 then
+                resetAll()
+            end
+
+            if currentHealth <= 20 and currentHealth > 0 and not teleported then
+                savedUnderPos = CFrame.new(root.Position + Vector3.new(0, -40, 0))
+                teleported = true
+
+                if lowerTorso then
+                    pcall(function()
+                        lowerTorso.CFrame = savedUnderPos
+                    end)
+                end
+
+                -- สั่งตายด้วย humanoid
+                task.spawn(function()
+                    task.wait(0.1)
+                    local char2 = LocalPlayer.Character
+                    if not char2 then return end
+                    local humanoid2 = char2:FindFirstChildOfClass("Humanoid")
+                    if humanoid2 then
+                        pcall(function()
+                            humanoid2.Health = 0
+                        end)
+                    end
+                    pcall(function()
+                        char2:BreakJoints()
+                    end)
+                end)
+
+                SendNotify("Save Item", "Saving...", "zap")
+            end
+
+            if teleported and savedUnderPos then
+                pcall(function()
+                    root.CFrame = savedUnderPos
+                end)
+            end
+        end)
+
+        if not ok then
+            warn("AntiDie error: " .. tostring(err))
+        end
+    end)
+end
+
+CheaterTab:Toggle({
+    Title = "Save item",
+    Desc = "If you have a weapon equipped with a weapon that can be dropped, it won't drop.",
+    Value = false,
+    Flag = "AntiDie",
+    Callback = function(v)
+        antiDieEnabled = v
+
+        if v then
+            startAntiDie()
+
+            charAddedConn = LocalPlayer.CharacterAdded:Connect(function()
+                task.wait(0.5)
+                if antiDieEnabled then
+                    startAntiDie()
+                end
+            end)
+
+            monitorConn = RunService.Heartbeat:Connect(function()
+                if antiDieEnabled and not antiDieConnection then
+                    startAntiDie()
+                end
+            end)
+
+            SendNotify("Save Item", "Save Item ON", "zap")
+        else
+            if antiDieConnection then
+                antiDieConnection:Disconnect()
+                antiDieConnection = nil
+            end
+            if charAddedConn then
+                charAddedConn:Disconnect()
+                charAddedConn = nil
+            end
+            if monitorConn then
+                monitorConn:Disconnect()
+                monitorConn = nil
+            end
+            resetAll()
+            SendNotify("Save Item", "Save Item OFF", "zap")
+        end
+    end
+})
+
+CheaterTab:Divider()
+CheaterTab:Space()
+
+local selectedCrate = "Alpha"
+local crateResultConn = nil
+
+CheaterTab:Dropdown({
+    Title = "Select Crate",
+    Desc = "เลือก Crate ที่ต้องการเปิด",
+    Values = { "Alpha" },
+    Value = "Alpha",
+    Flag = "SelectedCrate",
+    Callback = function(v)
+        selectedCrate = v
+    end
+})
+
+CheaterTab:Button({
+    Title = "Open Crate",
+    Icon = "box",
+    Callback = function()
+        pcall(function()
+            local remotes = game:GetService("ReplicatedStorage"):WaitForChild("CrateInfo"):WaitForChild("Remotes")
+            local crateRemote = remotes:WaitForChild("OpenCrate")
+            local crateResult = remotes:WaitForChild("CrateResult")
+
+            -- ลบ connection เก่าก่อน
+            if crateResultConn then
+                crateResultConn:Disconnect()
+                crateResultConn = nil
+            end
+
+            -- ฟังผลก่อนยิง
+            crateResultConn = crateResult.OnClientEvent:Connect(function(result)
+                pcall(function()
+                    -- ข้ามอนิเมชั่น set Spinning = false ทันที
+                    local crateSpin = LocalPlayer:FindFirstChild("CrateSpin")
+                    if crateSpin then
+                        crateSpin:SetAttribute("Spinning", false)
+                    end
+
+                    SendNotify("Crate", "✦ " .. result.Name .. " | " .. result.Rarity, "zap")
+                end)
+
+                crateResultConn:Disconnect()
+                crateResultConn = nil
+            end)
+
+            -- ยิง FireServer
+            crateRemote:FireServer(selectedCrate)
+            SendNotify("Crate", "Opening " .. selectedCrate .. "...", "zap")
+        end)
+    end
+})
+
+CheaterTab:Divider()
+CheaterTab:Space()
+
+local undergroundEnabled = false
+local undergroundConnection = nil
+local undergroundDepth = 10
+local undergroundDirection = "Down"
+local frozenPos = nil
+
+CheaterTab:Dropdown({
+    Title = "Direction",
+    Desc = "เลือกทิศทาง",
+    Values = { "Down", "Up" },
+    Value = "Down",
+    Flag = "UndergroundDirection",
+    Callback = function(v)
+        undergroundDirection = v
+        frozenPos = nil
+    end
+})
+
+CheaterTab:Toggle({
+    Title = "Underground",
+    Desc = "ดึงตัวลงใต้ดินหรือขึ้นสูง",
+    Value = false,
+    Flag = "Underground",
+    Callback = function(v)
+        undergroundEnabled = v
+        frozenPos = nil
+
+        if v then
+            undergroundConnection = RunService.Heartbeat:Connect(function()
+                local char = LocalPlayer.Character
+                if not char then return end
+                local root = char:FindFirstChild("HumanoidRootPart")
+                if not root then return end
+
+                local offset = undergroundDirection == "Down" and -undergroundDepth or undergroundDepth
+
+                if frozenPos == nil then
+                    frozenPos = Vector3.new(
+                        root.Position.X,
+                        root.Position.Y + offset,
+                        root.Position.Z
+                    )
+                end
+
+                root.CFrame = CFrame.new(
+                    root.Position.X,
+                    frozenPos.Y,
+                    root.Position.Z
+                )
+            end)
+            SendNotify("Underground", "Underground ON", "zap")
+        else
+            if undergroundConnection then
+                undergroundConnection:Disconnect()
+                undergroundConnection = nil
+            end
+            frozenPos = nil
+            SendNotify("Underground", "Underground OFF", "zap")
+        end
+    end
+})
+
+CheaterTab:Slider({
+    Title = "Depth",
+    Desc = "Depth Underground Slider",
+    Step = 1,
+    Value = {
+        Min = 5,
+        Max = 20,
+        Default = 10,
+    },
+    Flag = "UndergroundDepth",
+    Callback = function(v)
+        undergroundDepth = v
+        frozenPos = nil
+    end
+})
+
+local ESPSettings = {
+    NameESP = false,
+    HealthESP = false,
+    HighlightESP = false,
+    RPGIconESP = false,
+    DistanceESP = false,
 }
 
-local WindUI
-local function notify(text, dur)
-    if WindUI then
-        pcall(function() WindUI:Notify({ Title = "Box Farm", Content = text, Duration = dur or 3 }) end)
-    end
-    print("[Box] " .. text)
-end
+local espCache = {}
 
-local shelfEv = RS:WaitForChild("ShelfAssigned", 10)
-local progEv = RS:WaitForChild("StockProgress", 10)
-if not (shelfEv and progEv) then warn("[Box] ไม่เจอ ShelfAssigned/StockProgress (ผิดเกม?)") return end
-
-local running, fails = false, 0
-local assigned, assignedAt = nil, 0
-local progressRunning, doneCount, doneAt = false, 0, 0
-
-shelfEv.OnClientEvent:Connect(function(shelf)
-    assigned = typeof(shelf) == "Instance" and shelf or nil
-    assignedAt = os.clock()
-end)
-progEv.OnClientEvent:Connect(function(state)
-    if state == true then
-        progressRunning = true
-    elseif state == false then
-        progressRunning = false
-        doneCount += 1
-        doneAt = os.clock()
-    end
-end)
-lp.CharacterAdded:Connect(function() assigned, progressRunning = nil, false end)
-
-local function char()
-    local c = lp.Character
-    local h = c and c:FindFirstChildOfClass("Humanoid")
-    local r = c and c:FindFirstChild("HumanoidRootPart")
-    if h and r and h.Health > 0 then return c, h, r end
-end
-local function flatDist(a, b) return Vector3.new(a.X - b.X, 0, a.Z - b.Z).Magnitude end
-local function stopMoving()
-    local _, hum, root = char()
-    if hum and root then hum:MoveTo(root.Position) end
-end
-
--- ===== เดิน (สำรอง) =====
-local function pathTo(pos, tol, stopWhen)
-    local _, hum, root = char()
-    if not hum then return false end
-    local path = PathfindingService:CreatePath({ AgentRadius = 2, AgentHeight = 5, AgentCanJump = true })
-    local ok = pcall(path.ComputeAsync, path, root.Position, pos)
-    if not ok or path.Status ~= Enum.PathStatus.Success then return false end
-    for _, wp in ipairs(path:GetWaypoints()) do
-        if not running or (stopWhen and stopWhen()) then return true end
-        if wp.Action == Enum.PathWaypointAction.Jump then hum.Jump = true end
-        hum:MoveTo(wp.Position)
-        local done, t0 = false, os.clock()
-        local conn = hum.MoveToFinished:Connect(function() done = true end)
-        while not done and running and os.clock() - t0 < 3 do
-            if stopWhen and stopWhen() then break end
-            task.wait(0.05)
+local function updateESP(player)
+    local ok, err = pcall(function()
+        local data = espCache[player]
+        if not data then return end
+        if data.nameLabel then data.nameLabel.Visible = ESPSettings.NameESP end
+        if data.hpBg then data.hpBg.Visible = ESPSettings.HealthESP end
+        if data.hl then data.hl.Enabled = ESPSettings.HighlightESP end
+        if data.distLabel then data.distLabel.Visible = ESPSettings.DistanceESP end
+        if data.rpgBillboard then
+            data.rpgBillboard.Enabled = ESPSettings.RPGIconESP
         end
-        conn:Disconnect()
-        local _, h2, r2 = char()
-        if not h2 then return false end
-        if flatDist(r2.Position, pos) <= tol then return true end
-    end
-    local _, _, r3 = char()
-    return r3 ~= nil and flatDist(r3.Position, pos) <= tol
+    end)
+    if not ok then warn("updateESP error: " .. tostring(err)) end
 end
 
-local function walkTo(pos, tol, stopWhen, timeout)
-    local _, hum, root = char()
-    if not hum then return false end
-    local t0, lastPos, lastMove, lastIssue = os.clock(), root.Position, os.clock(), os.clock()
-    hum:MoveTo(pos)
-    while running and os.clock() - t0 < timeout do
-        local _, h2, r2 = char()
-        if not h2 then return false end
-        if stopWhen and stopWhen() then return true end
-        if flatDist(r2.Position, pos) <= tol then return true end
-        if os.clock() - lastIssue > 2 then h2:MoveTo(pos) lastIssue = os.clock() end
-        if (r2.Position - lastPos).Magnitude > 1 then
-            lastPos, lastMove = r2.Position, os.clock()
-        elseif os.clock() - lastMove > 1.2 then
-            if pathTo(pos, tol, stopWhen) then return true end
-            lastMove = os.clock()
-            h2:MoveTo(pos)
-        end
-        task.wait(0.1)
-    end
-    return false
+local function AttachESP(player, char)
+    local ok, err = pcall(function()
+        local head = char:WaitForChild("Head", 10)
+        local humanoid = char:WaitForChild("Humanoid", 10)
+        local root = char:WaitForChild("HumanoidRootPart", 10)
+        if not head or not humanoid or not root then return end
+
+        local data = {}
+        espCache[player] = data
+
+        -- Highlight
+        local hl = Instance.new("Highlight")
+        hl.Name = "ESP_Highlight"
+        hl.FillColor = Color3.fromRGB(255, 220, 50)
+        hl.OutlineColor = Color3.fromRGB(200, 160, 0)
+        hl.FillTransparency = 0.9
+        hl.OutlineTransparency = 0.6
+        hl.Adornee = char
+        hl.Enabled = ESPSettings.HighlightESP
+        hl.Parent = char
+        data.hl = hl
+
+        -- Billboard
+        local billboard = Instance.new("BillboardGui")
+        billboard.Name = "ESP_GUI"
+        billboard.Adornee = head
+        billboard.Size = UDim2.new(0, 60, 0, 20)
+        billboard.StudsOffset = Vector3.new(0, 2.5, 0)
+        billboard.AlwaysOnTop = true
+        billboard.Parent = head
+
+        -- Name + Distance ติดกันในแถวเดียว
+        local nameLabel = Instance.new("TextLabel")
+        nameLabel.Name = "NameESP"
+        nameLabel.Size = UDim2.new(0.6, 0, 0.45, 0)
+        nameLabel.Position = UDim2.new(0, 0, 0, 0)
+        nameLabel.BackgroundTransparency = 1
+        nameLabel.Text = player.Name
+        nameLabel.TextColor3 = Color3.new(1, 1, 1)
+        nameLabel.TextStrokeTransparency = 0.5
+        nameLabel.TextSize = 7
+        nameLabel.Font = Enum.Font.RobotoMono
+        nameLabel.Visible = ESPSettings.NameESP
+        nameLabel.Parent = billboard
+        data.nameLabel = nameLabel
+
+        -- Distance Label
+        local distLabel = Instance.new("TextLabel")
+        distLabel.Name = "DistESP"
+        distLabel.Size = UDim2.new(0.4, 0, 0.45, 0)
+        distLabel.Position = UDim2.new(0.6, 0, 0, 0)
+        distLabel.BackgroundTransparency = 1
+        distLabel.Text = "[0m]"
+        distLabel.TextColor3 = Color3.fromRGB(100, 220, 255)
+        distLabel.TextStrokeTransparency = 0.5
+        distLabel.TextSize = 7
+        distLabel.Font = Enum.Font.RobotoMono
+        distLabel.Visible = ESPSettings.DistanceESP
+        distLabel.Parent = billboard
+        data.distLabel = distLabel
+
+        -- HP Bar ติดกับชื่อ
+        local hpBg = Instance.new("Frame")
+        hpBg.Name = "HP_BG"
+        hpBg.Size = UDim2.new(1, 0, 0.15, 0)
+        hpBg.Position = UDim2.new(0, 0, 0.5, 0)
+        hpBg.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+        hpBg.BackgroundTransparency = 0.6
+        hpBg.BorderSizePixel = 0
+        hpBg.Visible = ESPSettings.HealthESP
+        hpBg.Parent = billboard
+        data.hpBg = hpBg
+
+        local hpBar = Instance.new("Frame")
+        hpBar.Name = "HP_BAR"
+        hpBar.Size = UDim2.new(1, 0, 1, 0)
+        hpBar.BorderSizePixel = 0
+        hpBar.BackgroundColor3 = Color3.fromRGB(80, 220, 80)
+        hpBar.Parent = hpBg
+
+        -- RPG Icon
+        local rpgBillboard = Instance.new("BillboardGui")
+        rpgBillboard.Name = "RPGIcon_ESP"
+        rpgBillboard.Adornee = root
+        rpgBillboard.Size = UDim2.new(0, 15, 0, 15)
+        rpgBillboard.StudsOffset = Vector3.new(0, -3.5, 0)
+        rpgBillboard.AlwaysOnTop = true
+        rpgBillboard.LightInfluence = 0
+        rpgBillboard.Enabled = false
+        rpgBillboard.Parent = root
+        data.rpgBillboard = rpgBillboard
+
+        local bgFrame = Instance.new("Frame")
+        bgFrame.Size = UDim2.new(1, 0, 1, 0)
+        bgFrame.BackgroundColor3 = Color3.fromRGB(255, 200, 220)
+        bgFrame.BackgroundTransparency = 0.5
+        bgFrame.BorderSizePixel = 0
+        bgFrame.ZIndex = 9
+        bgFrame.Parent = rpgBillboard
+        Instance.new("UICorner", bgFrame).CornerRadius = UDim.new(0, 3)
+
+        local stroke = Instance.new("UIStroke")
+        stroke.Color = Color3.fromRGB(255, 220, 50)
+        stroke.Thickness = 1
+        stroke.Parent = bgFrame
+
+        local icon = Instance.new("ImageLabel")
+        icon.Size = UDim2.new(0.85, 0, 0.85, 0)
+        icon.Position = UDim2.new(0.075, 0, 0.075, 0)
+        icon.BackgroundTransparency = 1
+        icon.Image = "rbxassetid://120086248701355"
+        icon.ZIndex = 10
+        icon.ScaleType = Enum.ScaleType.Fit
+        icon.Parent = rpgBillboard
+
+        -- HP Update
+        humanoid:GetPropertyChangedSignal("Health"):Connect(function()
+            pcall(function()
+                local hpPercent = math.clamp(humanoid.Health / math.max(humanoid.MaxHealth, 1), 0, 1)
+                hpBar.Size = UDim2.new(hpPercent, 0, 1, 0)
+                if hpPercent > 0.6 then
+                    hpBar.BackgroundColor3 = Color3.fromRGB(80, 220, 80)
+                elseif hpPercent > 0.3 then
+                    hpBar.BackgroundColor3 = Color3.fromRGB(255, 200, 0)
+                else
+                    hpBar.BackgroundColor3 = Color3.fromRGB(220, 50, 50)
+                end
+            end)
+        end)
+
+        -- Heartbeat
+        RunService.Heartbeat:Connect(function()
+            pcall(function()
+                if not char.Parent then return end
+
+                -- อัพเดทระยะ
+                if ESPSettings.DistanceESP then
+                    local localChar = LocalPlayer.Character
+                    if localChar then
+                        local localRoot = localChar:FindFirstChild("HumanoidRootPart")
+                        if localRoot then
+                            local dist = math.floor((root.Position - localRoot.Position).Magnitude)
+                            distLabel.Text = "[" .. dist .. "m]"
+                        end
+                    end
+                end
+
+                -- RPG Icon
+                if ESPSettings.RPGIconESP then
+                    local backpack = player:FindFirstChild("Backpack")
+                    local hasRPG = false
+                    if backpack then
+                        for _, tool in ipairs(backpack:GetChildren()) do
+                            if tool.Name == "RPG" then hasRPG = true break end
+                        end
+                    end
+                    if not hasRPG then
+                        for _, tool in ipairs(char:GetChildren()) do
+                            if tool:IsA("Tool") and tool.Name == "RPG" then hasRPG = true break end
+                        end
+                    end
+                    rpgBillboard.Enabled = hasRPG
+                else
+                    rpgBillboard.Enabled = false
+                end
+
+                -- Highlight
+                if ESPSettings.HighlightESP then
+                    local hpPercent = (humanoid.Health / math.max(humanoid.MaxHealth, 1)) * 100
+                    if humanoid.Health <= 0 then
+                        hl.FillColor = Color3.fromRGB(255, 255, 255)
+                        hl.OutlineColor = Color3.fromRGB(200, 200, 200)
+                    elseif hpPercent <= 20 then
+                        hl.FillColor = Color3.fromRGB(220, 50, 50)
+                        hl.OutlineColor = Color3.fromRGB(150, 0, 0)
+                    else
+                        hl.FillColor = Color3.fromRGB(255, 220, 50)
+                        hl.OutlineColor = Color3.fromRGB(200, 160, 0)
+                    end
+                end
+            end)
+        end)
+    end)
+    if not ok then warn("AttachESP error: " .. tostring(err)) end
 end
 
--- ===== บินต่ำ หลบสิ่งกีดขวาง =====
-local ANGLES = { 0, 20, -20, 40, -40, 65, -65, 90, -90, 125, -125 }
-local castParams = RaycastParams.new()
-castParams.FilterType = Enum.RaycastFilterType.Exclude
-pcall(function() castParams.RespectCanCollide = true end)
-
-local function blocked(origin, dir)
-    for _, dy in ipairs({ 0, -1.2 }) do -- ระดับลำตัว + ระดับเท้า
-        local o = origin + Vector3.new(0, dy, 0)
-        local ok, hit = pcall(workspace.Spherecast, workspace, o, CFG.RADIUS, dir * CFG.LOOK, castParams)
-        if not ok then hit = workspace:Raycast(o, dir * CFG.LOOK, castParams) end
-        if hit then return true end
-    end
-    return false
-end
-
-local function floorBelow(pos)
-    local r = workspace:Raycast(pos, Vector3.new(0, -200, 0), castParams)
-    return r and r.Position.Y
-end
-
-local function flyTo(target, tol, stopWhen, timeout)
-    local _, hum0 = char()
-    if not hum0 then return false, "ไม่มีตัวละคร" end
-    hum0.PlatformStand = true
-    local t0, lastPick = os.clock(), 0
-    local side, flips, bestD, bestT = 1, 0, math.huge, os.clock()
-    local heading, climbing
-    while running do
-        local _, hum, root = char()
-        if not hum then return false, "ตัวละครหาย" end
-        if stopWhen and stopWhen() then break end
-        local pos = root.Position
-        local flat = Vector3.new(target.X - pos.X, 0, target.Z - pos.Z)
-        local dist = flat.Magnitude
-        if dist <= tol then break end
-        if os.clock() - t0 > timeout then return false, "หมดเวลา" end
-        local goal = flat.Unit
-
-        -- ไม่คืบหน้า 2.5 วิ = สลับข้างที่หลบ ถ้าสลับ 3 ครั้งแล้วยังไม่ไปต่อ = ทางตัน
-        if dist < bestD - 2 then
-            bestD, bestT = dist, os.clock()
-        elseif os.clock() - bestT > 2.5 then
-            flips += 1
-            if flips >= 3 then return false, "ทางตัน (ไม่คืบหน้า)" end
-            side, bestT = -side, os.clock()
-        end
-
-        if os.clock() - lastPick > 0.1 then
-            lastPick, heading = os.clock(), nil
-            for _, a in ipairs(ANGLES) do
-                local d = CFrame.Angles(0, math.rad(a * side), 0):VectorToWorldSpace(goal)
-                if not blocked(pos, d) then heading = d break end
-            end
-            climbing = heading == nil
-        end
-
-        local floorY = floorBelow(pos)
-        local vel
-        if climbing then
-            if floorY and pos.Y - floorY > CFG.MAX_CLIMB then return false, "ทางตัน (ไต่ข้ามไม่พ้น)" end
-            if workspace:Raycast(pos, Vector3.new(0, 4, 0), castParams) then return false, "ทางตัน (มีเพดาน)" end
-            vel = Vector3.new(goal.X * 3, 20, goal.Z * 3)
-        else
-            local wantY = (floorY or pos.Y - CFG.FLY_HEIGHT) + CFG.FLY_HEIGHT
-            local vy = math.clamp((wantY - pos.Y) * 5, -20, 20)
-            local sp = math.min(CFG.FLY_SPEED, dist * 3 + 5)
-            vel = Vector3.new(heading.X * sp, vy, heading.Z * sp)
-        end
-        root.AssemblyLinearVelocity = vel
-        root.AssemblyAngularVelocity = Vector3.zero
-        local look = heading or goal
-        root.CFrame = CFrame.lookAt(pos, pos + Vector3.new(look.X, 0, look.Z))
-        RunService.Heartbeat:Wait()
-    end
-    local _, _, r = char()
-    if r then r.AssemblyLinearVelocity = Vector3.zero end
-    return true
-end
-
--- ลงมายืนบนพื้นจริง
-local function landing()
-    local _, hum, root = char()
-    if not hum then return end
-    hum.PlatformStand = false
-    local t0 = os.clock()
-    while hum.FloorMaterial == Enum.Material.Air and os.clock() - t0 < 1.5 do task.wait(0.05) end
-    if root then root.AssemblyLinearVelocity = Vector3.zero end
-end
-
--- บินไปก่อน ถ้าบินไม่ได้ (ทางตัน/หมดเวลา) ค่อยเดิน
-local function goTo(pos, tol, stopWhen, timeout)
-    if CFG.FLY then
-        castParams.FilterDescendantsInstances = { lp.Character }
-        local okc, ok, why = pcall(flyTo, pos, tol, stopWhen, timeout)
-        landing()
-        if okc and ok then return true end
-        if not running then return false end
-        warn("[Box] บินไม่สำเร็จ: " .. tostring(okc and why or ok) .. " -> เดินแทน")
-    end
-    return walkTo(pos, tol, stopWhen, timeout)
-end
-
--- ===== กล่อง =====
-local function boxes()
-    local c = lp.Character
-    return (c and c:FindFirstChild("Boxes")) or lp.Backpack:FindFirstChild("Boxes")
-end
-local function stackCount()
-    local b = boxes()
-    return b and (tonumber(b:GetAttribute("StackCount")) or 1) or 0
-end
-local function ensureEquipped()
-    local b = boxes()
-    local _, hum = char()
-    if b and hum and b.Parent ~= lp.Character then pcall(hum.EquipTool, hum, b) end
-end
-
-local function trigger(p)
-    if fireproximityprompt and pcall(fireproximityprompt, p) then return end
+local function CreateESP(player)
     pcall(function()
-        p:InputHoldBegin()
-        task.wait((p.HoldDuration or 0) + 0.1)
-        p:InputHoldEnd()
+        if player == LocalPlayer then return end
+        player.CharacterAdded:Connect(function(char)
+            task.spawn(AttachESP, player, char)
+        end)
+        if player.Character then
+            task.spawn(AttachESP, player, player.Character)
+        end
     end)
 end
 
-local function promptPos(p)
-    local pp = p.Parent
-    if pp and pp:IsA("Attachment") then return pp.WorldPosition end
-    if pp and pp:IsA("BasePart") then return pp.Position end
-end
-
--- หา prompt "Stack Boxes" จากข้อความ (ชื่อ Pad ซ้ำกันหลายตัว ใช้ชื่อหาไม่ได้)
-local boxPrompt, lastScan = nil, 0
-local function findBoxPrompt()
-    if boxPrompt and boxPrompt.Parent and boxPrompt.Enabled then return boxPrompt end
-    if os.clock() - lastScan < 3 then return nil end
-    lastScan = os.clock()
-    local _, _, root = char()
-    local best, bd = nil, math.huge
-    for i, d in ipairs(workspace:GetDescendants()) do
-        if d:IsA("ProximityPrompt") and d.ActionText:lower():find("stack", 1, true) then
-            local pos = promptPos(d)
-            if pos then
-                local dist = root and (pos - root.Position).Magnitude or 0
-                if dist < bd then best, bd = d, dist end
-            end
-        end
-        if i % 5000 == 0 then task.wait() end
-    end
-    boxPrompt = best
-    if best then print("[Box] เจอ prompt หยิบกล่อง: " .. best:GetFullName()) end
-    return best
-end
-
-local function pickup()
-    local prompt = findBoxPrompt()
-    if not prompt then return false, "ไม่เจอ prompt 'Stack Boxes' ในแมพ" end
-    local pp = promptPos(prompt)
-    local _, _, root = char()
-    if not root then return false, "ไม่มีตัวละคร" end
-    if flatDist(root.Position, pp) > 5 and not goTo(pp, 3.5, nil, 40) then
-        return false, "ไปจุดหยิบกล่องไม่ถึง"
-    end
-
-    local want = math.max(1, CFG.STACK)
-    while running and stackCount() < want do
-        local before = stackCount()
-        trigger(prompt)
-        local t0 = os.clock()
-        while os.clock() - t0 < 1.5 and stackCount() <= before do task.wait(0.1) end
-        if stackCount() <= before then
-            if before == 0 then
-                boxPrompt = nil
-                return false, "กดแล้วไม่ได้กล่อง (prompt ที่กด: " .. prompt:GetFullName() .. ")"
-            end
-            break -- เพิ่มไม่ได้แล้ว (เต็ม/คูลดาวน์)
-        end
-        task.wait(CFG.TRIGGER_GAP)
-    end
-    return stackCount() >= 1
-end
-
--- ===== วางที่ชั้น: ไปใกล้ ยืนนิ่งจนแถบ 3 วิจบ =====
-local function placeOne(shelf)
-    local padPart = shelf:FindFirstChild("Pad")
-    local target = (padPart and padPart:IsA("BasePart")) and padPart.Position or shelf:GetPivot().Position
-    local doneBefore = doneCount
-    local function started() return progressRunning or doneCount > doneBefore end
-
-    goTo(target, 1.5, started, 25)
-    stopMoving()
-    local t1 = os.clock()
-    while running and not started() and os.clock() - t1 < CFG.ARRIVE_WAIT do task.wait(0.1) end
-
-    if running and not started() then -- แถบยังไม่ขึ้น ลองขยับจุดยืนรอบชั้น
-        for _, off in ipairs({ Vector3.new(3, 0, 0), Vector3.new(-3, 0, 0), Vector3.new(0, 0, 3), Vector3.new(0, 0, -3) }) do
-            walkTo(target + off, 1.2, started, 6)
-            stopMoving()
-            local t2 = os.clock()
-            while running and not started() and os.clock() - t2 < 1.2 do task.wait(0.1) end
-            if started() then break end
-        end
-    end
-    if not started() then return false, "ยืนที่ชั้นแล้วแถบไม่ขึ้น" end
-
-    local t3 = os.clock()
-    while running and doneCount == doneBefore and os.clock() - t3 < CFG.PROGRESS_WAIT do task.wait(0.1) end
-    if doneCount == doneBefore then return false, "แถบไม่จบในเวลา" end
-    return true
-end
-
-local function placeAll()
-    local placedHere, wait0 = 0, os.clock()
-    while running do
-        if not boxes() then return true end
-        ensureEquipped()
-        local shelf = assigned
-        if shelf and shelf.Parent then
-            local ok, why = placeOne(shelf)
-            if not ok then return false, why end
-            placedHere += 1
-            local t = os.clock()
-            while running and assignedAt < doneAt and os.clock() - t < 1.5 do task.wait(0.05) end
-            wait0 = os.clock()
-        else
-            if os.clock() - wait0 > 6 then
-                if placedHere > 0 then return true end
-                return false, "เกมไม่บอกชั้นที่ต้องวาง"
-            end
-            task.wait(0.2)
-        end
-    end
-    return true
-end
-
-local function failed(msg)
-    fails += 1
-    if fails % 5 == 1 then warn("[Box] " .. tostring(msg) .. " (พลาดติดกัน " .. fails .. ") ลองใหม่เรื่อยๆ") end
-    task.wait(math.min(0.5 * fails, 5))
-end
-
-local function cycle()
-    if not char() then task.wait(1) return end
-    local before = doneCount
-    if not boxes() then
-        local ok, why = pickup()
-        if not ok then failed(why) return end
-        task.wait(0.3)
-    end
-    local ok, why = placeAll()
-    if ok then
-        fails = 0
-        if doneCount > before then
-            notify(("วางแล้ว %d กล่อง (รวม %d)"):format(doneCount - before, doneCount), 2)
-        end
-    else
-        failed(why)
-    end
-end
-
-local function start()
-    if running then return end
-    running, fails = true, 0
-    task.spawn(function()
-        while running do
-            local ok, err = pcall(cycle)
-            if not ok then warn("[Box] error: " .. tostring(err)) task.wait(1) end
-            task.wait(0.1)
-        end
-        stopMoving()
-        landing()
+Players.PlayerAdded:Connect(CreateESP)
+Players.PlayerRemoving:Connect(function(player)
+    pcall(function()
+        espCache[player] = nil
     end)
-end
-local function stop() running = false end
-_G.StartBox, _G.StopBox = start, stop
-
-    FarmTab:Toggle({
-        Title = "Auto ยกกล่อง (บินไปหยิบ + บินไปวางชั้น)",
-        Flag = "BoxFarmOn",
-        Value = false,
-        Callback = function(s) if s then start() else stop() end end,
-    })
 end)
-if not okUi then
-    warn("[Box] สร้าง UI ไม่ได้: " .. tostring(errUi) .. " | เริ่มทำงานเลย (หยุดด้วย _G.StopBox())")
-    start()
+
+for _, player in ipairs(Players:GetPlayers()) do
+    task.spawn(CreateESP, player)
 end
+
+EspTab:Section({ Title = "Esp :" })
+
+EspTab:Toggle({
+    Title = "Name ESP",
+    Desc = "Show player names",
+    Value = false,
+    Flag = "NameESP",
+    Callback = function(v)
+        ESPSettings.NameESP = v
+        for _, player in ipairs(Players:GetPlayers()) do updateESP(player) end
+    end,
+})
+
+EspTab:Toggle({
+    Title = "Health ESP",
+    Desc = "Show health bar",
+    Value = false,
+    Flag = "HealthESP",
+    Callback = function(v)
+        ESPSettings.HealthESP = v
+        for _, player in ipairs(Players:GetPlayers()) do updateESP(player) end
+    end,
+})
+
+EspTab:Toggle({
+    Title = "Distance ESP",
+    Desc = "Show player distance",
+    Value = false,
+    Flag = "DistanceESP",
+    Callback = function(v)
+        ESPSettings.DistanceESP = v
+        for _, player in ipairs(Players:GetPlayers()) do updateESP(player) end
+    end,
+})
+
+EspTab:Toggle({
+    Title = "Highlight ESP",
+    Desc = "Show body highlight",
+    Value = false,
+    Flag = "HighlightESP",
+    Callback = function(v)
+        ESPSettings.HighlightESP = v
+        for _, player in ipairs(Players:GetPlayers()) do updateESP(player) end
+    end,
+})
+
+EspTab:Toggle({
+    Title = "RPG ESP",
+    Desc = "Show RPG icon on players who have RPG",
+    Value = false,
+    Flag = "RPGIconESP",
+    Callback = function(v)
+        ESPSettings.RPGIconESP = v
+        for _, player in ipairs(Players:GetPlayers()) do updateESP(player) end
+    end,
+})
+
+EspTab:Divider()
+EspTab:Space()
+
+local itemESPEnabled = false
+local itemDrawings = {}
+local workspaceConnection = nil
+local workspaceRemovedConnection = nil
+
+local itemColors = {
+    RPG = Color3.fromRGB(255, 220, 50),
+    Minigun = Color3.fromRGB(220, 50, 50),
+    Railgun = Color3.fromRGB(220, 50, 50),
+    ["Super Juice"] = Color3.fromRGB(180, 50, 220),
+}
+
+local targetItems = { "RPG", "Minigun", "Railgun", "Super Juice" }
+
+local function isTargetItem(name)
+    local ok, result = pcall(function()
+        for _, target in ipairs(targetItems) do
+            if name:find(target) then return true end
+        end
+        return false
+    end)
+    return ok and result or false
+end
+
+local function getItemColor(name)
+    local ok, result = pcall(function()
+        for key, color in pairs(itemColors) do
+            if name:find(key) then return color end
+        end
+        return Color3.fromRGB(255, 255, 255)
+    end)
+    return ok and result or Color3.fromRGB(255, 255, 255)
+end
+
+local function removeItemESP(item)
+    pcall(function()
+        if itemDrawings[item] then
+            if itemDrawings[item].billboard then
+                pcall(function() itemDrawings[item].billboard:Destroy() end)
+            end
+            if itemDrawings[item].highlight then
+                pcall(function() itemDrawings[item].highlight:Destroy() end)
+            end
+            itemDrawings[item] = nil
+        end
+    end)
+end
+
+-- หา Part จากทุกรูปแบบ
+local function findPart(item)
+    local part = nil
+    pcall(function()
+        if item:IsA("BasePart") then
+            part = item
+        elseif item:IsA("Model") then
+            part = item.PrimaryPart
+            if not part then
+                part = item:FindFirstChildOfClass("BasePart")
+            end
+            if not part then
+                for _, v in ipairs(item:GetDescendants()) do
+                    if v:IsA("BasePart") then
+                        part = v
+                        break
+                    end
+                end
+            end
+            -- ถ้ายังไม่เจอรอให้โหลด
+            if not part then
+                local conn
+                conn = item.DescendantAdded:Connect(function(v)
+                    if v:IsA("BasePart") and not part then
+                        part = v
+                        conn:Disconnect()
+                    end
+                end)
+                task.wait(1)
+                if conn then conn:Disconnect() end
+            end
+        end
+    end)
+    return part
+end
+
+local function createItemESP(item)
+    local ok, err = pcall(function()
+        if not itemESPEnabled then return end
+        if itemDrawings[item] then return end
+        if not isTargetItem(item.Name) then return end
+
+        local part = findPart(item)
+
+        if not part then return end
+
+        local color = getItemColor(item.Name)
+
+        -- เรืองแสงทะลุ
+        local hl
+        pcall(function()
+            hl = Instance.new("Highlight")
+            hl.Name = "ItemHighlight"
+            hl.FillColor = color
+            hl.OutlineColor = color
+            hl.FillTransparency = 0.85
+            hl.OutlineTransparency = 0.5
+            hl.Adornee = item
+            hl.Enabled = true
+            hl.Parent = item
+        end)
+
+        local billboard
+        pcall(function()
+            billboard = Instance.new("BillboardGui")
+            billboard.Name = "ItemESP"
+            billboard.Adornee = part
+            billboard.Size = UDim2.new(0, 40, 0, 40) -- ลดจาก 60
+            billboard.StudsOffset = Vector3.new(0, 4, 0)
+            billboard.AlwaysOnTop = true
+            billboard.Parent = part
+        end)
+
+        if not billboard then return end
+
+        -- ชื่อ ลดขนาด
+        pcall(function()
+            local label = Instance.new("TextLabel")
+            label.Size = UDim2.new(1, 0, 0.5, 0)
+            label.Position = UDim2.new(0, 0, 0, 0)
+            label.BackgroundTransparency = 1
+            label.Text = item.Name
+            label.TextColor3 = color
+            label.TextSize = 7 -- ลดจาก 10
+            label.Font = Enum.Font.RobotoMono
+            label.TextStrokeTransparency = 0.3
+            label.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+            label.Parent = billboard
+        end)
+
+        -- วงกลมใหญ่ ลดขนาด
+        pcall(function()
+            local outerFrame = Instance.new("Frame")
+            outerFrame.Size = UDim2.new(0, 13, 0, 13) -- ลดจาก 20
+            outerFrame.Position = UDim2.new(0.5, -6, 0.5, 0)
+            outerFrame.BackgroundTransparency = 1
+            outerFrame.BorderSizePixel = 0
+            outerFrame.Parent = billboard
+
+            Instance.new("UICorner", outerFrame).CornerRadius = UDim.new(1, 0)
+
+            local outerStroke = Instance.new("UIStroke")
+            outerStroke.Color = color
+            outerStroke.Thickness = 1.5
+            outerStroke.Parent = outerFrame
+        end)
+
+        -- วงกลมเล็ก ลดขนาด
+        pcall(function()
+            local innerFrame = Instance.new("Frame")
+            innerFrame.Size = UDim2.new(0, 5, 0, 5) -- ลดจาก 8
+            innerFrame.Position = UDim2.new(0.5, -2, 0.5, 4)
+            innerFrame.BackgroundColor3 = color
+            innerFrame.BorderSizePixel = 0
+            innerFrame.Parent = billboard
+
+            Instance.new("UICorner", innerFrame).CornerRadius = UDim.new(1, 0)
+        end)
+
+        itemDrawings[item] = { billboard = billboard, highlight = hl }
+
+        pcall(function()
+            item.AncestryChanged:Connect(function()
+                if not item.Parent then
+                    removeItemESP(item)
+                end
+            end)
+        end)
+    end)
+    if not ok then warn("createItemESP error: " .. tostring(err)) end
+end
+
+local function scanWorkspace()
+    pcall(function()
+        for _, item in ipairs(workspace:GetChildren()) do
+            if isTargetItem(item.Name) then
+                task.spawn(createItemESP, item)
+            end
+        end
+    end)
+end
+
+EspTab:Toggle({
+    Title = "Item Drop ESP",
+    Desc = "All dropped weapons will be displayed, except for Cash.",
+    Value = false,
+    Flag = "ItemDropESP",
+    Callback = function(v)
+        itemESPEnabled = v
+
+        if v then
+            pcall(scanWorkspace)
+
+            pcall(function()
+                workspaceConnection = workspace.ChildAdded:Connect(function(item)
+                    if isTargetItem(item.Name) then
+                        task.spawn(createItemESP, item)
+                    end
+                end)
+
+                workspaceRemovedConnection = workspace.ChildRemoved:Connect(function(item)
+                    removeItemESP(item)
+                end)
+            end)
+
+            SendNotify("ESP", "Item Drop ESP ON", "zap")
+        else
+            pcall(function()
+                if workspaceConnection then
+                    workspaceConnection:Disconnect()
+                    workspaceConnection = nil
+                end
+                if workspaceRemovedConnection then
+                    workspaceRemovedConnection:Disconnect()
+                    workspaceRemovedConnection = nil
+                end
+                for item, _ in pairs(itemDrawings) do
+                    removeItemESP(item)
+                end
+            end)
+
+            SendNotify("ESP", "Item Drop ESP OFF", "zap")
+        end
+    end
+})
+
+farmingTab:Section({ Title = "Auto farming Gun :" })
+
+local autoRPGEnabled = false
+local autoRPGConnection = nil
+
+farmingTab:Toggle({
+    Title = "Collect RPG",
+    Desc = "Auto collect RPG drop.",
+    Value = false,
+    Flag = "AutoRPG",
+    Callback = function(v)
+        autoRPGEnabled = v
+
+        if v then
+            autoRPGConnection = RunService.Heartbeat:Connect(function()
+                local char = LocalPlayer.Character
+                if not char then return end
+                local root = char:FindFirstChild("HumanoidRootPart")
+                if not root then return end
+
+                for _, item in ipairs(workspace:GetChildren()) do
+                    if item.Name == "RPG" then
+                        local part = item:FindFirstChildOfClass("BasePart")
+                            or item.PrimaryPart
+                        if part then
+                            pcall(function()
+                                root.CFrame = CFrame.new(part.Position)
+                            end)
+                        end
+                    end
+                end
+            end)
+            SendNotify("Farming", "Auto Collect RPG ON", "zap")
+        else
+            if autoRPGConnection then
+                autoRPGConnection:Disconnect()
+                autoRPGConnection = nil
+            end
+            SendNotify("Farming", "Auto Collect RPG OFF", "zap")
+        end
+    end
+})
+
+local autoMinigunEnabled = false
+local autoMinigunConnection = nil
+
+farmingTab:Toggle({
+    Title = "Collect Minigun",
+    Desc = "Auto pick up Mini Gun drop.",
+    Value = false,
+    Flag = "AutoMinigun",
+    Callback = function(v)
+        autoMinigunEnabled = v
+
+        if v then
+            autoMinigunConnection = RunService.Heartbeat:Connect(function()
+                local char = LocalPlayer.Character
+                if not char then return end
+                local root = char:FindFirstChild("HumanoidRootPart")
+                if not root then return end
+
+                for _, item in ipairs(workspace:GetChildren()) do
+                    if item.Name == "Minigun" then
+                        local part = item:FindFirstChildOfClass("BasePart")
+                            or item.PrimaryPart
+                        if part then
+                            pcall(function()
+                                root.CFrame = CFrame.new(part.Position)
+                            end)
+                        end
+                    end
+                end
+            end)
+            SendNotify("Farming", "Auto Collect Minigun ON", "zap")
+        else
+            if autoMinigunConnection then
+                autoMinigunConnection:Disconnect()
+                autoMinigunConnection = nil
+            end
+            SendNotify("Farming", "Auto Collect Minigun OFF", "zap")
+        end
+    end
+})
+
+local autoSuperJuiceEnabled = false
+local autoSuperJuiceConnection = nil
+
+farmingTab:Toggle({
+    Title = "Collect Super Juice",
+    Desc = "Auto collect Super Juice drop",
+    Value = false,
+    Flag = "AutoSuperJuice",
+    Callback = function(v)
+        autoSuperJuiceEnabled = v
+
+        if v then
+            autoSuperJuiceConnection = RunService.Heartbeat:Connect(function()
+                local char = LocalPlayer.Character
+                if not char then return end
+                local root = char:FindFirstChild("HumanoidRootPart")
+                if not root then return end
+
+                for _, item in ipairs(workspace:GetChildren()) do
+                    if item.Name == "Super Juice" then
+                        local part = item:FindFirstChildOfClass("BasePart")
+                            or item.PrimaryPart
+                        if part then
+                            pcall(function()
+                                root.CFrame = CFrame.new(part.Position)
+                            end)
+                        end
+                    end
+                end
+            end)
+            SendNotify("Farming", "Auto Collect Super Juice ON", "zap")
+        else
+            if autoSuperJuiceConnection then
+                autoSuperJuiceConnection:Disconnect()
+                autoSuperJuiceConnection = nil
+            end
+            SendNotify("Farming", "Auto Collect Super Juice OFF", "zap")
+        end
+    end
+})
+
+local autoRailgunEnabled = false
+local autoRailgunConnection = nil
+
+farmingTab:Toggle({
+    Title = "Collect Railgun",
+    Desc = "Auto collect Railgun drop",
+    Value = false,
+    Flag = "AutoRailgun",
+    Callback = function(v)
+        autoRailgunEnabled = v
+
+        if v then
+            autoRailgunConnection = RunService.Heartbeat:Connect(function()
+                local char = LocalPlayer.Character
+                if not char then return end
+                local root = char:FindFirstChild("HumanoidRootPart")
+                if not root then return end
+
+                for _, item in ipairs(workspace:GetChildren()) do
+                    if item.Name == "Railgun" then
+                        local part = item:FindFirstChildOfClass("BasePart")
+                            or item.PrimaryPart
+                        if part then
+                            pcall(function()
+                                root.CFrame = CFrame.new(part.Position)
+                            end)
+                        end
+                    end
+                end
+            end)
+            SendNotify("Farming", "Auto Collect Railgun ON", "zap")
+        else
+            if autoRailgunConnection then
+                autoRailgunConnection:Disconnect()
+                autoRailgunConnection = nil
+            end
+            SendNotify("Farming", "Auto Collect Railgun OFF", "zap")
+        end
+    end
+})
+
+farmingTab:Divider()
+farmingTab:Space()
+
+local autoCashEnabled = false
+local autoCashConnection = nil
+local collectedCash = {}
+
+farmingTab:Toggle({
+    Title = "Collect Cash",
+    Desc = "Auto is a way to farm money.",
+    Value = false,
+    Flag = "AutoCash",
+    Callback = function(v)
+        autoCashEnabled = v
+
+        if v then
+            collectedCash = {}
+            autoCashConnection = RunService.Heartbeat:Connect(function()
+                local char = LocalPlayer.Character
+                if not char then return end
+                local root = char:FindFirstChild("HumanoidRootPart")
+                if not root then return end
+
+                for _, item in ipairs(workspace:GetChildren()) do
+                    if item.Name == "Cash" and item:IsA("Model") and not collectedCash[item] then
+                        local part = item.PrimaryPart
+                            or item:FindFirstChildOfClass("BasePart")
+                        if not part then
+                            for _, v in ipairs(item:GetDescendants()) do
+                                if v:IsA("BasePart") then
+                                    part = v
+                                    break
+                                end
+                            end
+                        end
+
+                        if part then
+                            collectedCash[item] = true
+                            pcall(function()
+                                root.CFrame = part.CFrame + Vector3.new(0, 3, 0)
+                            end)
+
+                            -- ลบออกเมื่อหายไป
+                            item.AncestryChanged:Connect(function()
+                                if not item.Parent then
+                                    collectedCash[item] = nil
+                                end
+                            end)
+                        end
+                    end
+                end
+            end)
+            SendNotify("Farming", "Auto Collect Cash ON", "zap")
+        else
+            if autoCashConnection then
+                autoCashConnection:Disconnect()
+                autoCashConnection = nil
+            end
+            collectedCash = {}
+            SendNotify("Farming", "Auto Collect Cash OFF", "zap")
+        end
+    end
+})
+
+local WARP_POS = Vector3.new(222.12086486816406, 169.67990112304688, 250.48440551757812)
+
+teleportTab:Button({
+    Title = "Teleport to Safe 1",
+    Icon = "map-pin",
+    Callback = function()
+        local char = LocalPlayer.Character
+        if not char then return end
+        local root = char:FindFirstChild("HumanoidRootPart")
+        if not root then return end
+        pcall(function()
+            root.CFrame = CFrame.new(WARP_POS)
+        end)
+        SendNotify("Teleport", "Teleported to Safe!", "zap")
+    end
+})
+
+local WARP_POS2 = Vector3.new(13.8889847, 170.69046, 181.854507)
+
+teleportTab:Button({
+    Title = "Teleport to Safe 2",
+    Icon = "map-pin",
+    Callback = function()
+        local char = LocalPlayer.Character
+        if not char then return end
+        local root = char:FindFirstChild("HumanoidRootPart")
+        if not root then return end
+        pcall(function()
+            root.CFrame = CFrame.new(WARP_POS2)
+        end)
+        SendNotify("Teleport", "Teleported to Safe 2!", "zap")
+    end
+})
+
+local WARP_POS3 = Vector3.new(23.3508644, 170.695816, 3.30799913)
+
+teleportTab:Button({
+    Title = "Teleport to Safe 3",
+    Icon = "map-pin",
+    Callback = function()
+        local char = LocalPlayer.Character
+        if not char then return end
+        local root = char:FindFirstChild("HumanoidRootPart")
+        if not root then return end
+        pcall(function()
+            root.CFrame = CFrame.new(WARP_POS3)
+        end)
+        SendNotify("Teleport", "Teleported to Safe 3!", "zap")
+    end
+})
+
+local WARP_POS4 = Vector3.new(18.7295704, 170.69046, 273.142639)
+
+teleportTab:Button({
+    Title = "Teleport to Safe 4",
+    Icon = "map-pin",
+    Callback = function()
+        local char = LocalPlayer.Character
+        if not char then return end
+        local root = char:FindFirstChild("HumanoidRootPart")
+        if not root then return end
+        pcall(function()
+            root.CFrame = CFrame.new(WARP_POS4)
+        end)
+        SendNotify("Teleport", "Teleported to Safe 4!", "zap")
+    end
+})
+
+teleportTab:Divider()
+teleportTab:Space()
+
+local safeGuiOpen = false
+local safeGui = nil
+
+local WARP_POS1 = Vector3.new(222.12086486816406, 169.67990112304688, 250.48440551757812)
+
+local function createSafeGui()
+    if safeGui then
+        safeGui:Destroy()
+        safeGui = nil
+    end
+
+    local screenGui = Instance.new("ScreenGui")
+    screenGui.Name = "SafeGui"
+    screenGui.ResetOnSpawn = false
+    screenGui.IgnoreGuiInset = true
+    screenGui.Parent = game:GetService("CoreGui")
+
+    -- Frame หลัก
+    local frame = Instance.new("Frame")
+    frame.Size = UDim2.new(0, 220, 0, 36)
+    frame.Position = UDim2.new(0.5, -110, 0, 20)
+    frame.BackgroundColor3 = Color3.fromRGB(18, 12, 28)
+    frame.BorderSizePixel = 0
+    frame.Active = true
+    frame.Draggable = true
+    frame.ClipsDescendants = false
+    frame.Parent = screenGui
+
+    Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 10)
+
+    -- Stroke หลัก
+    local stroke = Instance.new("UIStroke")
+    stroke.Color = Color3.fromRGB(255, 105, 180)
+    stroke.Thickness = 1.5
+    stroke.Transparency = 0.2
+    stroke.Parent = frame
+
+    -- แถบสีบนสุด
+    local topBar = Instance.new("Frame")
+    topBar.Size = UDim2.new(1, 0, 0, 3)
+    topBar.Position = UDim2.new(0, 0, 0, 0)
+    topBar.BackgroundColor3 = Color3.fromRGB(255, 105, 180)
+    topBar.BorderSizePixel = 0
+    topBar.ZIndex = 3
+    topBar.Parent = frame
+
+    Instance.new("UICorner", topBar).CornerRadius = UDim.new(0, 10)
+
+    -- ไอคอนซ้าย
+    local iconLabel = Instance.new("TextLabel")
+    iconLabel.Size = UDim2.new(0, 30, 1, 0)
+    iconLabel.Position = UDim2.new(0, 5, 0, 0)
+    iconLabel.BackgroundTransparency = 1
+    iconLabel.Text = "⚡"
+    iconLabel.TextColor3 = Color3.fromRGB(255, 105, 180)
+    iconLabel.TextSize = 14
+    iconLabel.Font = Enum.Font.GothamBold
+    iconLabel.ZIndex = 2
+    iconLabel.Parent = frame
+
+    -- เส้นกั้นแนวตั้ง
+    local divider = Instance.new("Frame")
+    divider.Size = UDim2.new(0, 1, 0.6, 0)
+    divider.Position = UDim2.new(0, 32, 0.2, 0)
+    divider.BackgroundColor3 = Color3.fromRGB(255, 105, 180)
+    divider.BackgroundTransparency = 0.5
+    divider.BorderSizePixel = 0
+    divider.ZIndex = 2
+    divider.Parent = frame
+
+    -- ข้อความหลัก
+    local titleLabel = Instance.new("TextLabel")
+    titleLabel.Size = UDim2.new(0, 130, 1, 0)
+    titleLabel.Position = UDim2.new(0, 38, 0, 0)
+    titleLabel.BackgroundTransparency = 1
+    titleLabel.Text = "Teleport To Safe"
+    titleLabel.TextColor3 = Color3.fromRGB(255, 200, 230)
+    titleLabel.TextSize = 12
+    titleLabel.Font = Enum.Font.GothamBold
+    titleLabel.TextXAlignment = Enum.TextXAlignment.Left
+    titleLabel.ZIndex = 2
+    titleLabel.Parent = frame
+
+    -- ปุ่มกด
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(0, 45, 0.7, 0)
+    btn.Position = UDim2.new(1, -50, 0.15, 0)
+    btn.BackgroundColor3 = Color3.fromRGB(255, 105, 180)
+    btn.BorderSizePixel = 0
+    btn.Text = "GO"
+    btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    btn.TextSize = 11
+    btn.Font = Enum.Font.GothamBold
+    btn.ZIndex = 3
+    btn.Parent = frame
+
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+
+    -- Hover effect
+    btn.MouseEnter:Connect(function()
+        pcall(function()
+            game:GetService("TweenService"):Create(btn, TweenInfo.new(0.15), {
+                BackgroundColor3 = Color3.fromRGB(200, 60, 130)
+            }):Play()
+        end)
+    end)
+
+    btn.MouseLeave:Connect(function()
+        pcall(function()
+            game:GetService("TweenService"):Create(btn, TweenInfo.new(0.15), {
+                BackgroundColor3 = Color3.fromRGB(255, 105, 180)
+            }):Play()
+        end)
+    end)
+
+    btn.MouseButton1Click:Connect(function()
+        pcall(function()
+            local char = LocalPlayer.Character
+            if not char then return end
+            local root = char:FindFirstChild("HumanoidRootPart")
+            if not root then return end
+
+            root.CFrame = CFrame.new(WARP_POS1)
+
+            -- Click animation
+            game:GetService("TweenService"):Create(btn, TweenInfo.new(0.1), {
+                Size = UDim2.new(0, 38, 0.7, 0)
+            }):Play()
+            task.wait(0.1)
+            game:GetService("TweenService"):Create(btn, TweenInfo.new(0.1), {
+                Size = UDim2.new(0, 45, 0.7, 0)
+            }):Play()
+
+            SendNotify("Teleport", "✦ Teleported to Safe!", "zap")
+        end)
+    end)
+
+    safeGui = screenGui
+end
+
+teleportTab:Button({
+    Title = "Teleport To Safe GUI",
+    Icon = "map-pin",
+    Callback = function()
+        safeGuiOpen = not safeGuiOpen
+
+        if safeGuiOpen then
+            createSafeGui()
+        else
+            if safeGui then
+                safeGui:Destroy()
+                safeGui = nil
+            end
+        end
+    end
+})
+
+ConfigTab:Section({ Title = "Config Manager" })
+
+local ConfigManager = Window.ConfigManager
+local Loaded = false
+local AutoSaveName = "MyAutoConfig"
+_G.LastConfigName = _G.LastConfigName or AutoSaveName
+
+local function SendNotify(title, content, icon)
+    if WindUI and WindUI.Notify then
+        WindUI:Notify({
+            Title = title or "Notification",
+            Content = content or "",
+            Duration = 1,
+            Icon = icon or "zap"
+        })
+    end
+end
+
+ConfigTab:Button({
+    Title = "Save Config",
+    Icon = "save",
+    Callback = function()
+        local oldCfg = ConfigManager:CreateConfig(AutoSaveName)
+        oldCfg:Delete()
+        local c = ConfigManager:CreateConfig(AutoSaveName)
+        c:Save()
+        _G.LastConfigName = AutoSaveName
+        SendNotify("Config Manager", "Config Successfully", "save")
+    end
+})
+
+ConfigTab:Button({
+    Title = "Delete Config",
+    Icon = "trash",
+    Callback = function()
+        local success, err = pcall(function()
+            local cfg = ConfigManager:CreateConfig(AutoSaveName)
+            cfg:Delete()
+        end)
+        if success then
+            SendNotify("Config Manager", "Config Deleted", "trash")
+        else
+            SendNotify("Config Manager", "Delete Failed", "alert")
+        end
+    end
+})
