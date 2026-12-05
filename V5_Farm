@@ -621,6 +621,7 @@ do
     -- ===== ฝากเงินเข้า ATM =====
     local BK = XX:FindFirstChild("BankAction")
     local BANK = { On = false, At = 50000, needATM = false, total = 0, atms = {}, scanned = 0, nextTry = 0 }
+    local refreshAt = function() end -- ถูกกำหนดจริงในส่วน UI ด้านล่าง
 
     local function cashNow()
         return tonumber(lp:GetAttribute("Money")) or tonumber(lp:GetAttribute("Cash")) or 0
@@ -700,6 +701,7 @@ do
     end
 
     local function maybeBank()
+        refreshAt() -- อ่านยอดล่าสุดจากช่องพิมพ์ก่อนเช็กทุกครั้ง
         if not (BANK.On and BK) or os.clock() < BANK.nextTry then return end
         local amount = math.floor(cashNow())
         if amount < BANK.At then return end
@@ -848,26 +850,46 @@ do
         end
     end
 
+    local AT_HINT = "เช่น 50000 หรือ 50k"
+    local atBox, lastFind = nil, 0
+
+    local function findBox()
+        if atBox and atBox.Parent then return atBox end
+        if os.clock() - lastFind < 5 then return nil end
+        lastFind = os.clock()
+        local roots = { game:GetService("CoreGui"), lp:FindFirstChildOfClass("PlayerGui") }
+        local okH, h = pcall(function() return gethui and gethui() end)
+        if okH and h then roots[#roots + 1] = h end
+        for _, r in ipairs(roots) do
+            for _, d in ipairs(r:GetDescendants()) do
+                if d:IsA("TextBox") and d.PlaceholderText == AT_HINT then
+                    atBox = d
+                    return d
+                end
+            end
+        end
+    end
+
+    -- อ่านค่าสดจากช่องพิมพ์ ค่าต่ำกว่า 1,000 ไม่รับ กันเลขที่พิมพ์ค้างครึ่งๆ ไปสั่งฝากทันที
+    refreshAt = function()
+        local box = findBox()
+        if not box then return end
+        local v = parseAmount(box.Text)
+        if v and v >= 1000 and v ~= BANK.At then BANK.At = v end
+    end
+
     local okIn, errIn = pcall(function()
         FarmTab:Input({
             Title = "ฝากเมื่อเงินสดถึง ($) พิมพ์ตัวเลข",
             Flag = "BankAtText",
             Value = tostring(BANK.At),
-            Placeholder = "เช่น 50000 หรือ 50k",
+            Placeholder = AT_HINT,
             Callback = function(text) setAt(text) end,
         })
     end)
-    if not okIn then
-        warn("[Bank] Input ใช้ไม่ได้ ใช้ Slider แทน: " .. tostring(errIn))
-        pcall(function()
-            FarmTab:Slider({
-                Title = "ฝากเมื่อเงินสดถึง ($)",
-                Flag = "BankAt",
-                Value = { Min = 10000, Max = 1000000, Default = BANK.At },
-                Callback = function(v) BANK.At = math.max(1000, math.floor(v / 1000) * 1000) end,
-            })
-        end)
-    end
+    if not okIn then warn("[Bank] สร้างช่องพิมพ์ไม่ได้: " .. tostring(errIn)) end
+
+    task.delay(1.5, function() pcall(findBox) end)
 
     local okUi, errUi = pcall(function()
         FarmTab:Toggle({
