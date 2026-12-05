@@ -715,18 +715,6 @@ end
 local function stop() running = false end
 _G.StartBox, _G.StopBox = start, stop
 
--- ===== UI (WindUI) =====
-local okUi, errUi = pcall(function()
-    WindUI = loadstring(game:HttpGet("https://github.com/Footagesus/WindUI/releases/latest/download/main.lua"))()
-    local Window = WindUI:CreateWindow({
-        Title = "Box Farm",
-        Icon = "package",
-        Folder = "BoxFarm",
-        Size = UDim2.fromOffset(420, 260),
-        Transparent = true,
-        Theme = "Violet",
-    })
-
     FarmTab:Toggle({
         Title = "Auto ยกกล่อง (บินไปหยิบ + บินไปวางชั้น)",
         Flag = "BoxFarmOn",
