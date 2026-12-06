@@ -351,6 +351,10 @@ do
         SEAT_WAIT = 1.0,    -- รอให้นั่งเก้าอี้ติดกี่วินาที
         SEAT_DROP = 1.0,    -- ดึงเก้าอี้มาไว้ใต้ตัวกี่ studs (ระหว่างขา)
         SEAT_TRIES = 6,     -- ลองเก้าอี้ได้สูงสุดกี่ตัวต่อครั้ง
+        SEAT_ANY = true,        -- ไม่เจอตัวที่ใช้ได้ ให้ใช้ Seat ธรรมดาตัวอื่นในแมพด้วย (ชื่อตรงยังมาก่อน)
+        SEAT_MAX_PARTS = 40,    -- เก้าอี้ที่ผูกกับของเกินกี่ชิ้น = ใหญ่ไป ข้าม
+        SEAT_OWNER_WAIT = 0.6,  -- นั่งแล้วรอสิทธิ์คุมเก้าอี้ (ต้องมี isnetworkowner ไม่งั้นข้าม)
+        SEAT_DEBUG = true,      -- พิมพ์สาเหตุที่เก้าอี้โดนข้าม/วาร์ปไม่ติดลง console (F9)
         TP_HOLD = 0.15,     -- รอหลังวาร์ปก่อนเช็กว่าถึงที่หมาย
         DELIVER_DIST = 5,   -- ลงยืนห่างจุดส่งกี่ studs
         ATM_DIST = 2.5,     -- ยืนห่างหน้าตู้กี่ studs (นับจากขอบตู้)
@@ -461,9 +465,17 @@ do
         return (g and g.Position or pos) + Vector3.new(0, height, 0)
     end
 
-    -- ===== วาร์ปแบบดึงเก้าอี้ FunitureSeat (no clip) =====
+    -- ===== วาร์ปแบบดึงเก้าอี้ (no clip) =====
     -- แต่ละรอบใช้เก้าอี้ตัวเดียวนั่งวาร์ปทุกขา รอบหน้าเปลี่ยนตัว
+    -- แก้: ข้ามเก้าอี้ที่ anchor / ผูกกับโมเดลใหญ่ (วาร์ปไม่ได้ เซิร์ฟเวอร์ดึงกลับ),
+    --      ปิดชนทั้ง assembly ของเก้าอี้ ไม่ใช่แค่ตัวเดียว,
+    --      วาร์ปไม่สำเร็จ = ตีตราเก้าอี้ตัวนั้นแล้วลองตัวถัดไปในรอบเดียวกัน
     local seatCache, seatScanAt, seatBad, seatUsedAt, roundSeat = {}, 0, {}, {}, nil
+    local seatNamed = {}
+
+    local function sdbg(...)
+        if CFG.SEAT_DEBUG then warn("[Seat]", ...) end
+    end
 
     local function resolveSeat(d)
         if d:IsA("Seat") or d:IsA("VehicleSeat") then return d end
@@ -473,22 +485,38 @@ do
     local function scanSeats(force)
         if not force and #seatCache > 0 and os.clock() - seatScanAt < CFG.SEAT_RESCAN then return end
         local list, seen, named, n = {}, {}, 0, 0
+        seatNamed = {}
         for _, d in ipairs(workspace:GetDescendants()) do
             if CFG.SEAT_NAMES[d.Name] then
                 named += 1
                 local s = resolveSeat(d)
                 if s and not seen[s] then
                     seen[s] = true
+                    seatNamed[s] = true
                     list[#list + 1] = s
                 end
+            elseif CFG.SEAT_ANY and d:IsA("Seat") and not seen[d] then
+                seen[d] = true
+                list[#list + 1] = d
             end
             n += 1
             if n % 4000 == 0 then task.wait() end
         end
         seatCache, seatScanAt = list, os.clock()
         if #list == 0 then
-            warn(("[Deliver] ไม่เจอเก้าอี้ชื่อ FunitureSeat ที่เป็น Seat (เจอชื่อตรง %d ชิ้น) ลองเดินเข้าใกล้เก้าอี้ให้เกมโหลดก่อน"):format(named))
+            warn(("[Deliver] ไม่เจอเก้าอี้ที่เป็น Seat (เจอชื่อตรง %d ชิ้น) ลองเดินเข้าใกล้เก้าอี้ให้เกมโหลดก่อน"):format(named))
         end
+    end
+
+    -- เก้าอี้ที่ขยับได้จริง = ไม่ anchor ทั้ง assembly และไม่ผูกกับของก้อนใหญ่
+    local function movable(s)
+        local root = s.AssemblyRootPart
+        if s.Anchored or (root and root.Anchored) then return false, "anchored" end
+        local ok, parts = pcall(s.GetConnectedParts, s, true)
+        if ok and #parts > CFG.SEAT_MAX_PARTS then
+            return false, ("assembly ใหญ่ (%d ชิ้น)"):format(#parts)
+        end
+        return true
     end
 
     local function seatUsable(s)
@@ -496,10 +524,16 @@ do
         if s.Disabled or s.Occupant ~= nil then return false end
         if (seatBad[s] or 0) > os.clock() then return false end
         if isPerson(s) then return false end -- เก้าอี้ที่อยู่ในตัวละครคนอื่น
+        local ok, why = movable(s)
+        if not ok then
+            seatBad[s] = os.clock() + 300
+            sdbg("ข้ามเก้าอี้", s:GetFullName(), "-", why)
+            return false
+        end
         return true
     end
 
-    -- ตัวที่ใช้ในรอบนี้อยู่หน้าสุด ที่เหลือเรียงตามใช้นานสุดก่อน แล้วค่อยใกล้สุด
+    -- ตัวที่ใช้ในรอบนี้อยู่หน้าสุด ที่เหลือ: ชื่อตรงก่อน > ใช้นานสุดก่อน > ใกล้สุด
     local function candidates(hrp)
         scanSeats()
         local function build()
@@ -515,6 +549,8 @@ do
             list = build()
         end
         table.sort(list, function(a, b)
+            local na, nb = seatNamed[a] and 0 or 1, seatNamed[b] and 0 or 1
+            if na ~= nb then return na < nb end
             local ua, ub = seatUsedAt[a] or 0, seatUsedAt[b] or 0
             if ua ~= ub then return ua < ub end
             return (a.Position - hrp.Position).Magnitude < (b.Position - hrp.Position).Magnitude
@@ -523,21 +559,25 @@ do
         return list
     end
 
-    -- ดึงเก้าอี้มาอยู่ระหว่างขา + no clip (ตัวเก้าอี้ + ชิ้นส่วนในโมเดลของมันถ้าโมเดลไม่ใหญ่)
+    -- ดึงเก้าอี้มาอยู่ระหว่างขา + no clip ทั้ง assembly (ตัวเก้าอี้ + ทุกชิ้นที่ผูกกัน + ชิ้นในโมเดลถ้าไม่ใหญ่)
     local function pullSeat(seat, hrp)
         local saved = { cf = seat.CFrame, parts = {} }
-        saved.parts[seat] = seat.CanCollide
-        seat.CanCollide = false -- ปิดแค่ชน CanTouch ยังเปิดอยู่ เลยนั่งได้
+        local function noCollide(p)
+            if p:IsA("BasePart") and saved.parts[p] == nil then
+                saved.parts[p] = p.CanCollide
+                p.CanCollide = false -- CanTouch ยังเปิดอยู่ เลยยังนั่งได้
+            end
+        end
+        noCollide(seat)
+        local okc, connected = pcall(seat.GetConnectedParts, seat, true)
+        if okc then
+            for _, p in ipairs(connected) do noCollide(p) end
+        end
         local model = seat:FindFirstAncestorOfClass("Model")
         if model then
             local all = model:GetDescendants()
             if #all <= 80 then -- กันโมเดลใหญ่ทั้งแมพโดนปิดชนหมด
-                for _, p in ipairs(all) do
-                    if p:IsA("BasePart") and p ~= seat then
-                        saved.parts[p] = p.CanCollide
-                        p.CanCollide = false
-                    end
-                end
+                for _, p in ipairs(all) do noCollide(p) end
             end
         end
         seat.AssemblyLinearVelocity = Vector3.zero
@@ -556,6 +596,15 @@ do
         for p, cc in pairs(saved.parts) do
             if p.Parent then p.CanCollide = cc end
         end
+    end
+
+    -- ถ้า executor มี isnetworkowner ใช้เช็กว่าเราคุมเก้าอี้แล้วหรือยัง (ไม่มี = ถือว่าผ่าน)
+    local function ownerOK(seat)
+        if isnetworkowner then
+            local ok, r = pcall(isnetworkowner, seat)
+            if ok then return r end
+        end
+        return true
     end
 
     local function trySit(seat, hum, hrp)
@@ -581,7 +630,30 @@ do
             task.wait(0.05)
         end
         pin:Disconnect()
+
+        -- นั่งติดแล้ว รอให้สิทธิ์คุมเก้าอี้ย้ายมาที่เราก่อนค่อยวาร์ป ไม่งั้นเซิร์ฟเวอร์ดึงกลับ
+        if seated and CFG.SEAT_OWNER_WAIT > 0 then
+            local t2 = os.clock()
+            while os.clock() - t2 < CFG.SEAT_OWNER_WAIT and hum.SeatPart == seat and not ownerOK(seat) do
+                task.wait(0.05)
+            end
+            if not ownerOK(seat) then
+                sdbg("ยังไม่ได้ network owner ของเก้าอี้ (ลองวาร์ปต่อ):", seat:GetFullName())
+            end
+        end
         return seated, saved
+    end
+
+    local function standUp(hum, hrp)
+        local t1 = os.clock()
+        repeat
+            hum.Sit = false
+            pcall(hum.ChangeState, hum, Enum.HumanoidStateType.GettingUp)
+            task.wait(0.05)
+        until (not hum.Sit and hum.SeatPart == nil) or os.clock() - t1 > 1
+        hum.PlatformStand = false
+        hrp.Anchored = false
+        hrp.AssemblyLinearVelocity = Vector3.zero
     end
 
     -- pos เป็น CFrame = จุดยืนที่คำนวณมาแล้ว (ใช้ตรงๆ) / เป็น Vector3 = หาจุดลงเอง
@@ -595,61 +667,65 @@ do
         local goal = typeof(pos) == "CFrame" and pos or nil
         local spot = goal and goal.Position or landing(pos, dist)
 
-        -- 1) ใช้เก้าอี้ประจำรอบ ถ้านั่งไม่ติดค่อยเปลี่ยนเป็นตัวถัดไป
-        local seat, saved
-        local tried = 0
+        local tried, sat, lastWhy = 0, 0, "ไม่มีเก้าอี้ที่ใช้ได้"
         for _, s in ipairs(candidates(hrp)) do
+            if tried >= CFG.SEAT_TRIES then break end
+            if not (hrp.Parent and hum.Health > 0) then return false, "ตัวละครหาย/ตาย" end
             tried += 1
-            if tried > CFG.SEAT_TRIES then break end
-            local ok, sv = trySit(s, hum, hrp)
-            if ok then
-                seat, saved = s, sv
+
+            -- 1) นั่งเก้าอี้
+            local seated, sv = trySit(s, hum, hrp)
+            if not seated then
+                hum.Sit = false
+                releaseSeat(s, sv)
+                seatBad[s] = os.clock() + 60
+                if s == roundSeat then roundSeat = nil end
+                lastWhy = "นั่งไม่ติด"
+                sdbg("นั่งไม่ติด:", s:GetFullName())
+                continue
+            end
+            sat += 1
+
+            -- 2) วาร์ปตอนนั่งอยู่ แล้วลากเก้าอี้ตามทุกครั้ง
+            hrp.AssemblyLinearVelocity = Vector3.zero
+            hrp.AssemblyAngularVelocity = Vector3.zero
+            if goal then
+                hrp.CFrame = goal
+            elseif dist then
+                local face = Vector3.new(pos.X, spot.Y, pos.Z)
+                hrp.CFrame = (face - spot).Magnitude > 0.5 and CFrame.lookAt(spot, face) or CFrame.new(spot)
+            else
+                hrp.CFrame = CFrame.new(spot) * hrp.CFrame.Rotation
+            end
+            s.CFrame = hrp.CFrame * CFrame.new(0, -(s.Size.Y / 2 + CFG.SEAT_DROP), 0)
+            task.wait(CFG.TP_HOLD)
+            local arrivedSeated = (hrp.Position - spot).Magnitude < 12
+
+            -- 3) ลุกยืน 4) คืนเก้าอี้ แล้วเช็กซ้ำ (บางเกมดึงกลับหลังลุก)
+            standUp(hum, hrp)
+            releaseSeat(s, sv)
+            task.wait(0.1)
+            local arrived = arrivedSeated and (hrp.Position - spot).Magnitude < 12
+
+            if arrived then
                 if roundSeat ~= s then seatUsedAt[s] = os.clock() end
                 roundSeat = s
-                break
+                task.wait(CFG.SETTLE)
+                return true
             end
-            hum.Sit = false
-            releaseSeat(s, sv)
-            seatBad[s] = os.clock() + 60
+
+            -- วาร์ปไม่ติด: ตีตราเก้าอี้ตัวนี้ แล้วลองตัวถัดไปในรอบเดียวกัน
+            local root = s.AssemblyRootPart
+            sdbg(("วาร์ปไม่ติด seat=%s anchored=%s root.anchored=%s ห่างเป้า=%.1f ตอนนั่ง=%s")
+                :format(s:GetFullName(), tostring(s.Anchored), tostring(root and root.Anchored),
+                    (hrp.Position - spot).Magnitude, tostring(arrivedSeated)))
+            seatBad[s] = os.clock() + 120
             if s == roundSeat then roundSeat = nil end
-        end
-        if not seat then
-            hum.Sit = false
-            return false, ("ดึงเก้าอี้มานั่งไม่ติด (ลอง %d ตัว จากที่สแกนเจอ %d ตัว)"):format(tried, #seatCache)
+            lastWhy = arrivedSeated and "โดนดึงกลับหลังลุก" or "ตำแหน่งไม่เปลี่ยน (โดนดึงกลับ?)"
         end
 
-        -- 2) วาร์ปตอนนั่งอยู่ แล้วลากเก้าอี้ตามทุกครั้ง (กันเก้าอี้ติดตายดึงตัวเรากลับ)
-        hrp.AssemblyLinearVelocity = Vector3.zero
-        hrp.AssemblyAngularVelocity = Vector3.zero
-        if goal then
-            hrp.CFrame = goal
-        elseif dist then
-            local face = Vector3.new(pos.X, spot.Y, pos.Z)
-            hrp.CFrame = (face - spot).Magnitude > 0.5 and CFrame.lookAt(spot, face) or CFrame.new(spot)
-        else
-            hrp.CFrame = CFrame.new(spot) * hrp.CFrame.Rotation
-        end
-        seat.CFrame = hrp.CFrame * CFrame.new(0, -(seat.Size.Y / 2 + CFG.SEAT_DROP), 0)
-        task.wait(CFG.TP_HOLD)
-        local arrived = (hrp.Position - spot).Magnitude < 12
-
-        -- 3) ลุกยืนอิสระ
-        local t1 = os.clock()
-        repeat
-            hum.Sit = false
-            pcall(hum.ChangeState, hum, Enum.HumanoidStateType.GettingUp)
-            task.wait(0.05)
-        until (not hum.Sit and hum.SeatPart == nil) or os.clock() - t1 > 1
-        hum.PlatformStand = false
-        hrp.Anchored = false
-        hrp.AssemblyLinearVelocity = Vector3.zero
-
-        -- 4) คืนเก้าอี้ที่เดิม + คืนค่าชน
-        releaseSeat(seat, saved)
-
-        if not arrived then return false, "ตำแหน่งไม่เปลี่ยน (โดนดึงกลับ?)" end
-        task.wait(CFG.SETTLE)
-        return true
+        hum.Sit = false
+        return false, ("%s (ลอง %d ตัว นั่งติด %d ตัว จากที่สแกนเจอ %d ตัว)"):format(lastWhy, tried, sat, #seatCache)
     end
 
     -- ===== prompt ส่งของ =====
