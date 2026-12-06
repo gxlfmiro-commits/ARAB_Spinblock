@@ -352,7 +352,9 @@ do
         SEAT_TRIES = 6,     -- ลองเก้าอี้ได้สูงสุดกี่ตัวต่อครั้ง
         SEAT_ANY = true,        -- ไม่เจอตัวที่ใช้ได้ ให้ใช้ Seat ธรรมดาตัวอื่นในแมพด้วย (ชื่อตรงยังมาก่อน)
         SEAT_MAX_PARTS = 40,    -- เก้าอี้ที่ผูกกับของเกินกี่ชิ้น = ใหญ่ไป ข้าม
-        SEAT_OWNER_WAIT = 0.6,  -- นั่งแล้วรอสิทธิ์คุมเก้าอี้ (ต้องมี isnetworkowner ไม่งั้นข้าม)
+        SEAT_OWNER_WAIT = 0,    -- นั่งแล้วรอสิทธิ์คุมเก้าอี้กี่วิ (0 = วาร์ปทันที / ต้องมี isnetworkowner)
+        SEAT_SOLID = true,      -- true = บล็อกเก้าอี้แข็งไว้ (ไม่ปิดชน ไม่ปลด anchor) แล้วตามตัวทุกเฟรมจนนั่งติด
+        SEAT_CONFIRM = 0,       -- นั่งติดแล้วรอยืนยันกี่วิก่อนวาร์ป (0 = วาร์ปทันที)
         SEAT_DEBUG = true,      -- แจ้งสาเหตุที่เก้าอี้โดนข้าม/วาร์ปไม่ติด เป็นแจ้งเตือนบนจอ + console (F9)
         SEAT_ALLOW_HARD = true, -- true = เก้าอี้ที่ anchor/ผูกของใหญ่ก็ยังลองใช้ (ตัวที่ขยับได้มาก่อน) / false = ข้ามเลย
         TP_HOLD = 0.15,     -- รอหลังวาร์ปก่อนเช็กว่าถึงที่หมาย
@@ -570,18 +572,19 @@ do
                 p.CanCollide = false -- CanTouch ยังเปิดอยู่ เลยยังนั่งได้
             end
         end
-        noCollide(seat)
+        if not CFG.SEAT_SOLID then noCollide(seat) end
         local okc, connected = pcall(seat.GetConnectedParts, seat, true)
-        if okc then
+        if okc and not CFG.SEAT_SOLID then
             for _, p in ipairs(connected) do noCollide(p) end
         end
         local model = seat:FindFirstAncestorOfClass("Model")
-        if model then
+        if model and not CFG.SEAT_SOLID then
             local all = model:GetDescendants()
             if #all <= 80 then -- กันโมเดลใหญ่ทั้งแมพโดนปิดชนหมด
                 for _, p in ipairs(all) do noCollide(p) end
             end
         end
+        seat.CanTouch = true -- ต้องแตะได้ถึงจะนั่ง
         seat.AssemblyLinearVelocity = Vector3.zero
         seat.AssemblyAngularVelocity = Vector3.zero
         seat.CFrame = hrp.CFrame * CFrame.new(0, -(seat.Size.Y / 2 + CFG.SEAT_DROP), 0)
@@ -609,34 +612,37 @@ do
     local function trySit(seat, hum, hrp)
         local saved = pullSeat(seat, hrp)
         local offset = CFrame.new(0, -(seat.Size.Y / 2 + CFG.SEAT_DROP), 0)
-        -- ระหว่างรอนั่ง ตรึงเก้าอี้ไว้ใต้ตัวทุกเฟรม
-        local pin = RunService.Heartbeat:Connect(function()
+        -- ตรึงเก้าอี้ไว้ใต้ตัว "ทุกเฟรม" (ก่อนฟิสิกส์ + หลังฟิสิกส์) จนกว่าจะนั่งติด
+        local function snap()
             if hum.SeatPart ~= seat and seat.Parent and hrp.Parent then
                 seat.AssemblyLinearVelocity = Vector3.zero
                 seat.AssemblyAngularVelocity = Vector3.zero
                 seat.CFrame = hrp.CFrame * offset
             end
-        end)
+        end
+        local conns = { RunService.Heartbeat:Connect(snap) }
+        pcall(function() conns[#conns + 1] = RunService.PreSimulation:Connect(snap) end)
         local seated = false
         local t0 = os.clock()
         while os.clock() - t0 < CFG.SEAT_WAIT do
+            snap()
             hum.Sit = true
             pcall(seat.Sit, seat, hum)
+            if firetouchinterest then
+                pcall(function() firetouchinterest(hrp, seat, 0) firetouchinterest(hrp, seat, 1) end)
+            end
             if hum.SeatPart == seat then
-                task.wait(0.1)
+                if CFG.SEAT_CONFIRM > 0 then task.wait(CFG.SEAT_CONFIRM) end
                 if hum.SeatPart == seat then seated = true break end
             end
-            task.wait(0.05)
+            task.wait()
         end
-        pin:Disconnect()
-        -- นั่งติดแล้ว รอให้สิทธิ์คุมเก้าอี้ย้ายมาที่เราก่อนค่อยวาร์ป ไม่งั้นเซิร์ฟเวอร์ดึงกลับ
+        for _, c in ipairs(conns) do c:Disconnect() end
+        -- (ถ้าตั้ง SEAT_OWNER_WAIT > 0) รอสิทธิ์คุมเก้าอี้ย้ายมาที่เราก่อนวาร์ป
         if seated and CFG.SEAT_OWNER_WAIT > 0 then
             local t2 = os.clock()
             while os.clock() - t2 < CFG.SEAT_OWNER_WAIT and hum.SeatPart == seat and not ownerOK(seat) do
                 task.wait(0.05)
-            end
-            if not ownerOK(seat) then
-                sdbg("ยังไม่ได้ network owner ของเก้าอี้ (ลองวาร์ปต่อ):", seat:GetFullName())
             end
         end
         return seated, saved
@@ -724,7 +730,6 @@ do
         if pp and pp:IsA("Attachment") then return pp.WorldPosition end
         if pp and pp:IsA("BasePart") then return pp.Position end
     end
-
     local function findPrompt(pos)
         local best, bd = nil, math.huge
         for _, part in ipairs(workspace:GetPartBoundsInRadius(pos, 60)) do
