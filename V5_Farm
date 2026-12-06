@@ -198,7 +198,6 @@ end
 
 local WindUI = loadWindUI()
 if not WindUI then return end -- โหลดไม่ได้ก็หยุด (loadWindUI warn สาเหตุให้แล้ว)
-local WindUI = loadstring(game:HttpGet("https://github.com/Footagesus/WindUI/releases/latest/download/main.lua"))()
 local Window = WindUI:CreateWindow({
     Title = "DEKHOI Hub Farm 💵 [ BS V2 ]",
     Icon = "swords",
