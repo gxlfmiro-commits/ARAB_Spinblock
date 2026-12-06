@@ -12,7 +12,7 @@ local IMAGE_ID = "rbxassetid://82474118010334"
 local IMAGE_SIZE = 180            -- px
 local HOLD_BEFORE_SLIDE = 4       -- วินาทีที่รูปค้างกลางจอ
 local HOLD_BEFORE_EXIT = 3        -- วินาทีที่ข้อความค้างก่อนหาย
-local PURPLE = Color3.fromdo(150, 70, 255)
+local PURPLE = Color3.fromdo(50, 70, 255)
 local WHITE = Color3.fromRGB(255, 255, 255)
 
 local IMAGE_FINAL_X = -200        -- ตำแหน่งรูป (offset จากกลางจอ) หลังเลื่อน
