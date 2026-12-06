@@ -167,6 +167,8 @@ do
         MIN_MOVE = 0.6,
         MAX_MOVE = 6,
         PULL_TIME = 0.25,   -- เวลาไหลเก้าอี้มาหาตัว
+        GLIDE = false,      -- false = วาร์ปทันที / true = ไหลไปแบบไฟล์ 7 (ใช้ถ้าวาร์ปทันทีโดนเซิร์ฟเวอร์ดึงกลับ)
+        WARP_HOLD = 0.15,   -- วาร์ปทันทีแล้วตรึงเก้าอี้ไว้ที่ปลายทางกี่วิ กันโดนดึงกลับ
         DELIVER_DIST = 5,   -- ลงยืนห่างจุดส่งกี่ studs
         ATM_DIST = 2.5,     -- ยืนห่างหน้าตู้กี่ studs (นับจากขอบตู้)
         ATM_FLIP = false,   -- true = ถ้ามันไปยืนหลังตู้ ให้สลับด้าน
@@ -440,6 +442,19 @@ do
         return false
     end
 
+    -- วาร์ปทันที: ย้ายเก้าอี้ไปปลายทางในเฟรมเดียว (ตัวละครติดไปกับเก้าอี้) แล้วตรึงไว้สั้นๆ
+    local function warp(seat, toCF, hum)
+        local t0 = os.clock()
+        repeat
+            if hum.SeatPart ~= seat then return false end
+            seat.AssemblyLinearVelocity = Vector3.zero
+            seat.AssemblyAngularVelocity = Vector3.zero
+            seat.CFrame = toCF
+            RunService.Heartbeat:Wait()
+        until os.clock() - t0 >= CFG.WARP_HOLD
+        return true
+    end
+
     local function dropSeat(seat)
         if moved[seat] and seat.Parent then seat.CFrame = moved[seat] end
         moved[seat] = nil
@@ -492,9 +507,13 @@ do
                     if isSeated(hum, hrp, seat) then
                         local off = seat.CFrame:ToObjectSpace(hrp.CFrame)
                         local toCF = want * off:Inverse()
-                        local d = (hrp.Position - spot).Magnitude
-                        local dur = math.clamp(d / CFG.MOVE_SPEED, CFG.MIN_MOVE, CFG.MAX_MOVE)
-                        okMove = glide(seat, toCF, dur, hum)
+                        if CFG.GLIDE then
+                            local d = (hrp.Position - spot).Magnitude
+                            local dur = math.clamp(d / CFG.MOVE_SPEED, CFG.MIN_MOVE, CFG.MAX_MOVE)
+                            okMove = glide(seat, toCF, dur, hum)
+                        else
+                            okMove = warp(seat, toCF, hum)
+                        end
                         if not okMove then why = "ตัวหลุดจากเก้าอี้ระหว่างย้าย" end
                     else
                         why = "ตัวหลุดจากเก้าอี้ระหว่างพัก"
