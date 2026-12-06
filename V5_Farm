@@ -306,6 +306,94 @@ do
 end
 
 
+
+do
+    local RS = game:GetService("ReplicatedStorage")
+    local RunService = game:GetService("RunService")
+    local lp = game:GetService("Players").LocalPlayer
+    local XX = RS:WaitForChild("XXSpin", 10)
+    local bf = XX and XX:FindFirstChild("XXSpinConsumeStamina")
+    if not bf then warn("[Stamina] ไม่เจอ XXSpinConsumeStamina") return end
+
+    -- ปิดบล็อกเก่าที่รันค้างอยู่ทุกเวอร์ชัน
+    local env = (getgenv and getgenv()) or _G
+    env.InfStaminaGen = (env.InfStaminaGen or 0) + 1
+    env.InfStamina2Gen = (env.InfStamina2Gen or 0) + 1
+    env.InfStamina3Gen = (env.InfStamina3Gen or 0) + 1
+    env.InfStamina4Gen = (env.InfStamina4Gen or 0) + 1
+    local GEN = env.InfStamina4Gen
+    local function alive() return env.InfStamina4Gen == GEN end
+
+    local function notify(text)
+        pcall(function()
+            WindUI:Notify({ Title = "Stamina", Content = text, Duration = 3 })
+        end)
+    end
+
+    local ST = { On = false, Orig = nil, PrevMult = nil, Warned = false }
+    local function free() return true end
+
+    local function grabOrig()
+        if ST.Orig then return ST.Orig end
+        if not getcallbackvalue then return end
+        local ok, f = pcall(getcallbackvalue, bf, "OnInvoke")
+        if not ok or type(f) ~= "function" then return end
+        local ok2, ups = pcall(debug.getupvalues, f)
+        if ok2 and typeof(ups[1]) == "Instance" and ups[1]:IsA("Humanoid") and type(ups[2]) == "number" then
+            ST.Orig = f
+        end
+        return ST.Orig
+    end
+
+    RunService.Heartbeat:Connect(function()
+        if not alive() or not ST.On then return end
+
+        -- ชั้นสำรอง: ตัวคูณการหักเป็น 0
+        if lp:GetAttribute("StaminaConsumeMultiplier") ~= 0 then
+            lp:SetAttribute("StaminaConsumeMultiplier", 0)
+        end
+
+        -- ชั้นหลัก: เขียนทับตัวแปรสตามิน่าจริงผ่าน upvalue
+        local f = grabOrig()
+        if f and debug.setupvalue then
+            local maxv = lp:GetAttribute("MaxStamina") or 110
+            pcall(debug.setupvalue, f, 2, maxv)   -- สตามิน่าปัจจุบัน
+            pcall(debug.setupvalue, f, 3, 0)      -- ตัวหน่วง regen
+            pcall(debug.setupvalue, f, 4, false)  -- สถานะหมดแรง
+        else
+            -- ล็อกค่าจริงไม่ได้ ให้ต่อย/ตีจ่ายได้เสมอแทน
+            pcall(function() bf.OnInvoke = free end)
+            if not ST.Warned then
+                ST.Warned = true
+                notify("ล็อกค่าจริงไม่ได้ ใช้ชั้นสำรอง (วิ่ง/ต่อยไม่หัก กระโดดยังหัก)")
+            end
+        end
+    end)
+
+    local function enable()
+        ST.PrevMult = lp:GetAttribute("StaminaConsumeMultiplier")
+        grabOrig() -- จับตัวจริงก่อนจะมีอะไรไปทับ
+        ST.On = true
+    end
+
+    local function disable()
+        ST.On = false
+        ST.Warned = false
+        lp:SetAttribute("StaminaConsumeMultiplier", ST.PrevMult)
+        if ST.Orig then pcall(function() bf.OnInvoke = ST.Orig end) end
+    end
+
+   CheaterTab:Toggle({
+        Title = "Infinite Stamina",
+        Flag = "InfStamina",
+        Value = false,
+        Callback = function(s)
+            if s then enable() else disable() end
+        end,
+    })
+end
+
+
 -- ===== Anti AFK (กันโดนเตะเพราะไม่ขยับนาน) =====
 do
     local Players = game:GetService("Players")
