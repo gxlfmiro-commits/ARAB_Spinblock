@@ -162,7 +162,7 @@ do
         SEAT_DEBUG = true,  -- แจ้งสาเหตุที่เก้าอี้โดนข้าม/วาร์ปไม่ติด เป็นแจ้งเตือนบนจอ + console (F9)
         REQUIRE_ANIM = true, -- ต้องเห็นอนิเมชั่นนั่งเล่นจริงถึงนับว่านั่งติด (จากไฟล์ 7)
         ANIM_WAIT = 1.0,    -- รอให้ SeatPart + อนิเมชั่นนั่งขึ้นกี่วินาทีต่อครั้ง
-        SIT_COOLDOWN = 2,   -- รอหลังนั่งติดก่อนย้ายเก้าอี้ (วิ)
+        SIT_COOLDOWN = 0.3, -- รอหลังนั่งติดก่อนวาร์ป (วิ) ถ้าโดนดึงกลับให้เพิ่มเป็น 1-2
         MOVE_SPEED = 140,   -- ความเร็วไหลไปจุดหมาย (studs/วิ)
         MIN_MOVE = 0.6,
         MAX_MOVE = 6,
@@ -173,6 +173,7 @@ do
         ATM_DIST = 2.5,     -- ยืนห่างหน้าตู้กี่ studs (นับจากขอบตู้)
         ATM_FLIP = false,   -- true = ถ้ามันไปยืนหลังตู้ ให้สลับด้าน
     }
+    print("[Deliver] โหมดวาร์ปทันที GLIDE=" .. tostring(CFG.GLIDE) .. " SIT_COOLDOWN=" .. tostring(CFG.SIT_COOLDOWN))
     local running = false
     local target, active, delivered, clearedAt, gain = nil, false, false, nil, 0
     local fails, stuck, trips, earned = 0, 0, 0, 0
@@ -411,7 +412,13 @@ do
 
     local function pullSeat(seat, hrp)
         local want = hrp.CFrame * CFrame.new(0, -2.5, 0)
-        glide(seat, want, CFG.PULL_TIME)
+        if CFG.GLIDE then
+            glide(seat, want, CFG.PULL_TIME)
+        else
+            seat.AssemblyLinearVelocity = Vector3.zero
+            seat.AssemblyAngularVelocity = Vector3.zero
+            seat.CFrame = want
+        end
         for _ = 1, 6 do
             if (seat.Position - want.Position).Magnitude < 3 then return true end
             task.wait(0.03)
