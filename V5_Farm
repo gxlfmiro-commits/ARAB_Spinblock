@@ -298,7 +298,7 @@ local applyTab = MainSection:Tab({ Title = "apply gun :", Icon = "box" })
 local CheaterTab = MainSection:Tab({ Title = "Character :", Icon = "user-pen" })
 local EspTab = MainSection:Tab({ Title = "Visual :", Icon = "scan-eye" })
 local farmingTab = MainSection:Tab({ Title = "Farming :", Icon = "tractor" })
-local:Divider()
+Window:Divider()
 local ConfigTab = Window:Tab({ Title = "setting", Icon = "settings" })
 
 local function copyLink(name, url)
