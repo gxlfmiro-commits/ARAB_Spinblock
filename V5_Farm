@@ -7,7 +7,305 @@ local Workspace = game:GetService("Workspace")
 local TweenService = game:GetService("TweenService")
 local LocalPlayer = Players.LocalPlayer
 
-local WindUI = loadstring(game:HttpGet("https://github.com/Footagesus/WindUI/releases/latest/download/main.lua"))()
+local CONFIG = {
+    ImageId = "rbxassetid://82474118010334",
+    Keys    = { "DEKHOI-LOVE-FEMBOY" },
+    Accent  = Color3.fromRGB(150, 80, 255),
+    Contact = "TikTok @gxlfmhenmht",
+    Toast   = "ใส่คีย์ถูกแล้วค่ะ ใช้ให้สนุกได้เลยนะ",
+}
+
+local function safe(fn, ...)
+    local ok, res = pcall(fn, ...)
+    if not ok then warn("[DekHoI] " .. tostring(res)) end
+    return ok, res
+end
+
+local function ValidateKey(input)
+    input = tostring(input or ""):gsub("%s+", "")
+    for _, k in ipairs(CONFIG.Keys) do
+        if input == k then return true end
+    end
+    return false
+end
+
+local parent
+do
+    local ok, h = pcall(function() return gethui and gethui() end)
+    if ok and h then parent = h end
+    if not parent then
+        local ok2 = pcall(function() return game:GetService("CoreGui").Name end)
+        parent = ok2 and game:GetService("CoreGui") or Players.LocalPlayer:WaitForChild("PlayerGui")
+    end
+end
+
+safe(function()
+    local old = parent:FindFirstChild("DekHoIKeySystem")
+    if old then old:Destroy() end
+end)
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "DekHoIKeySystem"
+gui.ResetOnSpawn = false
+gui.IgnoreGuiInset = true
+gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+gui.DisplayOrder = 999
+gui.Parent = parent
+
+---------------------------------------------------------------- WINDOW
+local main = Instance.new("Frame")
+main.Size = UDim2.fromOffset(440, 226)
+main.AnchorPoint = Vector2.new(0.5, 0.5)
+main.Position = UDim2.fromScale(0.5, 0.5)
+main.BackgroundColor3 = Color3.fromRGB(20, 15, 36)
+main.BorderSizePixel = 0
+main.Parent = gui
+Instance.new("UICorner", main).CornerRadius = UDim.new(0, 16)
+
+local stroke = Instance.new("UIStroke", main)
+stroke.Color = CONFIG.Accent
+stroke.Thickness = 1.5
+stroke.Transparency = 0.2
+
+local cam = workspace.CurrentCamera
+local vp = cam and cam.ViewportSize or Vector2.new(800, 450)
+local baseScale = math.clamp(math.min(vp.X / 480, vp.Y / 270), 0.6, 1)
+local scale = Instance.new("UIScale", main)
+scale.Scale = 0
+
+local img = Instance.new("ImageLabel")
+img.Size = UDim2.new(0, 150, 1, -20)
+img.Position = UDim2.fromOffset(10, 10)
+img.BackgroundColor3 = Color3.fromRGB(26, 20, 46)
+img.BorderSizePixel = 0
+img.Image = CONFIG.ImageId
+img.ScaleType = Enum.ScaleType.Crop
+img.Parent = main
+Instance.new("UICorner", img).CornerRadius = UDim.new(0, 12)
+
+local right = Instance.new("Frame")
+right.BackgroundTransparency = 1
+right.Size = UDim2.new(1, -184, 1, -20)
+right.Position = UDim2.fromOffset(172, 10)
+right.Parent = main
+
+local function label(text, size, color, y, h, font)
+    local l = Instance.new("TextLabel")
+    l.BackgroundTransparency = 1
+    l.Size = UDim2.new(1, 0, 0, h)
+    l.Position = UDim2.fromOffset(0, y)
+    l.Text = text
+    l.TextSize = size
+    l.TextColor3 = color
+    l.Font = font or Enum.Font.GothamBold
+    l.TextXAlignment = Enum.TextXAlignment.Left
+    l.TextYAlignment = Enum.TextYAlignment.Top
+    l.TextWrapped = true
+    l.Parent = right
+    return l
+end
+
+local title = label("Key System", 22, CONFIG.Accent, 0, 26)
+title.Size = UDim2.new(1, -30, 0, 26)
+label("DekHoI", 15, Color3.new(1, 1, 1), 26, 20)
+
+local box = Instance.new("TextBox")
+box.Size = UDim2.new(1, 0, 0, 34)
+box.Position = UDim2.fromOffset(0, 58)
+box.BackgroundColor3 = Color3.fromRGB(32, 25, 54)
+box.BorderSizePixel = 0
+box.PlaceholderText = "ใส่คีย์ที่นี่..."
+box.PlaceholderColor3 = Color3.fromRGB(140, 130, 170)
+box.Text = ""
+box.TextColor3 = Color3.new(1, 1, 1)
+box.TextSize = 14
+box.Font = Enum.Font.Gotham
+box.ClearTextOnFocus = false
+box.TextTruncate = Enum.TextTruncate.AtEnd
+box.Parent = right
+Instance.new("UICorner", box).CornerRadius = UDim.new(0, 9)
+local bs = Instance.new("UIStroke", box)
+bs.Color = CONFIG.Accent
+bs.Transparency = 0.6
+
+local btn = Instance.new("TextButton")
+btn.Size = UDim2.new(1, 0, 0, 34)
+btn.Position = UDim2.fromOffset(0, 100)
+btn.BackgroundColor3 = CONFIG.Accent
+btn.BorderSizePixel = 0
+btn.Text = "ยืนยันคีย์"
+btn.TextColor3 = Color3.new(1, 1, 1)
+btn.TextSize = 14
+btn.Font = Enum.Font.GothamBold
+btn.AutoButtonColor = false
+btn.Parent = right
+Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 9)
+
+local status = label("", 12, Color3.fromRGB(255, 90, 100), 138, 14, Enum.Font.Gotham)
+
+label(
+    "คีย์หาซื้อได้จากช่องทาง " .. CONFIG.Contact ..
+    "\nไม่มีดิสคอร์ด รับคีย์ได้ที่ช่องทางติดต่อเท่านั้น ค่ะ",
+    11, Color3.fromRGB(180, 170, 210), 160, 40, Enum.Font.Gotham
+)
+
+local close = Instance.new("TextButton")
+close.Size = UDim2.fromOffset(24, 24)
+close.Position = UDim2.new(1, -32, 0, 8)
+close.BackgroundColor3 = Color3.fromRGB(38, 29, 64)
+close.BorderSizePixel = 0
+close.Text = ""
+close.AutoButtonColor = false
+close.ZIndex = 5
+close.Parent = main
+Instance.new("UICorner", close).CornerRadius = UDim.new(1, 0)
+
+local function bar(rot)
+    local f = Instance.new("Frame")
+    f.AnchorPoint = Vector2.new(0.5, 0.5)
+    f.Position = UDim2.fromScale(0.5, 0.5)
+    f.Size = UDim2.fromOffset(12, 2)
+    f.Rotation = rot
+    f.BackgroundColor3 = Color3.fromRGB(215, 205, 240)
+    f.BorderSizePixel = 0
+    f.ZIndex = 6
+    f.Parent = close
+    Instance.new("UICorner", f).CornerRadius = UDim.new(1, 0)
+end
+bar(45); bar(-45)
+
+---------------------------------------------------------------- TOAST
+local toast = Instance.new("Frame")
+toast.AnchorPoint = Vector2.new(0.5, 0)
+toast.Size = UDim2.fromOffset(320, 46)
+toast.Position = UDim2.new(0.5, 0, 0, -70)
+toast.BackgroundColor3 = Color3.fromRGB(22, 38, 32)
+toast.BorderSizePixel = 0
+toast.ZIndex = 20
+toast.Parent = gui
+Instance.new("UICorner", toast).CornerRadius = UDim.new(0, 14)
+local ts = Instance.new("UIStroke", toast)
+ts.Color = Color3.fromRGB(90, 230, 140)
+ts.Thickness = 1.5
+
+local toastScale = Instance.new("UIScale", toast)
+toastScale.Scale = baseScale
+
+local tick = Instance.new("TextLabel")
+tick.Size = UDim2.fromOffset(26, 26)
+tick.Position = UDim2.fromOffset(12, 10)
+tick.BackgroundColor3 = Color3.fromRGB(90, 230, 140)
+tick.Text = "OK"
+tick.TextColor3 = Color3.fromRGB(12, 30, 22)
+tick.TextSize = 11
+tick.Font = Enum.Font.GothamBold
+tick.ZIndex = 21
+tick.Parent = toast
+Instance.new("UICorner", tick).CornerRadius = UDim.new(1, 0)
+
+local toastText = Instance.new("TextLabel")
+toastText.BackgroundTransparency = 1
+toastText.Size = UDim2.new(1, -56, 1, 0)
+toastText.Position = UDim2.fromOffset(48, 0)
+toastText.Text = CONFIG.Toast
+toastText.TextColor3 = Color3.new(1, 1, 1)
+toastText.TextSize = 14
+toastText.Font = Enum.Font.GothamBold
+toastText.TextXAlignment = Enum.TextXAlignment.Left
+toastText.TextWrapped = true
+toastText.ZIndex = 21
+toastText.Parent = toast
+
+---------------------------------------------------------------- ANIMATION
+local busy, closed, keyAccepted = false, false, false
+
+local function tween(obj, info, props)
+    if not obj or not obj.Parent then return end
+    safe(function() TweenService:Create(obj, info, props):Play() end)
+end
+
+local function cleanup()
+    if closed then return end
+    closed = true
+    safe(function() gui:Destroy() end)
+end
+
+local function animIn()
+    tween(scale, TweenInfo.new(0.45, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = baseScale })
+end
+
+local function showToast()
+    tween(toast, TweenInfo.new(0.45, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
+        Position = UDim2.new(0.5, 0, 0, 24)
+    })
+end
+
+local function animOut()
+    tween(scale, TweenInfo.new(0.3, Enum.EasingStyle.Back, Enum.EasingDirection.In), { Scale = 0 })
+    tween(toast, TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
+        Position = UDim2.new(0.5, 0, 0, -70)
+    })
+    task.delay(0.35, cleanup)
+end
+
+local function shake()
+    local base = main.Position
+    for _, dx in ipairs({ 10, -10, 6, -6, 0 }) do
+        if closed then return end
+        tween(main, TweenInfo.new(0.05), {
+            Position = UDim2.new(base.X.Scale, base.X.Offset + dx, base.Y.Scale, base.Y.Offset)
+        })
+        task.wait(0.05)
+    end
+end
+
+local function submit()
+    if busy or closed then return end
+    busy = true
+    if ValidateKey(box.Text) then
+        keyAccepted = true
+        status.Text = ""
+        showToast()
+        task.wait(2)
+        animOut()
+    else
+        status.TextColor3 = Color3.fromRGB(255, 90, 100)
+        status.Text = "คีย์ไม่ถูกต้อง"
+        shake()
+        busy = false
+    end
+end
+
+btn.MouseButton1Click:Connect(submit)
+box.FocusLost:Connect(function(enter) if enter then submit() end end)
+close.MouseButton1Click:Connect(function()
+    if busy or closed then return end
+    busy = true
+    animOut()
+end)
+
+local function hover(obj, on, off)
+    obj.MouseEnter:Connect(function() tween(obj, TweenInfo.new(0.15), { BackgroundColor3 = on }) end)
+    obj.MouseLeave:Connect(function() tween(obj, TweenInfo.new(0.15), { BackgroundColor3 = off }) end)
+end
+hover(btn, Color3.fromRGB(175, 115, 255), CONFIG.Accent)
+hover(close, Color3.fromRGB(200, 60, 80), Color3.fromRGB(38, 29, 64))
+
+animIn()
+
+---------------------------------------------------------------- WAIT FOR KEY
+repeat task.wait() until closed
+if not keyAccepted then return end
+
+---------------------------------------------------------------- WINDUI
+local ok, WindUI = pcall(function()
+    return loadstring(game:HttpGet("https://github.com/Footagesus/WindUI/releases/latest/download/main.lua"))()
+end)
+if not ok or not WindUI then
+    warn("[DekHoI] โหลด WindUI ไม่สำเร็จ: " .. tostring(WindUI))
+    return
+end
+
 local Window = WindUI:CreateWindow({
     Title = "DEKHOI Hub Farm 💵 [ BS V2 ]",
     Icon = "swords",
