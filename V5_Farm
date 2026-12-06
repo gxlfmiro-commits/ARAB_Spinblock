@@ -952,6 +952,263 @@ farmingTab:Toggle({
     end,
 })
 
+-- ===== FPS Boost (ฝั่งไคลเอนต์ล้วน คืนค่าเดิมได้) =====
+do
+    local Lighting = game:GetService("Lighting")
+    local Players = game:GetService("Players")
+    local RunService = game:GetService("RunService")
+
+    local OPT = {
+        PLAIN_BLOCKS = true,   -- พื้นผิวบล็อกเป็น SmoothPlastic + ซ่อนลายตัวแปะ (Decal/Texture/TextureID/SurfaceAppearance)
+        NO_SHADOWS = true,     -- ปิดเงา
+        NO_FOG = true,         -- ลบหมอก (Fog + Atmosphere)
+        NO_POST = true,        -- ปิดเอฟเฟกต์แสง (Bloom/Blur/SunRays/ColorCorrection/DepthOfField)
+        NO_LIGHTS = true,      -- ปิดไฟ Point/Spot/Surface
+        NO_PARTICLES = true,   -- ปิด Particle/Trail/Beam/ไฟ/ควัน
+        SKIP_CHARACTERS = true -- ไม่แตะตัวละคร (ตัวเองและคนอื่น)
+    }
+
+    local saved = setmetatable({}, { __mode = "k" })   -- inst -> { prop = ค่าเดิม }
+    local removed = setmetatable({}, { __mode = "k" }) -- inst -> parent เดิม
+    local lightSaved = {}
+    local conns = {}
+    local on, gen = false, 0
+
+    local POST = { BloomEffect = true, BlurEffect = true, SunRaysEffect = true,
+        ColorCorrectionEffect = true, DepthOfFieldEffect = true }
+    local PARTICLE = { ParticleEmitter = true, Trail = true, Beam = true, Fire = true, Smoke = true, Sparkles = true }
+    local LIGHT = { PointLight = true, SpotLight = true, SurfaceLight = true }
+
+    local function setProp(inst, prop, value)
+        local ok, cur = pcall(function() return inst[prop] end)
+        if not ok then return end
+        saved[inst] = saved[inst] or {}
+        if saved[inst][prop] == nil then saved[inst][prop] = cur end
+        pcall(function() inst[prop] = value end)
+    end
+
+    local function detach(inst)
+        if removed[inst] == nil and inst.Parent then
+            removed[inst] = inst.Parent
+            pcall(function() inst.Parent = nil end)
+        end
+    end
+
+    local function inCharacter(inst)
+        local m = inst:FindFirstAncestorOfClass("Model")
+        return m ~= nil and m:FindFirstChildOfClass("Humanoid") ~= nil
+    end
+
+    local function apply(inst)
+        if OPT.SKIP_CHARACTERS and inst:IsDescendantOf(workspace) and inCharacter(inst) then return end
+        local c = inst.ClassName
+        if inst:IsA("BasePart") and not inst:IsA("Terrain") then
+            if OPT.PLAIN_BLOCKS then
+                setProp(inst, "Material", Enum.Material.SmoothPlastic)
+                setProp(inst, "Reflectance", 0)
+                if inst:IsA("MeshPart") then setProp(inst, "TextureID", "") end
+            end
+            if OPT.NO_SHADOWS then setProp(inst, "CastShadow", false) end
+        elseif (c == "Decal" or c == "Texture") and OPT.PLAIN_BLOCKS then
+            setProp(inst, "Transparency", 1)
+        elseif c == "SurfaceAppearance" and OPT.PLAIN_BLOCKS then
+            detach(inst)
+        elseif PARTICLE[c] and OPT.NO_PARTICLES then
+            setProp(inst, "Enabled", false)
+        elseif LIGHT[c] and OPT.NO_LIGHTS then
+            setProp(inst, "Enabled", false)
+        elseif POST[c] and OPT.NO_POST then
+            setProp(inst, "Enabled", false)
+        elseif c == "Atmosphere" and OPT.NO_FOG then
+            detach(inst)
+        end
+    end
+
+    local function applyLighting()
+        local function keep(prop)
+            if lightSaved[prop] == nil then lightSaved[prop] = Lighting[prop] end
+        end
+        if OPT.NO_FOG then
+            pcall(function() keep("FogEnd") keep("FogStart") Lighting.FogEnd = 9e9 Lighting.FogStart = 9e9 end)
+        end
+        if OPT.NO_SHADOWS then
+            pcall(function() keep("GlobalShadows") Lighting.GlobalShadows = false end)
+        end
+        pcall(function() settings().Rendering.QualityLevel = Enum.QualityLevel.Level01 end)
+        local terrain = workspace:FindFirstChildOfClass("Terrain")
+        if terrain and OPT.PLAIN_BLOCKS then
+            setProp(terrain, "WaterWaveSize", 0)
+            setProp(terrain, "WaterWaveSpeed", 0)
+            setProp(terrain, "WaterReflectance", 0)
+            setProp(terrain, "WaterTransparency", 1)
+            pcall(function() if sethiddenproperty then sethiddenproperty(terrain, "Decoration", false) end end)
+        end
+    end
+
+    local function startBoost()
+        if on then return end
+        on, gen = true, gen + 1
+        local myGen = gen
+        applyLighting()
+        task.spawn(function()
+            local n = 0
+            for _, root in ipairs({ workspace, Lighting }) do
+                for _, d in ipairs(root:GetDescendants()) do
+                    if not on or gen ~= myGen then return end
+                    apply(d)
+                    n += 1
+                    if n % 1500 == 0 then task.wait() end -- ไม่ให้เกมค้างตอนไล่ของจำนวนมาก
+                end
+            end
+            print(("[FPS] ปรับแล้ว %d ชิ้น"):format(n))
+        end)
+        -- ของที่โหลดเข้ามาใหม่ทีหลัง (แมพโหลดเป็นช่วง) ก็ปรับให้ด้วย
+        conns[#conns + 1] = workspace.DescendantAdded:Connect(function(d) if on then apply(d) end end)
+        conns[#conns + 1] = Lighting.DescendantAdded:Connect(function(d) if on then apply(d) end end)
+    end
+
+    local function stopBoost()
+        if not on then return end
+        on, gen = false, gen + 1
+        for _, c in ipairs(conns) do c:Disconnect() end
+        table.clear(conns)
+        task.spawn(function()
+            local n = 0
+            for inst, props in pairs(saved) do
+                for prop, value in pairs(props) do
+                    pcall(function() inst[prop] = value end)
+                end
+                n += 1
+                if n % 1500 == 0 then task.wait() end
+            end
+            table.clear(saved)
+            for inst, parent in pairs(removed) do
+                if parent and parent.Parent ~= nil then pcall(function() inst.Parent = parent end) end
+            end
+            table.clear(removed)
+            for prop, value in pairs(lightSaved) do
+                pcall(function() Lighting[prop] = value end)
+            end
+            table.clear(lightSaved)
+            print("[FPS] คืนค่ากราฟิกเดิมแล้ว")
+        end)
+    end
+
+-- ===== Rejoin / Server Hop =====
+do
+    local Players = game:GetService("Players")
+    local TeleportService = game:GetService("TeleportService")
+    local HttpService = game:GetService("HttpService")
+    local lp = Players.LocalPlayer
+
+    local busy = false
+
+    local function note(text)
+        print("[Server] " .. text)
+        pcall(function() WindUI:Notify({ Title = "Server", Content = text, Duration = 4 }) end)
+    end
+
+    -- ถ้าวาร์ปไม่สำเร็จ ปลดล็อกให้กดใหม่ได้
+    TeleportService.TeleportInitFailed:Connect(function(_, result, msg)
+        busy = false
+        warn("[Server] วาร์ปไม่สำเร็จ: " .. tostring(result) .. " | " .. tostring(msg))
+    end)
+
+    -- ===== รีจอยเซิร์ฟเวอร์เดิม =====
+    local function rejoin()
+        if busy then return end
+        busy = true
+        note("กำลังรีจอยเซิร์ฟเวอร์เดิม")
+        local ok, err
+        if #Players:GetPlayers() <= 1 then
+            -- มีแค่เราคนเดียว เซิร์ฟเวอร์เดิมจะปิดตอนออก เข้าเซิร์ฟใหม่ของแมพเดิมแทน
+            ok, err = pcall(function() TeleportService:Teleport(game.PlaceId, lp) end)
+        else
+            ok, err = pcall(function() TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, lp) end)
+        end
+        if not ok then
+            busy = false
+            warn("[Server] รีจอยไม่ได้: " .. tostring(err))
+        end
+    end
+
+    -- ===== เปลี่ยนเซิร์ฟเวอร์ =====
+    -- ดึงรายชื่อเซิร์ฟสาธารณะ เลือกตัวที่ยังไม่เต็ม ไม่ใช่เซิร์ฟที่อยู่ตอนนี้
+    local function fetchServers(cursor)
+        local url = ("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=100&excludeFullGames=true"):format(game.PlaceId)
+        if cursor then url = url .. "&cursor=" .. cursor end
+        local ok, body = pcall(game.HttpGet, game, url)
+        if not ok then return nil, tostring(body) end
+        local ok2, data = pcall(HttpService.JSONDecode, HttpService, body)
+        if not ok2 or type(data) ~= "table" then return nil, "อ่านผลจาก API ไม่ได้" end
+        if data.errors then return nil, tostring(data.errors[1] and data.errors[1].message or "API error") end
+        return data
+    end
+
+    local function hop()
+        if busy then return end
+        busy = true
+        note("กำลังหาเซิร์ฟเวอร์ใหม่")
+        task.spawn(function()
+            local candidates, cursor = {}, nil
+            for _ = 1, 3 do -- ดูไม่เกิน 3 หน้า (300 เซิร์ฟ) กัน rate limit
+                local data, err = fetchServers(cursor)
+                if not data then
+                    warn("[Server] ดึงรายชื่อเซิร์ฟไม่ได้: " .. tostring(err))
+                    break
+                end
+                for _, s in ipairs(data.data or {}) do
+                    if s.id ~= game.JobId and (s.playing or 0) < (s.maxPlayers or 0) then
+                        candidates[#candidates + 1] = s
+                    end
+                end
+                cursor = data.nextPageCursor
+                if not cursor or #candidates >= 30 then break end
+                task.wait(0.5)
+            end
+
+            if #candidates == 0 then
+                -- ไม่เจอ/API ใช้ไม่ได้ ให้ระบบ Roblox เลือกเซิร์ฟใหม่ให้เอง
+                warn("[Server] ไม่เจอเซิร์ฟที่เลือกเองได้ ให้ Roblox สุ่มเซิร์ฟให้แทน")
+                local ok, err = pcall(function() TeleportService:Teleport(game.PlaceId, lp) end)
+                if not ok then busy = false warn("[Server] วาร์ปไม่ได้: " .. tostring(err)) end
+                return
+            end
+
+            local pick = candidates[math.random(#candidates)]
+            note(("ไปเซิร์ฟใหม่ (%d/%d คน)"):format(pick.playing or 0, pick.maxPlayers or 0))
+            local ok, err = pcall(function()
+                TeleportService:TeleportToPlaceInstance(game.PlaceId, pick.id, lp)
+            end)
+            if not ok then busy = false warn("[Server] วาร์ปไม่ได้: " .. tostring(err)) end
+        end)
+    end
+
+    ConfigTab:Button({
+        Title = "Rejoin Server",
+        Desc = "รีจอยเซิร์ฟเวอร์เดิม (ถ้าอยู่คนเดียวจะเข้าเซิร์ฟใหม่ของแมพเดิม)",
+        Callback = rejoin,
+    })
+    ConfigTab:Button({
+        Title = "Server Hop",
+        Desc = "ย้ายไปเซิร์ฟเวอร์สาธารณะอื่นที่ยังไม่เต็ม",
+        Callback = hop,
+    })
+
+    _G.Rejoin, _G.ServerHop = rejoin, hop
+end
+
+    ConfigTab:Toggle({
+        Title = "FPS Boost",
+        Desc = "ลบ texture ลบหมอก ปิดเอฟเฟกต์แสง (ปิดปุ่มแล้วคืนค่าเดิม)",
+        Flag = "FPSBoost",
+        Value = false,
+        Callback = function(s) if s then startBoost() else stopBoost() end end,
+    })
+
+    _G.StartFPSBoost, _G.StopFPSBoost = startBoost, stopBoost
+end
+
 ConfigTab:Section({ Title = "Config Manager" })
 
 local ConfigManager = Window.ConfigManager
