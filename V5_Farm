@@ -951,3 +951,50 @@ farmingTab:Toggle({
         if _G.SetBank then _G.SetBank(s) end
     end,
 })
+
+ConfigTab:Section({ Title = "Config Manager" })
+
+local ConfigManager = Window.ConfigManager
+local Loaded = false
+local AutoSaveName = "MyAutoConfig"
+_G.LastConfigName = _G.LastConfigName or AutoSaveName
+
+local function SendNotify(title, content, icon)
+    if WindUI and WindUI.Notify then
+        WindUI:Notify({
+            Title = title or "Notification",
+            Content = content or "",
+            Duration = 1,
+            Icon = icon or "zap"
+        })
+    end
+end
+
+ConfigTab:Button({
+    Title = "Save Config",
+    Icon = "save",
+    Callback = function()
+        local oldCfg = ConfigManager:CreateConfig(AutoSaveName)
+        oldCfg:Delete()
+        local c = ConfigManager:CreateConfig(AutoSaveName)
+        c:Save()
+        _G.LastConfigName = AutoSaveName
+        SendNotify("Config Manager", "Config Successfully", "save")
+    end
+})
+
+ConfigTab:Button({
+    Title = "Delete Config",
+    Icon = "trash",
+    Callback = function()
+        local success, err = pcall(function()
+            local cfg = ConfigManager:CreateConfig(AutoSaveName)
+            cfg:Delete()
+        end)
+        if success then
+            SendNotify("Config Manager", "Config Deleted", "trash")
+        else
+            SendNotify("Config Manager", "Delete Failed", "alert")
+        end
+    end
+})
