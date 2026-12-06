@@ -138,6 +138,57 @@ infoTab:Button({
     end,
 })
 
+-- ===== Anti AFK (กันโดนเตะเพราะไม่ขยับนาน) =====
+do
+    local Players = game:GetService("Players")
+    local VirtualUser = game:GetService("VirtualUser")
+    local lp = Players.LocalPlayer
+
+    local PULSE_EVERY = 60 -- กระตุ้นสำรองทุกกี่วินาที (สุ่มเพิ่มไม่เกิน 15 วิ)
+    local alive, gen, idleConn, warned = false, 0, nil, false
+
+    local function poke()
+        local ok = pcall(function()
+            VirtualUser:CaptureController()
+            VirtualUser:ClickButton2(Vector2.new())
+        end)
+        if not ok and not warned then
+            warned = true
+            warn("[AntiAFK] VirtualUser ใช้ไม่ได้บน executor นี้")
+        end
+        return ok
+    end
+
+    local function startAFK()
+        if alive then return end
+        alive, gen = true, gen + 1
+        local myGen = gen
+        idleConn = lp.Idled:Connect(poke)
+        task.spawn(function()
+            while alive and gen == myGen do
+                task.wait(PULSE_EVERY + math.random() * 15)
+                if alive and gen == myGen then poke() end
+            end
+        end)
+    end
+
+    local function stopAFK()
+        alive = false
+        if idleConn then idleConn:Disconnect() idleConn = nil end
+    end
+
+    CheaterTab:Toggle({
+        Title = "Anti AFK (กันหลุด)",
+        Desc = "กันโดนเตะเพราะไม่ขยับเกิน 20 นาที",
+        Flag = "AntiAFK",
+        Value = true,
+        Callback = function(s) if s then startAFK() else stopAFK() end end,
+    })
+
+    startAFK() -- เปิดทันที เผื่อ WindUI ไม่เรียก Callback ตอนสร้างปุ่ม
+    _G.StartAntiAFK, _G.StopAntiAFK = startAFK, stopAFK
+end
+
 do
     local Players = game:GetService("Players")
     local RunService = game:GetService("RunService")
