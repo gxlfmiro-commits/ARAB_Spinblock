@@ -957,7 +957,7 @@ do
     local function stop() running = false end
 
     -- ===== UI (WindUI) =====
-    FarmingTab:Toggle({
+    farmingTab:Toggle({
         Title = "Auto Delivery",
         Flag = "DeliveryOn",
         Value = false,
@@ -1013,7 +1013,7 @@ do
     end
 
     local okIn, errIn = pcall(function()
-        FarmingTab:Input({
+        farmingTab:Input({
             Title = "ฝากเมื่อเงินสดถึง ($) พิมพ์ตัวเลข",
             Flag = "BankAtText",
             Value = tostring(BANK.At),
@@ -1026,7 +1026,7 @@ do
     task.delay(1.5, function() pcall(findBox) end)
 
     local okUi, errUi = pcall(function()
-        FarmingTab:Toggle({
+        farmingTab:Toggle({
             Title = "Auto ฝากเงิน ATM",
             Flag = "AutoBank",
             Value = false,
