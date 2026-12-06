@@ -338,7 +338,6 @@ do
     local netMod = XX and XX:FindFirstChild("XXNet")
     if not (BA and BE and JE and netMod) then warn("[Deliver] ไม่เจอ remote งานส่งของ") return end
     local XXNet = require(netMod)
-
     local CFG = {
         AUTO_SWITCH = true,
         ORDER = "drink",
@@ -354,20 +353,19 @@ do
         SEAT_ANY = true,        -- ไม่เจอตัวที่ใช้ได้ ให้ใช้ Seat ธรรมดาตัวอื่นในแมพด้วย (ชื่อตรงยังมาก่อน)
         SEAT_MAX_PARTS = 40,    -- เก้าอี้ที่ผูกกับของเกินกี่ชิ้น = ใหญ่ไป ข้าม
         SEAT_OWNER_WAIT = 0.6,  -- นั่งแล้วรอสิทธิ์คุมเก้าอี้ (ต้องมี isnetworkowner ไม่งั้นข้าม)
-        SEAT_DEBUG = true,      -- พิมพ์สาเหตุที่เก้าอี้โดนข้าม/วาร์ปไม่ติดลง console (F9)
+        SEAT_DEBUG = true,      -- แจ้งสาเหตุที่เก้าอี้โดนข้าม/วาร์ปไม่ติด เป็นแจ้งเตือนบนจอ + console (F9)
+        SEAT_ALLOW_HARD = true, -- true = เก้าอี้ที่ anchor/ผูกของใหญ่ก็ยังลองใช้ (ตัวที่ขยับได้มาก่อน) / false = ข้ามเลย
         TP_HOLD = 0.15,     -- รอหลังวาร์ปก่อนเช็กว่าถึงที่หมาย
         DELIVER_DIST = 5,   -- ลงยืนห่างจุดส่งกี่ studs
         ATM_DIST = 2.5,     -- ยืนห่างหน้าตู้กี่ studs (นับจากขอบตู้)
         ATM_FLIP = false,   -- true = ถ้ามันไปยืนหลังตู้ ให้สลับด้าน
     }
-
     local running = false
     local target, active, delivered, clearedAt, gain = nil, false, false, nil, 0
     local fails, stuck, trips, earned = 0, 0, 0, 0
     local lvlHint, curOrder = 1, nil
     local needBeacon = false
     local orders = {}
-
     local function notify(t, d)
         pcall(function() WindUI:Notify({ Title = "Delivery", Content = t, Duration = d or 3 }) end)
     end
@@ -422,19 +420,16 @@ do
             end)
         end
     end)
-
     -- เลข 2 ใน ("xp","delivery",125,2,true) น่าจะเป็นเลเวล แต่ยังไม่ยืนยัน
     JE.OnClientEvent:Connect(function(kind, a, b, c)
         if kind == "xp" and a == "delivery" and type(c) == "number" then
             lvlHint = math.max(lvlHint, c)
         end
     end)
-
     local function isPerson(inst)
         local m = inst and inst:FindFirstAncestorOfClass("Model")
         return m ~= nil and m:FindFirstChildOfClass("Humanoid") ~= nil
     end
-
     -- จุดลงยืนบนพื้น ห่างจากจุดสนใจ dist studs (dist = nil คือใช้พิกัดตรงๆ เช่นบีคอน)
     local function landing(pos, dist)
         if not dist then return pos end
@@ -448,7 +443,6 @@ do
         local height = (hum.RigType == Enum.HumanoidRigType.R6 and 3 or (hum.HipHeight + hrp.Size.Y / 2)) + 0.2
         local toMe = Vector3.new(hrp.Position.X - pos.X, 0, hrp.Position.Z - pos.Z)
         toMe = toMe.Magnitude > 1 and toMe.Unit or Vector3.new(0, 0, 1)
-
         for _, ang in ipairs({ 0, 90, -90, 180, 45, -45, 135, -135 }) do
             local dir = CFrame.Angles(0, math.rad(ang), 0):VectorToWorldSpace(toMe)
             local spot = pos + dir * dist
@@ -471,17 +465,22 @@ do
     --      ปิดชนทั้ง assembly ของเก้าอี้ ไม่ใช่แค่ตัวเดียว,
     --      วาร์ปไม่สำเร็จ = ตีตราเก้าอี้ตัวนั้นแล้วลองตัวถัดไปในรอบเดียวกัน
     local seatCache, seatScanAt, seatBad, seatUsedAt, roundSeat = {}, 0, {}, {}, nil
-    local seatNamed = {}
-
+    local seatNamed, seatHard, lastNote = {}, {}, 0
     local function sdbg(...)
-        if CFG.SEAT_DEBUG then warn("[Seat]", ...) end
+        if not CFG.SEAT_DEBUG then return end
+        local parts = table.pack(...)
+        for i = 1, parts.n do parts[i] = tostring(parts[i]) end
+        local msg = table.concat(parts, " ", 1, parts.n)
+        warn("[Seat] " .. msg)
+        if os.clock() - lastNote > 3 then -- แจ้งบนจอ (มือถือไม่มี F9) ไม่ถี่เกิน 3 วิ
+            lastNote = os.clock()
+            notify("[Seat] " .. msg, 5)
+        end
     end
-
     local function resolveSeat(d)
         if d:IsA("Seat") or d:IsA("VehicleSeat") then return d end
         return d:FindFirstChildWhichIsA("Seat", true) or d:FindFirstChildWhichIsA("VehicleSeat", true)
     end
-
     local function scanSeats(force)
         if not force and #seatCache > 0 and os.clock() - seatScanAt < CFG.SEAT_RESCAN then return end
         local list, seen, named, n = {}, {}, 0, 0
@@ -507,7 +506,6 @@ do
             warn(("[Deliver] ไม่เจอเก้าอี้ที่เป็น Seat (เจอชื่อตรง %d ชิ้น) ลองเดินเข้าใกล้เก้าอี้ให้เกมโหลดก่อน"):format(named))
         end
     end
-
     -- เก้าอี้ที่ขยับได้จริง = ไม่ anchor ทั้ง assembly และไม่ผูกกับของก้อนใหญ่
     local function movable(s)
         local root = s.AssemblyRootPart
@@ -518,21 +516,24 @@ do
         end
         return true
     end
-
     local function seatUsable(s)
         if not (s and s.Parent) then return false end
         if s.Disabled or s.Occupant ~= nil then return false end
         if (seatBad[s] or 0) > os.clock() then return false end
         if isPerson(s) then return false end -- เก้าอี้ที่อยู่ในตัวละครคนอื่น
         local ok, why = movable(s)
-        if not ok then
-            seatBad[s] = os.clock() + 300
-            sdbg("ข้ามเก้าอี้", s:GetFullName(), "-", why)
-            return false
+        if ok then
+            seatHard[s] = nil
+        else
+            seatHard[s] = why
+            if not CFG.SEAT_ALLOW_HARD then
+                seatBad[s] = os.clock() + 300
+                sdbg("ข้ามเก้าอี้", s:GetFullName(), "-", why)
+                return false
+            end
         end
         return true
     end
-
     -- ตัวที่ใช้ในรอบนี้อยู่หน้าสุด ที่เหลือ: ชื่อตรงก่อน > ใช้นานสุดก่อน > ใกล้สุด
     local function candidates(hrp)
         scanSeats()
@@ -549,6 +550,8 @@ do
             list = build()
         end
         table.sort(list, function(a, b)
+            local ha, hb = seatHard[a] and 1 or 0, seatHard[b] and 1 or 0
+            if ha ~= hb then return ha < hb end
             local na, nb = seatNamed[a] and 0 or 1, seatNamed[b] and 0 or 1
             if na ~= nb then return na < nb end
             local ua, ub = seatUsedAt[a] or 0, seatUsedAt[b] or 0
@@ -558,7 +561,6 @@ do
         if roundSeat and seatUsable(roundSeat) then table.insert(list, 1, roundSeat) end
         return list
     end
-
     -- ดึงเก้าอี้มาอยู่ระหว่างขา + no clip ทั้ง assembly (ตัวเก้าอี้ + ทุกชิ้นที่ผูกกัน + ชิ้นในโมเดลถ้าไม่ใหญ่)
     local function pullSeat(seat, hrp)
         local saved = { cf = seat.CFrame, parts = {} }
@@ -585,7 +587,6 @@ do
         seat.CFrame = hrp.CFrame * CFrame.new(0, -(seat.Size.Y / 2 + CFG.SEAT_DROP), 0)
         return saved
     end
-
     local function releaseSeat(seat, saved)
         if not saved then return end
         if seat and seat.Parent then
@@ -597,7 +598,6 @@ do
             if p.Parent then p.CanCollide = cc end
         end
     end
-
     -- ถ้า executor มี isnetworkowner ใช้เช็กว่าเราคุมเก้าอี้แล้วหรือยัง (ไม่มี = ถือว่าผ่าน)
     local function ownerOK(seat)
         if isnetworkowner then
@@ -606,7 +606,6 @@ do
         end
         return true
     end
-
     local function trySit(seat, hum, hrp)
         local saved = pullSeat(seat, hrp)
         local offset = CFrame.new(0, -(seat.Size.Y / 2 + CFG.SEAT_DROP), 0)
@@ -630,7 +629,6 @@ do
             task.wait(0.05)
         end
         pin:Disconnect()
-
         -- นั่งติดแล้ว รอให้สิทธิ์คุมเก้าอี้ย้ายมาที่เราก่อนค่อยวาร์ป ไม่งั้นเซิร์ฟเวอร์ดึงกลับ
         if seated and CFG.SEAT_OWNER_WAIT > 0 then
             local t2 = os.clock()
@@ -643,7 +641,6 @@ do
         end
         return seated, saved
     end
-
     local function standUp(hum, hrp)
         local t1 = os.clock()
         repeat
@@ -655,7 +652,6 @@ do
         hrp.Anchored = false
         hrp.AssemblyLinearVelocity = Vector3.zero
     end
-
     -- pos เป็น CFrame = จุดยืนที่คำนวณมาแล้ว (ใช้ตรงๆ) / เป็น Vector3 = หาจุดลงเอง
     local function seatTp(pos, dist)
         local ch = lp.Character
@@ -663,16 +659,15 @@ do
         local hum = ch and ch:FindFirstChildOfClass("Humanoid")
         if not (hrp and hum) or hum.Health <= 0 then return false, "ไม่มีตัวละคร" end
         if hum.SeatPart then hum.Sit = false task.wait(0.15) end
-
         local goal = typeof(pos) == "CFrame" and pos or nil
         local spot = goal and goal.Position or landing(pos, dist)
-
         local tried, sat, lastWhy = 0, 0, "ไม่มีเก้าอี้ที่ใช้ได้"
-        for _, s in ipairs(candidates(hrp)) do
+        local cands = candidates(hrp)
+        if #cands == 0 then sdbg("ไม่มีเก้าอี้ให้ใช้ (สแกนเจอ", #seatCache, "ตัว) เดินเข้าใกล้เก้าอี้ให้เกมโหลดก่อน") end
+        for _, s in ipairs(cands) do
             if tried >= CFG.SEAT_TRIES then break end
             if not (hrp.Parent and hum.Health > 0) then return false, "ตัวละครหาย/ตาย" end
             tried += 1
-
             -- 1) นั่งเก้าอี้
             local seated, sv = trySit(s, hum, hrp)
             if not seated then
@@ -681,11 +676,10 @@ do
                 seatBad[s] = os.clock() + 60
                 if s == roundSeat then roundSeat = nil end
                 lastWhy = "นั่งไม่ติด"
-                sdbg("นั่งไม่ติด:", s:GetFullName())
+                sdbg("นั่งไม่ติด", s:GetFullName(), "anchored=" .. tostring(s.Anchored), tostring(seatHard[s] or ""))
                 continue
             end
             sat += 1
-
             -- 2) วาร์ปตอนนั่งอยู่ แล้วลากเก้าอี้ตามทุกครั้ง
             hrp.AssemblyLinearVelocity = Vector3.zero
             hrp.AssemblyAngularVelocity = Vector3.zero
@@ -700,20 +694,17 @@ do
             s.CFrame = hrp.CFrame * CFrame.new(0, -(s.Size.Y / 2 + CFG.SEAT_DROP), 0)
             task.wait(CFG.TP_HOLD)
             local arrivedSeated = (hrp.Position - spot).Magnitude < 12
-
             -- 3) ลุกยืน 4) คืนเก้าอี้ แล้วเช็กซ้ำ (บางเกมดึงกลับหลังลุก)
             standUp(hum, hrp)
             releaseSeat(s, sv)
             task.wait(0.1)
             local arrived = arrivedSeated and (hrp.Position - spot).Magnitude < 12
-
             if arrived then
                 if roundSeat ~= s then seatUsedAt[s] = os.clock() end
                 roundSeat = s
                 task.wait(CFG.SETTLE)
                 return true
             end
-
             -- วาร์ปไม่ติด: ตีตราเก้าอี้ตัวนี้ แล้วลองตัวถัดไปในรอบเดียวกัน
             local root = s.AssemblyRootPart
             sdbg(("วาร์ปไม่ติด seat=%s anchored=%s root.anchored=%s ห่างเป้า=%.1f ตอนนั่ง=%s")
@@ -723,7 +714,6 @@ do
             if s == roundSeat then roundSeat = nil end
             lastWhy = arrivedSeated and "โดนดึงกลับหลังลุก" or "ตำแหน่งไม่เปลี่ยน (โดนดึงกลับ?)"
         end
-
         hum.Sit = false
         return false, ("%s (ลอง %d ตัว นั่งติด %d ตัว จากที่สแกนเจอ %d ตัว)"):format(lastWhy, tried, sat, #seatCache)
     end
@@ -750,7 +740,6 @@ do
         end
         return best
     end
-
     local function trigger(p, byHold)
         p.RequiresLineOfSight = false
         if not byHold and fireproximityprompt then
@@ -763,7 +752,6 @@ do
             end)
         end
     end
-
     -- "delivered" = ส่งสำเร็จ, "cancelled" = เซิร์ฟเวอร์ปิดออเดอร์โดยไม่มี toast ส่งสำเร็จ, "timeout"
     local function waitResult(sec)
         local t0 = os.clock()
@@ -807,7 +795,6 @@ do
         target = held
         return false, lastMsg
     end
-
     local function goBeacon()
         local ok, why = seatTp(CFG.BEACON_POS)
         if not ok then return false, why end
@@ -818,11 +805,13 @@ do
         end
         return true
     end
-
     -- พลาดแล้วไม่ปิดระบบ: warn (ไม่ถี่) + รอเพิ่มทีละนิด
     local function failed(msg)
         fails += 1
-        if fails % 5 == 1 then warn("[Deliver] " .. msg .. " (พลาดติดกัน " .. fails .. ") ลองใหม่เรื่อยๆ") end
+        if fails % 5 == 1 then
+            warn("[Deliver] " .. msg .. " (พลาดติดกัน " .. fails .. ") ลองใหม่เรื่อยๆ")
+            notify(msg, 5)
+        end
         task.wait(math.min(0.5 * fails, 5))
     end
 
@@ -830,11 +819,9 @@ do
     local BK = XX:FindFirstChild("BankAction")
     local BANK = { On = false, At = 50000, needATM = false, total = 0, atms = {}, scanned = 0, nextTry = 0 }
     local refreshAt = function() end -- ถูกกำหนดจริงในส่วน UI ด้านล่าง
-
     local function cashNow()
         return tonumber(lp:GetAttribute("Money")) or tonumber(lp:GetAttribute("Cash")) or 0
     end
-
     local function scanATMs()
         if #BANK.atms > 0 and os.clock() - BANK.scanned < 60 then return end
         local list, n = {}, 0
@@ -851,7 +838,6 @@ do
         end
         BANK.atms, BANK.scanned = list, os.clock()
     end
-
     -- จุดยืนบนพื้นหน้าตู้ คืน CFrame หันเข้าตู้ (nil = หาจุดไม่ได้)
     local function atmStand(entry)
         local part = entry.part
@@ -860,16 +846,13 @@ do
         local hum = ch and ch:FindFirstChildOfClass("Humanoid")
         local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
         if not (hum and hrp) then return nil end
-
         local rp = RaycastParams.new()
         rp.FilterType = Enum.RaycastFilterType.Exclude
         local ex = { ch }
         if part.Parent ~= workspace then ex[#ex + 1] = part.Parent end -- ไม่นับตัวตู้เป็นสิ่งกีดขวาง/พื้น
         rp.FilterDescendantsInstances = ex
-
         local height = (hum.RigType == Enum.HumanoidRigType.R6 and 3 or (hum.HipHeight + hrp.Size.Y / 2)) + 0.2
         local cf = part.CFrame
-
         -- ลองด้านที่มีหน้าจอก่อน (XXATMFace) แล้วค่อยด้านอื่น
         local dirs = {}
         local fname = entry.face and tostring(entry.face):match("(%a+)$")
@@ -881,7 +864,6 @@ do
         for _, d in ipairs({ cf.LookVector, -cf.LookVector, cf.RightVector, -cf.RightVector }) do
             dirs[#dirs + 1] = d
         end
-
         for _, d in ipairs(dirs) do
             local flat = Vector3.new(d.X, 0, d.Z)
             if flat.Magnitude > 0.3 then
@@ -902,18 +884,15 @@ do
         end
         return nil
     end
-
     local function depositCall(amount)
         local ok, s, a, b = pcall(BK.InvokeServer, BK, XXNet.token(), "deposit", amount)
         return ok and s == true, s, a, b
     end
-
     local function maybeBank()
         refreshAt() -- อ่านยอดล่าสุดจากช่องพิมพ์ก่อนเช็กทุกครั้ง
         if not (BANK.On and BK) or os.clock() < BANK.nextTry then return end
         local amount = math.floor(cashNow())
         if amount < BANK.At then return end
-
         local ok, s, a, b = false
         if not BANK.needATM then
             ok, s, a, b = depositCall(amount)
@@ -946,7 +925,6 @@ do
             amount = math.floor(cashNow())
             ok, s, a, b = depositCall(amount)
         end
-
         if ok then
             BANK.total += amount
             notify(("ฝาก $%d แล้ว (ยอดธนาคาร $%s)"):format(amount, tostring(b)), 3)
@@ -960,7 +938,6 @@ do
     local function cycle()
         roundSeat = nil -- รอบใหม่ เปลี่ยนเก้าอี้ตัวใหม่
         delivered, clearedAt = false, nil
-
         if not (active and target) then
             local ok
             if lp:GetAttribute("Job") == "wacdonlas_delivery" and not needBeacon then
@@ -974,11 +951,9 @@ do
             end
             if not (active and target) then failed("สั่งออเดอร์ไม่สำเร็จ") return end
         end
-
         local dest = target.pos
         local ok2, why2 = seatTp(dest, CFG.DELIVER_DIST)
         if not ok2 then failed("ไปจุดส่งไม่ได้: " .. tostring(why2)) return end
-
         if active and not delivered then
             local prompt = findPrompt(dest)
             if prompt then
@@ -993,7 +968,6 @@ do
                 warn("[Deliver] ไม่เจอ prompt Deliver ใกล้จุดส่ง รอให้เซิร์ฟเวอร์ตรวจเอง")
             end
         end
-
         local result = waitResult(CFG.DELIVER_WAIT)
         if result == "delivered" then
             fails, stuck = 0, 0
@@ -1016,7 +990,6 @@ do
             failed("ไม่ได้ toast ส่งสำเร็จ")
         end
     end
-
     local function start()
         if running then return end
         running, fails, stuck = true, 0, 0
@@ -1038,7 +1011,6 @@ do
         Value = false,
         Callback = function(s) if s then start() else stop() end end,
     })
-
     -- รับ 50000 / 50,000 / $50000 / 50k / 1.5m
     local function parseAmount(text)
         local s = tostring(text or ""):lower():gsub("[%s,$]", "")
@@ -1049,7 +1021,6 @@ do
         v = math.floor(v)
         return v >= 1 and v or nil
     end
-
     local function setAt(text)
         local v = parseAmount(text)
         if not v then notify("ใส่เป็นตัวเลขเท่านั้น เช่น 50000 หรือ 50k", 3) return end
@@ -1058,10 +1029,8 @@ do
             notify(("ฝากเมื่อเงินสดถึง $%d"):format(v), 2)
         end
     end
-
     local AT_HINT = "เช่น 50000 หรือ 50k"
     local atBox, lastFind = nil, 0
-
     local function findBox()
         if atBox and atBox.Parent then return atBox end
         if os.clock() - lastFind < 5 then return nil end
@@ -1078,7 +1047,6 @@ do
             end
         end
     end
-
     -- อ่านค่าสดจากช่องพิมพ์ ค่าต่ำกว่า 1,000 ไม่รับ กันเลขที่พิมพ์ค้างครึ่งๆ ไปสั่งฝากทันที
     refreshAt = function()
         local box = findBox()
@@ -1086,7 +1054,6 @@ do
         local v = parseAmount(box.Text)
         if v and v >= 1000 and v ~= BANK.At then BANK.At = v end
     end
-
     local okIn, errIn = pcall(function()
         farmingTab:Input({
             Title = "ฝากเมื่อเงินสดถึง ($) พิมพ์ตัวเลข",
@@ -1097,9 +1064,7 @@ do
         })
     end)
     if not okIn then warn("[Bank] สร้างช่องพิมพ์ไม่ได้: " .. tostring(errIn)) end
-
     task.delay(1.5, function() pcall(findBox) end)
-
     local okUi, errUi = pcall(function()
         farmingTab:Toggle({
             Title = "Auto ฝากเงิน ATM",
@@ -1109,6 +1074,5 @@ do
         })
     end)
     if not okUi then warn("[Bank] สร้าง UI ไม่ได้: " .. tostring(errUi)) end
-
     _G.StartDeliver, _G.StopDeliver = start, stop
 end
