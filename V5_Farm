@@ -852,7 +852,7 @@ do
         end
         return names
     end
-    local excludeDropdown = LocalTab:Dropdown({
+    CombatTab:Dropdown({
         Title = "ยกเว้นไม่ล็อคเป้า (ไฮไลท์เขียว)",
         Values = playerNames(),
         Multi = true,
