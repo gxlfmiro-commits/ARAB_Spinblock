@@ -436,6 +436,300 @@ infoTab:Button({
     end,
 })
 
+local applyWeaponBtn = applyTab:Button({
+    Title = "apply weapon :",
+    Desc = "None",
+    Locked = false,
+    Callback = function()
+    end
+})
+
+RunService.RenderStepped:Connect(function()
+    if applyWeaponBtn and applyWeaponBtn.SetDesc then
+        local char = LocalPlayer.Character
+        local tool = char and char:FindFirstChildOfClass("Tool")
+        local name = tool and tool.Name or "None"
+        applyWeaponBtn:SetDesc(name)
+    end
+end)
+
+local godGunEnabled = false
+local godGunConnection = nil
+
+applyTab:Toggle({
+    Title = "God Gun",
+    Desc = "Shotguns will be supported in the Godgun version for all guns.",
+    Value = false,
+    Flag = "GodGun",
+    Callback = function(v)
+        godGunEnabled = v
+
+        if v then
+            godGunConnection = RunService.Heartbeat:Connect(function()
+                local backpack = LocalPlayer:FindFirstChild("Backpack")
+                if not backpack then return end
+
+                for _, tool in ipairs(backpack:GetChildren()) do
+                    local config = tool:FindFirstChild("Configuration")
+                    if config then
+                        -- FullDamageDistance = 9999
+                        local fullDmg = config:FindFirstChild("FullDamageDistance")
+                        if fullDmg and fullDmg:IsA("NumberValue") then
+                            fullDmg.Value = 9999
+                        end
+
+                        -- UpKick = 0
+                        local upKick = config:FindFirstChild("UpKick")
+                        if upKick and upKick:IsA("NumberValue") then
+                            upKick.Value = 0
+                        end
+
+                        -- SideKick = 0
+                        local sideKick = config:FindFirstChild("SideKick")
+                        if sideKick and sideKick:IsA("NumberValue") then
+                            sideKick.Value = 0
+                        end
+                    end
+                end
+
+                -- ปืนที่ถืออยู่ด้วย
+                local char = LocalPlayer.Character
+                if char then
+                    local tool = char:FindFirstChildOfClass("Tool")
+                    if tool then
+                        local config = tool:FindFirstChild("Configuration")
+                        if config then
+                            local fullDmg = config:FindFirstChild("FullDamageDistance")
+                            if fullDmg and fullDmg:IsA("NumberValue") then
+                                fullDmg.Value = 9999
+                            end
+                            local upKick = config:FindFirstChild("UpKick")
+                            if upKick and upKick:IsA("NumberValue") then
+                                upKick.Value = 0
+                            end
+                            local sideKick = config:FindFirstChild("SideKick")
+                            if sideKick and sideKick:IsA("NumberValue") then
+                                sideKick.Value = 0
+                            end
+                        end
+                    end
+                end
+            end)
+            SendNotify("God Gun", "God Gun ON", "zap")
+        else
+            if godGunConnection then
+                godGunConnection:Disconnect()
+                godGunConnection = nil
+            end
+            SendNotify("God Gun", "God Gun OFF", "zap")
+        end
+    end
+})
+
+applyTab:Divider()
+applyTab:Space()
+
+local noRecoilEnabled = false
+local noRecoilConnection = nil
+
+local function setNoRecoil(tool)
+    local config = tool:FindFirstChild("Configuration")
+    if config then
+        local recoilMin = config:FindFirstChild("RecoilMin")
+        local recoilMax = config:FindFirstChild("RecoilMax")
+        local recoilDecay = config:FindFirstChild("RecoilDecay")
+
+        if recoilMin and recoilMin:IsA("NumberValue") then
+            recoilMin.Value = 0
+        end
+        if recoilMax and recoilMax:IsA("NumberValue") then
+            recoilMax.Value = 0
+        end
+        if recoilDecay and recoilDecay:IsA("NumberValue") then
+            recoilDecay.Value = 0
+        end
+    end
+end
+
+applyTab:Toggle({
+    Title = "No Recoil",
+    Desc = "Set Recoil to 0 for all weapons",
+    Value = false,
+    Flag = "NoRecoil",
+    Callback = function(v)
+        noRecoilEnabled = v
+
+        if v then
+            noRecoilConnection = RunService.Heartbeat:Connect(function()
+                local backpack = LocalPlayer:FindFirstChild("Backpack")
+                if backpack then
+                    for _, tool in ipairs(backpack:GetChildren()) do
+                        if tool:IsA("Tool") then
+                            setNoRecoil(tool)
+                        end
+                    end
+                end
+
+                local char = LocalPlayer.Character
+                if char then
+                    local tool = char:FindFirstChildOfClass("Tool")
+                    if tool then
+                        setNoRecoil(tool)
+                    end
+                end
+            end)
+            SendNotify("Weapon", "No Recoil ON", "zap")
+        else
+            if noRecoilConnection then
+                noRecoilConnection:Disconnect()
+                noRecoilConnection = nil
+            end
+            SendNotify("Weapon", "No Recoil OFF", "zap")
+        end
+    end
+})
+
+local noSpreadEnabled = false
+local noSpreadConnection = nil
+
+local function setMaxSpread(tool)
+    local config = tool:FindFirstChild("Configuration")
+    if config then
+        local maxSpread = config:FindFirstChild("MaxSpread")
+        if maxSpread and maxSpread:IsA("NumberValue") then
+            maxSpread.Value = 0
+        end
+    end
+end
+
+applyTab:Toggle({
+    Title = "No Spread",
+    Desc = "Set MaxSpread to 0 for all weapons",
+    Value = false,
+    Flag = "NoSpread",
+    Callback = function(v)
+        noSpreadEnabled = v
+
+        if v then
+            noSpreadConnection = RunService.Heartbeat:Connect(function()
+                local backpack = LocalPlayer:FindFirstChild("Backpack")
+                if backpack then
+                    for _, tool in ipairs(backpack:GetChildren()) do
+                        if tool:IsA("Tool") then
+                            setMaxSpread(tool)
+                        end
+                    end
+                end
+
+                local char = LocalPlayer.Character
+                if char then
+                    local tool = char:FindFirstChildOfClass("Tool")
+                    if tool then
+                        setMaxSpread(tool)
+                    end
+                end
+            end)
+            SendNotify("Weapon", "No Spread ON", "zap")
+        else
+            if noSpreadConnection then
+                noSpreadConnection:Disconnect()
+                noSpreadConnection = nil
+            end
+            SendNotify("Weapon", "No Spread OFF", "zap")
+        end
+    end
+})
+
+local fastFireEnabled = false
+local fastFireConnection = nil
+
+local function setFastFire(tool)
+    local config = tool:FindFirstChild("Configuration")
+    if config then
+        local shotCooldown = config:FindFirstChild("ShotCooldown")
+        if shotCooldown and shotCooldown:IsA("NumberValue") then
+            shotCooldown.Value = 0.10
+        end
+    end
+end
+
+applyTab:Toggle({
+    Title = "Automatic",
+    Desc = "Set Fast Fire for all weapons",
+    Value = false,
+    Flag = "FastFire",
+    Callback = function(v)
+        fastFireEnabled = v
+
+        if v then
+            fastFireConnection = RunService.Heartbeat:Connect(function()
+                local backpack = LocalPlayer:FindFirstChild("Backpack")
+                if backpack then
+                    for _, tool in ipairs(backpack:GetChildren()) do
+                        if tool:IsA("Tool") then
+                            setFastFire(tool)
+                        end
+                    end
+                end
+
+                local char = LocalPlayer.Character
+                if char then
+                    local tool = char:FindFirstChildOfClass("Tool")
+                    if tool then
+                        setFastFire(tool)
+                    end
+                end
+            end)
+            SendNotify("Weapon", "Fast Fire ON", "zap")
+        else
+            if fastFireConnection then
+                fastFireConnection:Disconnect()
+                fastFireConnection = nil
+            end
+            SendNotify("Weapon", "Fast Fire OFF", "zap")
+        end
+    end
+})
+
+local muzzleFlashEnabled = false
+local muzzleFlashConnection = nil
+
+applyTab:Toggle({
+    Title = "No Muzzle Flash",
+    Desc = "Remove Muzzle Flash to eliminate the weapon's effect.",
+    Value = false,
+    Flag = "MuzzleFlashDisable",
+    Callback = function(v)
+        muzzleFlashEnabled = v
+        local backpack = game:GetService("Players").LocalPlayer.Backpack
+
+        local function applyToWeapon(weapon)
+            local config = weapon:FindFirstChild("Configuration")
+            if not config then return end
+            local flash0 = config:FindFirstChild("MuzzleFlashSize0")
+            local flash1 = config:FindFirstChild("MuzzleFlashSize1")
+            if flash0 then flash0.Value = 0 end
+            if flash1 then flash1.Value = 0 end
+        end
+
+        if v then
+            for _, weapon in ipairs(backpack:GetChildren()) do
+                applyToWeapon(weapon)
+            end
+            muzzleFlashConnection = backpack.ChildAdded:Connect(function(weapon)
+                applyToWeapon(weapon)
+            end)
+            SendNotify("Weapon", "Muzzle Flash ปิดแล้ว", "zap")
+        else
+            if muzzleFlashConnection then
+                muzzleFlashConnection:Disconnect()
+                muzzleFlashConnection = nil
+            end
+            SendNotify("Weapon", "Muzzle Flash เปิดแล้ว", "zap")
+        end
+    end
+})
+
 do
     local Players = game:GetService("Players")
     local CoreGui = game:GetService("CoreGui")
