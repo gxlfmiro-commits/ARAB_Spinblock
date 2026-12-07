@@ -1037,6 +1037,456 @@ do
     _G.StartAntiAFK, _G.StopAntiAFK = startAFK, stopAFK
 end
 
+-- ESP (แยกออกจาก V4): ชื่อ / เลือด / ระยะ / โครงกระดูก / ไอเทมที่ถือ (แนวนอนใต้ระยะ)
+-- รันเดี่ยว ๆ = เปิดทันที / รันในฮับ WindUI ที่มี MiscTab หรือ FarmTab = ได้ปุ่มเปิดปิดแทน
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local CoreGui = game:GetService("CoreGui")
+local RS = game:GetService("ReplicatedStorage")
+local ContentProvider = game:GetService("ContentProvider")
+local LP = Players.LocalPlayer
+
+local UITab = MiscTab or FarmTab -- ไม่มีทั้งคู่ = nil
+
+local SHRINK = 1.5 -- ลดความกว้างแถบเลือด + ขนาดตัวอักษรชื่อ/ระยะ ลงกี่เท่า (ตัวอักษรเล็กไปก็ลดเลขนี้)
+local CFG = {
+    On = (UITab == nil), Name = true, Health = true, Distance = true, Skeleton = true, Items = true,
+    MaxDist = 2000,
+    NameSize = 10 / SHRINK,
+    DistSize = 10 / SHRINK,
+    HpTextSize = 8,
+    MinBarHeight = 18,
+    MaxBarHeight = 90,
+    BarWidth = 3 / SHRINK,
+    MaxItems = 3,
+    CardW = 14,
+    CardH = 14,
+    CardGap = 3,
+}
+
+local env = (typeof(getgenv) == "function" and getgenv()) or _G
+env.EspGen = (env.EspGen or 0) + 1
+local GEN = env.EspGen
+if env.EspGui then pcall(function() env.EspGui:Destroy() end) end
+if env.EspConn then pcall(function() env.EspConn:Disconnect() end) end
+if env.EspRemoving then pcall(function() env.EspRemoving:Disconnect() end) end
+
+local okU, ui = pcall(function() return gethui and gethui() end)
+local gui = Instance.new("ScreenGui")
+gui.Name = "EspGui"
+gui.ResetOnSpawn = false
+gui.IgnoreGuiInset = true
+gui.DisplayOrder = 900
+gui.Parent = (okU and ui) or CoreGui
+env.EspGui = gui
+
+local R15 = {
+    { "Head", "UpperTorso" }, { "UpperTorso", "LowerTorso" },
+    { "UpperTorso", "LeftUpperArm" }, { "LeftUpperArm", "LeftLowerArm" }, { "LeftLowerArm", "LeftHand" },
+    { "UpperTorso", "RightUpperArm" }, { "RightUpperArm", "RightLowerArm" }, { "RightLowerArm", "RightHand" },
+    { "LowerTorso", "LeftUpperLeg" }, { "LeftUpperLeg", "LeftLowerLeg" }, { "LeftLowerLeg", "LeftFoot" },
+    { "LowerTorso", "RightUpperLeg" }, { "RightUpperLeg", "RightLowerLeg" }, { "RightLowerLeg", "RightFoot" },
+}
+local R6 = {
+    { "Head", "Torso" }, { "Torso", "Left Arm" }, { "Torso", "Right Arm" },
+    { "Torso", "Left Leg" }, { "Torso", "Right Leg" },
+}
+
+local RARITY_COLORS = {
+    Common    = Color3.fromRGB(150, 150, 150),
+    Uncommon  = Color3.fromRGB(60, 170, 80),
+    Rare      = Color3.fromRGB(50, 110, 220),
+    Epic      = Color3.fromRGB(160, 70, 230),
+    Legendary = Color3.fromRGB(220, 150, 30),
+    Omega     = Color3.fromRGB(220, 50, 50),
+}
+local UNKNOWN_BG = Color3.fromRGB(110, 110, 110)
+
+-- ===== ฐานข้อมูลไอเทม =====
+local WeaponDB = {}
+local ImageOK = {} -- imageId -> true/false  (true = โหลดรูปสำเร็จจริง)
+local PreloadedImages = {}
+
+local function generateUniqueKey(tool)
+    if not tool or not tool:IsA("Tool") then return nil end
+    local itemId = tool:GetAttribute("ItemId") or tool:GetAttribute("Id")
+        or tool:GetAttribute("WeaponId") or tool:GetAttribute("GunId")
+    if itemId and itemId ~= "" then
+        return "ITEMID_" .. tostring(itemId)
+    end
+
+    local partsData = {}
+    for _, part in ipairs(tool:GetDescendants()) do
+        if part:IsA("SpecialMesh") and part.MeshId and part.MeshId ~= "" then
+            table.insert(partsData, "MESH_" .. part.MeshId .. "|TEX_" .. (part.TextureId or "NOTEX"))
+        elseif part:IsA("MeshPart") and part.MeshId and part.MeshId ~= "" then
+            local okT, tex = pcall(function() return part.TextureID end)
+            table.insert(partsData, "MESH_" .. part.MeshId .. "|TEX_" .. ((okT and tex) or "NOTEX"))
+        elseif part:IsA("Decal") and part.Texture and part.Texture ~= "" then
+            table.insert(partsData, "DECAL_" .. part.Texture)
+        end
+    end
+    if #partsData > 0 then
+        table.sort(partsData)
+        return "MESHKEY_" .. table.concat(partsData, ";")
+    end
+
+    local displayName = tool:GetAttribute("DisplayName") or tool.Name
+    local rarity = tool:GetAttribute("RarityName") or tool:GetAttribute("Rarity") or "Common"
+    local imageId = tool:GetAttribute("ImageId") or "NOIMAGE"
+    return "NAME_" .. displayName .. "_" .. tool.Name .. "_" .. rarity .. "_" .. imageId
+end
+
+-- แคชคีย์ต่อ tool ไม่ต้องไล่ GetDescendants ทุกเฟรม
+local keyCache = setmetatable({}, { __mode = "k" })
+local function cachedKey(tool)
+    local k = keyCache[tool]
+    if k == nil then
+        k = generateUniqueKey(tool) or false
+        keyCache[tool] = k
+    end
+    return k or nil
+end
+
+local function registerItems(folder)
+    for _, tool in ipairs(folder:GetDescendants()) do
+        if not tool:IsA("Tool") then continue end
+        local key = generateUniqueKey(tool)
+        if not key then continue end
+
+        local displayName = tool:GetAttribute("DisplayName") or tool.Name
+        local imageId = tool:GetAttribute("ImageId") or "rbxassetid://7072725737"
+        local rarity = tool:GetAttribute("RarityName") or tool:GetAttribute("Rarity") or "Common"
+
+        WeaponDB[key] = { Name = displayName, Rarity = rarity, ImageId = imageId, ToolName = tool.Name }
+
+        if imageId and imageId ~= "" and not PreloadedImages[imageId] then
+            PreloadedImages[imageId] = true
+            task.spawn(function()
+                local okP = pcall(function()
+                    ContentProvider:PreloadAsync({ imageId }, function(_, status)
+                        ImageOK[imageId] = (status == Enum.AssetFetchStatus.Success)
+                    end)
+                end)
+                if not okP and ImageOK[imageId] == nil then ImageOK[imageId] = false end
+            end)
+        end
+    end
+end
+
+pcall(function()
+    local itemsFolder = RS:WaitForChild("Items", 5)
+    if itemsFolder then registerItems(itemsFolder) end
+    local info = RS:FindFirstChild("ConsumableItemsInfo")
+    if info then registerItems(info) end
+    for _, obj in ipairs(RS:GetChildren()) do
+        if obj:IsA("Folder") and (obj.Name:find("Weapon") or obj.Name:find("Item") or obj.Name:find("Tool")) then
+            registerItems(obj)
+        end
+    end
+    registerItems(game:GetService("StarterPack"))
+end)
+
+local function getWeaponInfo(tool)
+    if not tool or not tool:IsA("Tool") then return nil end
+    local key = cachedKey(tool)
+    return key and WeaponDB[key]
+end
+
+-- เอาเฉพาะไอเทมที่รูปขึ้นจริง: ต้องรู้จักไอเทม + มี ImageId + โหลดรูปสำเร็จ
+local function getItems(char, player)
+    local out = {}
+    local function add(tool)
+        if #out >= CFG.MaxItems then return end
+        if tool.Name == "Fists" then return end
+        local info = getWeaponInfo(tool)
+        if not info or not info.ImageId or info.ImageId == "" then return end
+        if ImageOK[info.ImageId] ~= true then return end
+        out[#out + 1] = {
+            img = info.ImageId,
+            color = RARITY_COLORS[info.Rarity] or UNKNOWN_BG,
+        }
+    end
+    for _, c in ipairs(char:GetChildren()) do
+        if #out >= CFG.MaxItems then break end
+        if c:IsA("Tool") then add(c) end
+    end
+    if #out < CFG.MaxItems then
+        local backpack = player:FindFirstChildOfClass("Backpack")
+        if backpack then
+            for _, c in ipairs(backpack:GetChildren()) do
+                if #out >= CFG.MaxItems then break end
+                if c:IsA("Tool") then add(c) end
+            end
+        end
+    end
+    return out
+end
+
+-- ===== ตัวช่วยวาด =====
+local objs = {}
+
+local function label(size)
+    local t = Instance.new("TextLabel")
+    t.BackgroundTransparency = 1
+    t.Font = Enum.Font.Code
+    t.TextSize = size or 13
+    t.TextColor3 = Color3.new(1, 1, 1)
+    t.TextStrokeTransparency = 0.3
+    t.AnchorPoint = Vector2.new(0.5, 0.5)
+    t.Size = UDim2.fromOffset(160, 16)
+    t.Visible = false
+    t.Parent = gui
+    return t
+end
+
+local function frame(color)
+    local f = Instance.new("Frame")
+    f.BorderSizePixel = 0
+    f.BackgroundColor3 = color or Color3.new(1, 1, 1)
+    f.Visible = false
+    f.Active = false
+    f.Parent = gui
+    return f
+end
+
+local function itemCard()
+    local SIZE = CFG.CardW
+    local card = Instance.new("Frame")
+    card.AnchorPoint = Vector2.new(0.5, 0.5) -- กลางการ์ด เพื่อจัดแถวแนวนอนให้อยู่กึ่งกลางตัว
+    card.Size = UDim2.fromOffset(SIZE, SIZE)
+    card.BackgroundColor3 = Color3.new(1, 1, 1)
+    card.BackgroundTransparency = 0.05
+    card.BorderSizePixel = 0
+    card.Visible = false
+    card.Active = false
+    card.Parent = gui
+    Instance.new("UICorner", card).CornerRadius = UDim.new(1, 0)
+    local stroke = Instance.new("UIStroke", card)
+    stroke.Color = UNKNOWN_BG
+    stroke.Thickness = 2
+    stroke.Transparency = 0
+
+    local img = Instance.new("ImageLabel")
+    img.BackgroundTransparency = 1
+    img.AnchorPoint = Vector2.new(0.5, 0.5)
+    img.Position = UDim2.fromScale(0.5, 0.5)
+    img.Size = UDim2.new(1, -4, 1, -4)
+    img.ScaleType = Enum.ScaleType.Fit
+    img.Image = ""
+    img.Parent = card
+    Instance.new("UICorner", img).CornerRadius = UDim.new(1, 0)
+
+    return { card = card, img = img, stroke = stroke, lastImg = nil }
+end
+
+local function newObj()
+    local o = {
+        name = label(CFG.NameSize), dist = label(CFG.DistSize), hpText = label(CFG.HpTextSize),
+        hpBack = frame(Color3.new(0, 0, 0)), hpFill = frame(Color3.fromRGB(0, 255, 90)),
+        lines = {}, items = {},
+    }
+    o.hpBack.BackgroundTransparency = 0.35
+    o.hpText.Size = UDim2.fromOffset(40, 14)
+    o.hpText.TextColor3 = Color3.fromRGB(140, 255, 170)
+    for i = 1, 14 do
+        local l = frame()
+        l.AnchorPoint = Vector2.new(0.5, 0.5)
+        l.BackgroundTransparency = 0.1
+        o.lines[i] = l
+    end
+    for i = 1, CFG.MaxItems do
+        o.items[i] = itemCard()
+    end
+    return o
+end
+
+local function hide(o)
+    o.name.Visible, o.dist.Visible, o.hpText.Visible = false, false, false
+    o.hpBack.Visible, o.hpFill.Visible = false, false
+    for _, l in ipairs(o.lines) do l.Visible = false end
+    for _, it in ipairs(o.items) do it.card.Visible = false end
+end
+
+local function destroyObj(p)
+    local o = objs[p]
+    if not o then return end
+    for _, k in ipairs({ "name", "dist", "hpText", "hpBack", "hpFill" }) do pcall(function() o[k]:Destroy() end) end
+    for _, l in ipairs(o.lines) do pcall(function() l:Destroy() end) end
+    for _, it in ipairs(o.items) do pcall(function() it.card:Destroy() end) end
+    objs[p] = nil
+end
+
+local function setLine(f, a, b)
+    local v = b - a
+    local len = v.Magnitude
+    if len < 1 then f.Visible = false return end
+    f.Visible = true
+    f.Size = UDim2.fromOffset(math.ceil(len), 1)
+    f.Position = UDim2.fromOffset((a.X + b.X) / 2, (a.Y + b.Y) / 2)
+    f.Rotation = math.deg(math.atan2(v.Y, v.X))
+end
+
+-- ===== อัปเดตทุกเฟรม =====
+local function update()
+    if GEN ~= env.EspGen then return end
+    local cam = workspace.CurrentCamera
+    if not cam then return end
+
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LP then
+            local o = objs[p]
+            if not o then
+                if not CFG.On then continue end -- ESP ปิดอยู่ ยังไม่ต้องสร้างของ
+                o = newObj()
+                objs[p] = o
+            end
+            local char = p.Character
+            local hum = char and char:FindFirstChildOfClass("Humanoid")
+            local head = char and char:FindFirstChild("Head")
+            local root = char and char:FindFirstChild("HumanoidRootPart")
+
+            if CFG.On and hum and head and root and hum.Health > 0 then
+                local dist = (root.Position - cam.CFrame.Position).Magnitude
+                local rsp, on = cam:WorldToViewportPoint(root.Position)
+                if on and dist <= CFG.MaxDist then
+                    local top = cam:WorldToViewportPoint(head.Position + Vector3.new(0, 1.2, 0))
+                    local bot = cam:WorldToViewportPoint(root.Position - Vector3.new(0, 3.2, 0))
+                    local h = math.max(math.abs(bot.Y - top.Y), 12)
+                    local barH = math.clamp(h, CFG.MinBarHeight, CFG.MaxBarHeight)
+                    local w = h / 2
+                    local cx = rsp.X
+                    local topY, botY = top.Y, top.Y + h
+                    local barTopY = topY + (h - barH) / 2
+                    local barBotY = barTopY + barH
+
+                    o.name.Visible = CFG.Name
+                    if CFG.Name then
+                        o.name.Text = p.DisplayName
+                        o.name.Position = UDim2.fromOffset(cx, topY - 10)
+                    end
+
+                    o.dist.Visible = CFG.Distance
+                    if CFG.Distance then
+                        o.dist.Text = math.floor(dist) .. " studs"
+                        o.dist.Position = UDim2.fromOffset(cx, botY + 10)
+                    end
+
+                    local show = CFG.Health
+                    o.hpBack.Visible, o.hpFill.Visible, o.hpText.Visible = show, show, show
+                    local bx = cx - w / 2 - 8
+                    if show then
+                        local ratio = math.clamp(hum.Health / math.max(hum.MaxHealth, 1), 0, 1)
+                        o.hpBack.Position = UDim2.fromOffset(bx - 2, barTopY - 1)
+                        o.hpBack.Size = UDim2.fromOffset(CFG.BarWidth + 2, barH + 2)
+                        o.hpFill.AnchorPoint = Vector2.new(0, 1)
+                        o.hpFill.Position = UDim2.fromOffset(bx - 1, barBotY)
+                        o.hpFill.Size = UDim2.fromOffset(CFG.BarWidth, barH * ratio)
+                        o.hpFill.BackgroundColor3 = Color3.fromHSV(ratio * 0.33, 0.55, 1)
+                        o.hpText.Text = math.floor(ratio * 100 + 0.5) .. "%"
+                        o.hpText.TextColor3 = Color3.fromRGB(140, 255, 170)
+                        o.hpText.Position = UDim2.fromOffset(bx - 24, barTopY + barH / 2)
+                    end
+
+                    -- ไอเทม: แถวแนวนอน อยู่ใต้ตัวเลขระยะ จัดกึ่งกลางตัว
+                    if CFG.Items then
+                        local ok, items = pcall(getItems, char, p)
+                        if not ok then items = {} end
+                        local n = #items
+                        for i = 1, CFG.MaxItems do
+                            local it, data = o.items[i], items[i]
+                            if data then
+                                if it.lastImg ~= data.img then
+                                    it.img.Image = data.img
+                                    it.lastImg = data.img
+                                end
+                                it.stroke.Color = data.color
+                                local totalW = n * CFG.CardW + (n - 1) * CFG.CardGap
+                                local x = cx - totalW / 2 + CFG.CardW / 2 + (i - 1) * (CFG.CardW + CFG.CardGap)
+                                local y = botY + (CFG.Distance and 20 or 6) + CFG.CardH / 2
+                                it.card.Position = UDim2.fromOffset(x, y)
+                                it.card.Visible = true
+                            else
+                                it.card.Visible = false
+                            end
+                        end
+                    else
+                        for _, it in ipairs(o.items) do it.card.Visible = false end
+                    end
+
+                    if CFG.Skeleton then
+                        local map = char:FindFirstChild("UpperTorso") and R15 or R6
+                        for i = 1, 14 do
+                            local pair = map[i]
+                            local f = o.lines[i]
+                            if pair then
+                                local a, b = char:FindFirstChild(pair[1]), char:FindFirstChild(pair[2])
+                                if a and b then
+                                    local pa, ona = cam:WorldToViewportPoint(a.Position)
+                                    local pb, onb = cam:WorldToViewportPoint(b.Position)
+                                    if ona and onb then
+                                        setLine(f, Vector2.new(pa.X, pa.Y), Vector2.new(pb.X, pb.Y))
+                                    else
+                                        f.Visible = false
+                                    end
+                                else
+                                    f.Visible = false
+                                end
+                            else
+                                f.Visible = false
+                            end
+                        end
+                    else
+                        for _, l in ipairs(o.lines) do l.Visible = false end
+                    end
+                else
+                    hide(o)
+                end
+            else
+                hide(o)
+            end
+        end
+    end
+end
+
+env.EspConn = RunService.RenderStepped:Connect(function()
+    local ok, err = pcall(update)
+    if not ok and not env.EspWarned then
+        env.EspWarned = true
+        warn("[ESP] error: " .. tostring(err))
+    end
+end)
+env.EspRemoving = Players.PlayerRemoving:Connect(destroyObj)
+
+env.EspStop = function()
+    CFG.On = false
+    pcall(function() env.EspConn:Disconnect() end)
+    pcall(function() env.EspRemoving:Disconnect() end)
+    pcall(function() gui:Destroy() end)
+    env.EspStop = nil
+end
+_G.EspConfig = CFG -- ปรับค่าตอนรันได้ เช่น _G.EspConfig.Skeleton = false
+
+-- ===== ปุ่มเปิดปิด (เมื่อรันในฮับ WindUI) =====
+if UITab then
+    EspTab:Section({ Title = "ESP :" })
+    EspTab:Toggle({ Title = "ESP", Flag = "EspOn", Value = CFG.On, Callback = function(s) CFG.On = s end })
+    EspTab:Toggle({ Title = "ESP ชื่อ", Flag = "EspName", Value = CFG.Name, Callback = function(s) CFG.Name = s end })
+    EspTab:Toggle({ Title = "ESP เลือด", Flag = "EspHealth", Value = CFG.Health, Callback = function(s) CFG.Health = s end })
+    EspTab:Toggle({ Title = "ESP ระยะ", Flag = "EspDistance", Value = CFG.Distance, Callback = function(s) CFG.Distance = s end })
+    EspTab:Toggle({ Title = "ESP โครงกระดูก", Flag = "EspSkeleton", Value = CFG.Skeleton, Callback = function(s) CFG.Skeleton = s end })
+    EspTab:Toggle({ Title = "ESP ของ (วงกลม)", Flag = "EspItems", Value = CFG.Items, Callback = function(s) CFG.Items = s end })
+    EspTab:Slider({
+        Title = "ระยะสูงสุดที่แสดง (studs)",
+        Flag = "EspMaxDist",
+        Value = { Min = 100, Max = 5000, Default = CFG.MaxDist },
+        Callback = function(v) CFG.MaxDist = v end,
+    })
+else
+    print("[ESP] เปิดแล้ว (ปิดด้วย getgenv().EspStop())")
+end
+
 -- FARM 1/2: วางก่อน แล้ววาง Farm 2/2 ต่อท้ายทันที (ห้ามมีอะไรคั่น)
 do
     local Players = game:GetService("Players")
