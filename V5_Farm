@@ -436,6 +436,452 @@ infoTab:Button({
     end,
 })
 
+-- LOCK 1/2: วางก่อน แล้ววาง Lock 2/2 ต่อท้ายทันที (ห้ามมีอะไรคั่น) | วางหลังประกาศ LocalTab
+do
+    local Players = game:GetService("Players")
+    local RS = game:GetService("ReplicatedStorage")
+    local UIS = game:GetService("UserInputService")
+    local RunService = game:GetService("RunService")
+    local CoreGui = game:GetService("CoreGui")
+    local Debris = game:GetService("Debris")
+    local LP = Players.LocalPlayer
+    local caps = {
+        hookmetamethod = hookmetamethod, newcclosure = newcclosure,
+        checkcaller = checkcaller, getnamecallmethod = getnamecallmethod,
+        setnamecallmethod = setnamecallmethod,
+    }
+    for name, fn in pairs(caps) do
+        if typeof(fn) ~= "function" then
+            warn("[Aim] executor ไม่รองรับ " .. name)
+            return
+        end
+    end
+    local Remote = RS:WaitForChild("SpawnAnacondaAction", 10)
+    if not Remote then
+        warn("[Aim] ไม่เจอ SpawnAnacondaAction ในแมพนี้")
+        return
+    end
+    local CFG = {
+        On = true,
+        ShowFOV = true,
+        FOV = 250,
+        LockRange = 500,     -- studs: ไกลกว่านี้ไม่ล็อค
+        HitPercent = 100,    -- 100=หัว, 80≈คอ, 50=ตัว (คำนวณสอดแทรกระหว่างหัวกับ root)
+        WallCheck = true,
+        MinHealthSkip = 0,   -- เลือดเท่านี้หรือต่ำกว่า = ไม่ล็อค
+        Jitter = 0.2,
+        PickInterval = 0.01,
+        Stale = 0.1,
+        Lead = true,
+        PredictionFactor = 0.06,
+        CarMultiplier = 1.2,
+        PredictY = false,
+        MinSpeed = 2,
+        MaxLead = 8,
+        TracerEnabled = true,
+        TracerLife = 1,
+        TracerRainbowAt = 0.4,
+    }
+    local Excluded = {} -- [playerName] = true
+    local env = (typeof(getgenv) == "function" and getgenv()) or _G
+    env.AimGen = (env.AimGen or 0) + 1
+    local GEN = env.AimGen
+    local function alive() return env.AimGen == GEN end
+    if env.AimGui then pcall(function() env.AimGui:Destroy() end) end
+    if env.AimConns then
+        for _, c in ipairs(env.AimConns) do pcall(function() c:Disconnect() end) end
+    end
+    local conns = {}
+    env.AimConns = conns
+    local highlights = {}
+    local function applyHighlight(p)
+        local char = p.Character
+        if not char then return end
+        if highlights[p] and highlights[p].Parent then return end
+        local h = Instance.new("Highlight")
+        h.FillColor = Color3.fromRGB(0, 255, 0)
+        h.OutlineColor = Color3.fromRGB(0, 255, 0)
+        h.FillTransparency = 0.6
+        h.Adornee = char
+        h.Parent = char
+        highlights[p] = h
+    end
+    local function clearHighlight(p)
+        if highlights[p] then
+            pcall(function() highlights[p]:Destroy() end)
+            highlights[p] = nil
+        end
+    end
+    local function refreshHighlights()
+        for _, p in ipairs(Players:GetPlayers()) do
+            if Excluded[p.Name] then applyHighlight(p) else clearHighlight(p) end
+        end
+    end
+    conns[#conns + 1] = Players.PlayerAdded:Connect(function(p)
+        p.CharacterAdded:Connect(function()
+            if Excluded[p.Name] then task.wait(0.5) applyHighlight(p) end
+        end)
+    end)
+    for _, p in ipairs(Players:GetPlayers()) do
+        conns[#conns + 1] = p.CharacterAdded:Connect(function()
+            if Excluded[p.Name] then task.wait(0.5) applyHighlight(p) end
+        end)
+    end
+    local targets = {}
+    local function rescan()
+        local list = {}
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= LP and not Excluded[p.Name] then
+                local m = p.Character
+                local h = m and m:FindFirstChildOfClass("Humanoid")
+                local head = m and m:FindFirstChild("Head")
+                local root = m and m:FindFirstChild("HumanoidRootPart")
+                if h and h.Health > CFG.MinHealthSkip and head and head:IsA("BasePart") and root then
+                    list[#list + 1] = { hum = h, head = head, root = root }
+                end
+            end
+        end
+        targets = list
+    end
+    task.spawn(function()
+        while alive() do
+            pcall(rescan)
+            task.wait(1.5)
+        end
+    end)
+    local function aimSpotOf(t)
+        local pct = math.clamp(CFG.HitPercent, 50, 100)
+        local a = (pct - 50) / 50 -- 0 ที่ตัว, 1 ที่หัว
+        return t.root.Position:Lerp(t.head.Position, a)
+    end
+    local function findVehiclePart(model, root)
+        local hum = model:FindFirstChildOfClass("Humanoid")
+        local seat = hum and hum.SeatPart
+        if seat then return seat end
+        local weld = root:FindFirstChildWhichIsA("Weld") or root:FindFirstChildWhichIsA("WeldConstraint")
+        local part = weld and weld.Part0
+        if part and not part:IsDescendantOf(model) then return part end
+        return nil
+    end
+    local function predictPosition(basePos, root)
+        if not (root and CFG.Lead) then return basePos end
+        local model = root.Parent
+        local velocity = root.AssemblyLinearVelocity
+        local factor = CFG.PredictionFactor
+        local seat = model and findVehiclePart(model, root)
+        if seat then
+            velocity = seat.AssemblyLinearVelocity
+            factor = factor * CFG.CarMultiplier
+        end
+        if not CFG.PredictY then
+            velocity = Vector3.new(velocity.X, 0, velocity.Z)
+        end
+        if velocity.Magnitude < CFG.MinSpeed then return basePos end
+        local offset = velocity * factor
+        if offset.Magnitude > CFG.MaxLead then offset = offset.Unit * CFG.MaxLead end
+        return basePos + offset
+    end
+    local rp = RaycastParams.new()
+    rp.FilterType = Enum.RaycastFilterType.Exclude
+    pcall(function() rp.RespectCanCollide = true end)
+    local function visible(cam, pos, excludeModel)
+        local o = cam.CFrame.Position
+        local hit = workspace:Raycast(o, pos - o, rp)
+        return not hit or hit.Instance:IsDescendantOf(excludeModel)
+    end
+    local function pick()
+        local cam = workspace.CurrentCamera
+        if not cam then return nil end
+        local filter = { cam }
+        if LP.Character then filter[#filter + 1] = LP.Character end
+        rp.FilterDescendantsInstances = filter
+        local vp = cam.ViewportSize
+        local c = Vector2.new(vp.X / 2, vp.Y / 2)
+        local myPos = LP.Character and LP.Character.PrimaryPart and LP.Character.PrimaryPart.Position
+        local best, bestD = nil, math.huge
+        for _, t in ipairs(targets) do
+            if t.head.Parent and t.hum.Health > CFG.MinHealthSkip
+                and t.hum:GetState() ~= Enum.HumanoidStateType.Dead then
+                local spot = aimSpotOf(t)
+                if myPos and (spot - myPos).Magnitude > CFG.LockRange then
+                    continue
+                end
+                local sp, on = cam:WorldToViewportPoint(spot)
+                if on then
+                    local d = (Vector2.new(sp.X, sp.Y) - c).Magnitude
+                    if d < CFG.FOV and d < bestD then
+                        if (not CFG.WallCheck) or visible(cam, spot, t.head.Parent) then
+                            best, bestD = t, d
+                        end
+                    end
+                end
+            end
+        end
+        return best
+    end
+    local cache = { target = nil, t = 0 }
+    local function spawnTracer(aimPos)
+        local char = LP.Character
+        local head = char and char:FindFirstChild("Head")
+        if not head then return end
+        local ok, err = pcall(function()
+            local distance = (aimPos - head.Position).Magnitude
+            if distance < 0.01 then return end
+            local beam = Instance.new("Part")
+            beam.Anchored = true
+            beam.CanCollide = false
+            beam.CanQuery = false
+            beam.Material = Enum.Material.Neon
+            beam.Size = Vector3.new(0.05, 0.05, distance)
+            beam.CFrame = CFrame.new(head.Position, aimPos) * CFrame.new(0, 0, -distance / 2)
+            beam.Color = Color3.new(1, 1, 1)
+            beam.Parent = workspace
+            Debris:AddItem(beam, CFG.TracerLife)
+            task.delay(CFG.TracerRainbowAt, function()
+                if beam and beam.Parent then beam.Color = Color3.fromHSV(math.random(), 1, 1) end
+            end)
+        end)
+        if not ok then warn("[Aim] tracer error: " .. tostring(err)) end
+    end
+
+-- LOCK 2/2: วางต่อจาก Lock 1/2 ทันที
+    local function rewrite(a)
+        if a[2] ~= "shoot" or typeof(a[4]) ~= "Vector3" then return false end
+        local tgt = cache.target
+        if not (tgt and tgt.head.Parent and os.clock() - cache.t < CFG.Stale) then return false end
+        if tgt.hum.Health <= CFG.MinHealthSkip then return false end
+        local spot = aimSpotOf(tgt)
+        local predicted = predictPosition(spot, tgt.root)
+        local j = CFG.Jitter
+        local aimPos = predicted + Vector3.new(
+            (math.random() - 0.5) * 2 * j, (math.random() - 0.5) * 2 * j, (math.random() - 0.5) * 2 * j)
+        a[4] = aimPos
+        a[8] = { tgt.head }
+        if CFG.TracerEnabled then spawnTracer(aimPos) end
+        return true
+    end
+    local old
+    local okHook, errHook = pcall(function()
+        old = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
+            if self == Remote and CFG.On and alive() and not checkcaller()
+                and getnamecallmethod() == "FireServer" then
+                local a = table.pack(...)
+                local ok, changed = pcall(rewrite, a)
+                if ok and changed then
+                    setnamecallmethod("FireServer")
+                    return old(self, table.unpack(a, 1, a.n))
+                end
+            end
+            return old(self, ...)
+        end))
+    end)
+    if not okHook then
+        warn("[Aim] ติดตั้ง hook ไม่ได้: " .. tostring(errHook))
+        return
+    end
+    local okU, ui = pcall(function() return gethui and gethui() end)
+    local gui = Instance.new("ScreenGui")
+    gui.Name = "AimGui"
+    gui.ResetOnSpawn = false
+    gui.IgnoreGuiInset = true
+    gui.DisplayOrder = 999
+    gui.Parent = (okU and ui) or CoreGui
+    env.AimGui = gui
+    local ring = Instance.new("Frame")
+    ring.AnchorPoint = Vector2.new(0.5, 0.5)
+    ring.Position = UDim2.fromScale(0.5, 0.5)
+    ring.Size = UDim2.fromOffset(CFG.FOV * 2, CFG.FOV * 2)
+    ring.BackgroundTransparency = 1
+    ring.Active = false
+    ring.Parent = gui
+    Instance.new("UICorner", ring).CornerRadius = UDim.new(1, 0)
+    local rs = Instance.new("UIStroke", ring)
+    rs.Color = Color3.new(1, 1, 1)
+    rs.Thickness = 1.5
+    rs.Transparency = 0.2
+    local STRAND = {
+        Segments = 160, PerWave = 12, Amplitude = 1.8, Twists = 4.5,
+        Speed = 8, Thickness = 1, Transparency = 0,
+    }
+    local function makeStrand(color)
+        local segs = {}
+        for i = 1, STRAND.Segments do
+            local f = Instance.new("Frame")
+            f.AnchorPoint = Vector2.new(0.5, 0.5)
+            f.BackgroundColor3 = color
+            f.BackgroundTransparency = STRAND.Transparency
+            f.BorderSizePixel = 0
+            f.Visible = false
+            f.Active = false
+            f.Parent = gui
+            segs[i] = f
+        end
+        return segs
+    end
+    local blackSegs = makeStrand(Color3.new(0, 0, 0))
+    local whiteSegs = makeStrand(Color3.new(1, 1, 1))
+    local function hideStrands()
+        for i = 1, STRAND.Segments do
+            blackSegs[i].Visible = false
+            whiteSegs[i].Visible = false
+        end
+    end
+    local function drawStrands(c, e)
+        local d = e - c
+        local len = d.Magnitude
+        if len < 1 then hideStrands() return end
+        local u = d / len
+        local perp = Vector2.new(-u.Y, u.X)
+        local tm = os.clock() * STRAND.Speed
+        local cycles = STRAND.Twists
+        local N = math.clamp(math.ceil(cycles * STRAND.PerWave), 8, STRAND.Segments)
+        local function pts(phase)
+            local p = table.create(N + 1)
+            for k = 0, N do
+                local s = k / N
+                local envv = math.clamp(math.min(s, 1 - s) * len / 20, 0, 1)
+                local w = math.sin(2 * math.pi * s * cycles - tm + phase)
+                p[k + 1] = c + u * (len * s) + perp * (STRAND.Amplitude * envv * w)
+            end
+            return p
+        end
+        local pb, pw = pts(0), pts(math.pi)
+        local function place(segs, p, k, z)
+            local a, b = p[k], p[k + 1]
+            local v = b - a
+            local f = segs[k]
+            f.Visible = true
+            f.ZIndex = z
+            f.Size = UDim2.fromOffset(math.ceil(v.Magnitude) + 1, math.max(1, math.floor(STRAND.Thickness + 0.5)))
+            f.Position = UDim2.fromOffset(math.floor((a.X + b.X) / 2 + 0.5), math.floor((a.Y + b.Y) / 2 + 0.5))
+            f.Rotation = math.deg(math.atan2(v.Y, v.X))
+        end
+        for k = 1, N do
+            local s = (k - 0.5) / N
+            local blackFront = math.cos(2 * math.pi * s * cycles - tm) > 0
+            place(blackSegs, pb, k, blackFront and 2 or 1)
+            place(whiteSegs, pw, k, blackFront and 1 or 2)
+        end
+        for k = N + 1, STRAND.Segments do
+            blackSegs[k].Visible = false
+            whiteSegs[k].Visible = false
+        end
+    end
+    local acc, warned = 0, false
+    conns[#conns + 1] = RunService.RenderStepped:Connect(function(dt)
+        if not alive() then return end
+        ring.Visible = CFG.On and CFG.ShowFOV
+        ring.Size = UDim2.fromOffset(CFG.FOV * 2, CFG.FOV * 2)
+        if not CFG.On then
+            hideStrands()
+            cache.target = nil
+            return
+        end
+        acc += dt
+        if acc >= CFG.PickInterval then
+            acc = 0
+            local ok, tgt = pcall(pick)
+            if ok then
+                cache.target = tgt
+                if tgt then cache.t = os.clock() end
+            elseif not warned then
+                warned = true
+                warn("[Aim] pick error: " .. tostring(tgt))
+            end
+        end
+        local tgt = cache.target
+        local cam = workspace.CurrentCamera
+        if tgt and tgt.head.Parent and cam then
+            local spot = aimSpotOf(tgt)
+            local sp, on = cam:WorldToViewportPoint(spot)
+            if on then
+                local vp = cam.ViewportSize
+                drawStrands(Vector2.new(vp.X / 2, vp.Y / 2), Vector2.new(sp.X, sp.Y))
+                return
+            end
+        end
+        hideStrands()
+    end)
+    CombatTab:Section({ Title = "Aim Silent :" })
+    CombatTab:Toggle({
+        Title = "Aim Silent",
+        Flag = "AimOn",
+        Value = CFG.On,
+        Callback = function(s) CFG.On = s end,
+    })
+    CombatTab:Toggle({
+        Title = "Show FOV",
+        Flag = "AimShowFOV",
+        Value = CFG.ShowFOV,
+        Callback = function(s) CFG.ShowFOV = s end,
+    })
+    CombatTab:Slider({
+        Title = "ระยะล็อคเป้าหมาย (studs)",
+        Flag = "AimLockRange",
+        Value = { Min = 100, Max = 1500, Default = CFG.LockRange },
+        Callback = function(v) CFG.LockRange = v end,
+    })
+    CombatTab:Slider({
+        Title = "ตำแหน่งที่ล็อค (100=หัว 80≈คอ 50=ตัว)",
+        Flag = "AimHitPercent",
+        Value = { Min = 50, Max = 100, Default = CFG.HitPercent },
+        Callback = function(v) CFG.HitPercent = v end,
+    })
+    CombatTab:Toggle({
+        Title = "ล็อคทะลุกำแพง",
+        Flag = "AimWallCheck",
+        Value = not CFG.WallCheck,
+        Callback = function(s) CFG.WallCheck = not s end,
+    })
+    CombatTab:Slider({
+        Title = "ขนาด FOV",
+        Flag = "AimFOVSize",
+        Value = { Min = 100, Max = 2000, Default = CFG.FOV },
+        Callback = function(v) CFG.FOV = v end,
+    })
+    CombatTab:Slider({
+        Title = "เลือดต่ำกว่านี้ไม่ล็อค",
+        Flag = "AimMinHealthSkip",
+        Value = { Min = 0, Max = 30, Default = CFG.MinHealthSkip },
+        Callback = function(v) CFG.MinHealthSkip = v end,
+    })
+    local function playerNames()
+        local names = {}
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= LP then names[#names + 1] = p.Name end
+        end
+        return names
+    end
+    local excludeDropdown = LocalTab:Dropdown({
+        Title = "ยกเว้นไม่ล็อคเป้า (ไฮไลท์เขียว)",
+        Values = playerNames(),
+        Multi = true,
+        Flag = "AimExcludedPlayers",
+        Value = {},
+        Callback = function(selected)
+            table.clear(Excluded)
+            if type(selected) == "table" then
+                for _, name in pairs(selected) do Excluded[name] = true end
+            end
+            refreshHighlights()
+        end,
+    })
+    local function tryRefreshDropdown()
+        if not excludeDropdown then return end
+        local names = playerNames()
+        local ok = pcall(function() excludeDropdown:Refresh(names) end)
+        if not ok then pcall(function() excludeDropdown:SetValues(names) end) end
+    end
+    conns[#conns + 1] = Players.PlayerAdded:Connect(function() task.wait(0.5) tryRefreshDropdown() end)
+    conns[#conns + 1] = Players.PlayerRemoving:Connect(function(p)
+        Excluded[p.Name] = nil
+        clearHighlight(p)
+        task.wait(0.5)
+        tryRefreshDropdown()
+    end)
+end
+
+
 local applyWeaponBtn = applyTab:Button({
     Title = "apply weapon :",
     Desc = "None",
