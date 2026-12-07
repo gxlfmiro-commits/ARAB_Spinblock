@@ -1469,7 +1469,7 @@ end
 _G.EspConfig = CFG -- ปรับค่าตอนรันได้ เช่น _G.EspConfig.Skeleton = false
 
 -- ===== ปุ่มเปิดปิด (เมื่อรันในฮับ WindUI) =====
-if UITab then
+if EspTab then
     EspTab:Section({ Title = "ESP :" })
     EspTab:Toggle({ Title = "ESP", Flag = "EspOn", Value = CFG.On, Callback = function(s) CFG.On = s end })
     EspTab:Toggle({ Title = "ESP ชื่อ", Flag = "EspName", Value = CFG.Name, Callback = function(s) CFG.Name = s end })
