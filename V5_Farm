@@ -9,7 +9,7 @@ local LocalPlayer = Players.LocalPlayer
 
 local CONFIG = {
     ImageId = "rbxassetid://82474118010334",
-    Keys    = { "DEKHOI-LOVE-FEMBOY" },
+    Keys    = { "DEKHOI-LOVE-FEMBOY-6712" },
     Accent  = Color3.fromRGB(150, 80, 255),
     Contact = "TikTok @gxlfmhenmht",
     Toast   = "ใส่คีย์ถูกแล้วค่ะ ใช้ให้สนุกได้เลยนะ",
@@ -1495,23 +1495,6 @@ do
                 if t then CounterTable = t end
             end
         end
-    end)
-
-    -- ---------- ปุ่ม ----------
-    local okUI, err = pcall(function()
-        CheaterTab:Toggle({
-            Title = "Pickup Items",
-            Flag = "PickupEnabled",
-            Value = PickupEnabled,
-            Callback = function(state)
-                PickupEnabled = state and true or false
-                if PickupEnabled then task.spawn(ensureCounter) end -- หา counter ทันที ไม่ต้องรอ 30 วิ
-                print("🧲 Auto Pickup Items:", PickupEnabled and "ON" or "OFF")
-            end,
-        })
-    end)
-    if not okUI then warn("[Pickup] สร้าง Toggle ไม่ได้: " .. tostring(err)) end
-end
 
 do
     local RS = game:GetService("ReplicatedStorage")
