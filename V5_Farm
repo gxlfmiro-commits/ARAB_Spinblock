@@ -2124,9 +2124,9 @@ do
     end
 end
 
--- Flying Car (รถบิน) | วางหลังประกาศ CheaterTab
+-- Flying Car v2 (รถบิน) | วางหลังประกาศ CheaterTab
 -- เปิด Toggle แล้วขึ้นรถของตัวเอง จะมีจอยลากขึ้นมา: ลากไปทางไหน รถไปทางนั้นและหันหัวไปทางนั้นด้วย
--- ปุ่ม ▲▼ = ขึ้น/ลง | SPD+ / SPD- = ปรับความเร็ว | ออกจากรถแล้วจอยหายเอง
+-- สไลด์ Speed = ปรับความเร็ว | สไลด์ Height = ปรับความสูงที่ต้องการ (รถค่อยๆ ขึ้น/ลงไปหา) | ออกจากรถแล้ว GUI หายเอง
 do
     local Players = game:GetService("Players")
     local RunService = game:GetService("RunService")
@@ -2136,14 +2136,20 @@ do
     local CFG = {
         FOLDER = "Vehicles",
         OWNER_FIELD = "OwnerUserId",
-        OWN_ONLY = true,      -- true = บินได้เฉพาะรถของตัวเอง
-        SPEED = 120,          -- studs/วินาที (ปรับสดด้วยปุ่ม SPD+/SPD-)
-        SPEED_MIN = 20, SPEED_MAX = 400, SPEED_STEP = 20,
-        VSPEED = 70,          -- ความเร็วขึ้น/ลง
+        OWN_ONLY = true,           -- true = บินได้เฉพาะรถของตัวเอง
+        SPEED = 120,               -- studs/วินาที (ปรับสดด้วยสไลด์ Speed)
+        SPEED_MIN = 20, SPEED_MAX = 400, SPEED_STEP = 10,
+        VSPEED = 70,               -- ความเร็วขึ้น/ลงไปหาความสูงที่ตั้งไว้
+        H_BELOW = 20, H_ABOVE = 600, -- ช่วงสไลด์ความสูง เทียบกับความสูงตอนขึ้นรถ (studs)
         TURN_RATE = math.rad(220), -- องศา/วินาที ที่รถหันหัว
-        NOSE_OFFSET_DEG = 0,  -- ถ้าหัวรถหันผิดทิศ ลอง 90 / 180 / -90 (วัดจากทิศที่เบาะคนขับหัน)
+        NOSE_OFFSET_DEG = 0,       -- ถ้าหัวรถหันผิดทิศ ลอง 90 / 180 / -90 (วัดจากทิศที่เบาะคนขับหัน)
         DEADZONE = 0.1,
-        JOY_RADIUS = 70,
+        JOY_RADIUS = 46,           -- ขนาดจอย (รัศมี) เล็กลงจากเดิม
+        KNOB = 38,                 -- ขนาดลูกกลมในจอย
+        AUTO_ALIGN = true,         -- พยายามจัดจอยให้ตรงกับปุ่มเดินของเกมเอง
+        JOY_FROM_LEFT = 90,        -- ถ้าจัดอัตโนมัติไม่ได้: กลางจอยห่างขอบซ้ายกี่ px (ขยับซ้าย/ขวาที่นี่)
+        JOY_FROM_BOTTOM = 90,      -- ห่างขอบล่างกี่ px (ขยับขึ้น/ลงที่นี่)
+        PANEL_W = 190,             -- ความกว้างแผงสไลด์
     }
 
     local env = (typeof(getgenv) == "function" and getgenv()) or _G
@@ -2156,7 +2162,11 @@ do
 
     local enabled = false
     local joy = Vector2.zero -- x ขวา+, y ลง+ (จอ)
-    local upHeld, downHeld = false, false
+    local targetY = nil      -- ความสูงที่ตั้งจากสไลด์ (ค่า Y จริงของโลก)
+
+    local DARK = Color3.fromRGB(35, 35, 45)
+    local GREY = Color3.fromRGB(150, 150, 160)
+    local WHITE = Color3.new(1, 1, 1)
 
     local function notify(text)
         print("[FlyCar] " .. text)
@@ -2175,72 +2185,181 @@ do
     gui.Enabled = false
     gui.Parent = parent
 
+    -- จอย (สีขาว)
+    local R = CFG.JOY_RADIUS
     local base = Instance.new("Frame")
-    base.Size = UDim2.fromOffset(CFG.JOY_RADIUS * 2 + 20, CFG.JOY_RADIUS * 2 + 20)
-    base.Position = UDim2.new(1, -(CFG.JOY_RADIUS * 2 + 90), 1, -(CFG.JOY_RADIUS * 2 + 90))
-    base.BackgroundColor3 = Color3.fromRGB(20, 20, 30)
-    base.BackgroundTransparency = 0.35
+    base.AnchorPoint = Vector2.new(0.5, 0.5)
+    base.Size = UDim2.fromOffset(R * 2, R * 2)
+    base.BackgroundColor3 = WHITE
+    base.BackgroundTransparency = 0.55
     base.BorderSizePixel = 0
     base.Active = true -- กินสัมผัส ไม่ให้ไปหมุนกล้อง
     base.Parent = gui
     Instance.new("UICorner", base).CornerRadius = UDim.new(1, 0)
+    local baseStroke = Instance.new("UIStroke", base)
+    baseStroke.Color = WHITE
+    baseStroke.Thickness = 2
+    baseStroke.Transparency = 0.15
 
     local knob = Instance.new("Frame")
-    knob.Size = UDim2.fromOffset(60, 60)
+    knob.Size = UDim2.fromOffset(CFG.KNOB, CFG.KNOB)
     knob.AnchorPoint = Vector2.new(0.5, 0.5)
     knob.Position = UDim2.fromScale(0.5, 0.5)
-    knob.BackgroundColor3 = Color3.fromRGB(130, 90, 230)
+    knob.BackgroundColor3 = WHITE
+    knob.BackgroundTransparency = 0.05
     knob.BorderSizePixel = 0
     knob.Parent = base
     Instance.new("UICorner", knob).CornerRadius = UDim.new(1, 0)
+    local knobStroke = Instance.new("UIStroke", knob)
+    knobStroke.Color = GREY
+    knobStroke.Thickness = 1.5
 
-    local function makeButton(text, pos, size)
-        local b = Instance.new("TextButton")
-        b.Size = size or UDim2.fromOffset(64, 64)
-        b.Position = pos
-        b.BackgroundColor3 = Color3.fromRGB(110, 70, 200)
-        b.BackgroundTransparency = 0.15
-        b.BorderSizePixel = 0
-        b.Text = text
-        b.TextColor3 = Color3.new(1, 1, 1)
-        b.Font = Enum.Font.GothamBold
-        b.TextSize = 20
-        b.AutoButtonColor = true
-        b.Parent = gui
-        Instance.new("UICorner", b).CornerRadius = UDim.new(0, 12)
-        return b
-    end
+    -- แผงสไลด์ (สีขาว) อยู่ข้างจอย
+    local PW = CFG.PANEL_W
+    local panel = Instance.new("Frame")
+    panel.AnchorPoint = Vector2.new(0, 1)
+    panel.Size = UDim2.fromOffset(PW, 100)
+    panel.BackgroundColor3 = WHITE
+    panel.BackgroundTransparency = 0.15
+    panel.BorderSizePixel = 0
+    panel.Active = true
+    panel.Parent = gui
+    Instance.new("UICorner", panel).CornerRadius = UDim.new(0, 12)
+    local panelStroke = Instance.new("UIStroke", panel)
+    panelStroke.Color = WHITE
+    panelStroke.Thickness = 1.5
+    panelStroke.Transparency = 0.2
 
-    local btnUp = makeButton("▲", UDim2.new(0, 40, 0.5, -80))
-    local btnDown = makeButton("▼", UDim2.new(0, 40, 0.5, -4))
-    local btnSpdUp = makeButton("SPD+", UDim2.new(0, 112, 0.5, -80), UDim2.fromOffset(72, 64))
-    local btnSpdDn = makeButton("SPD-", UDim2.new(0, 112, 0.5, -4), UDim2.fromOffset(72, 64))
-    btnSpdUp.TextSize, btnSpdDn.TextSize = 15, 15
-
-    local spdLabel = Instance.new("TextLabel")
-    spdLabel.Size = UDim2.fromOffset(144, 22)
-    spdLabel.Position = UDim2.new(0, 40, 0.5, 70)
-    spdLabel.BackgroundTransparency = 1
-    spdLabel.TextColor3 = Color3.new(1, 1, 1)
-    spdLabel.Font = Enum.Font.GothamBold
-    spdLabel.TextSize = 14
-    spdLabel.Parent = gui
-    local function showSpeed() spdLabel.Text = ("Speed: %d"):format(CFG.SPEED) end
-    showSpeed()
-
-    -- ---------- อินพุตจอย (ลาก) ----------
-    local active -- input ที่กำลังลากจอย
     local function isPress(i)
         return i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1
     end
 
+    -- สไลด์ลากได้ (สีขาว/เทา) คืน { refresh, setRange }
+    local function makeSlider(title, y, minV, maxV, step, getV, setV, fmt)
+        local lab = Instance.new("TextLabel")
+        lab.BackgroundTransparency = 1
+        lab.Position = UDim2.fromOffset(12, y)
+        lab.Size = UDim2.fromOffset(PW - 24, 16)
+        lab.Font = Enum.Font.GothamBold
+        lab.TextSize = 13
+        lab.TextColor3 = DARK
+        lab.TextXAlignment = Enum.TextXAlignment.Left
+        lab.Parent = panel
+
+        local hit = Instance.new("Frame") -- พื้นที่แตะ ใหญ่กว่าเส้น จับง่ายขึ้น
+        hit.BackgroundTransparency = 1
+        hit.Position = UDim2.fromOffset(12, y + 16)
+        hit.Size = UDim2.fromOffset(PW - 24, 26)
+        hit.Active = true
+        hit.Parent = panel
+
+        local track = Instance.new("Frame")
+        track.AnchorPoint = Vector2.new(0, 0.5)
+        track.Position = UDim2.fromScale(0, 0.5)
+        track.Size = UDim2.new(1, 0, 0, 6)
+        track.BackgroundColor3 = Color3.fromRGB(215, 215, 222)
+        track.BorderSizePixel = 0
+        track.Parent = hit
+        Instance.new("UICorner", track).CornerRadius = UDim.new(1, 0)
+
+        local fill = Instance.new("Frame")
+        fill.Size = UDim2.fromScale(0, 1)
+        fill.BackgroundColor3 = GREY
+        fill.BorderSizePixel = 0
+        fill.Parent = track
+        Instance.new("UICorner", fill).CornerRadius = UDim.new(1, 0)
+
+        local k = Instance.new("Frame")
+        k.AnchorPoint = Vector2.new(0.5, 0.5)
+        k.Size = UDim2.fromOffset(18, 18)
+        k.Position = UDim2.fromScale(0, 0.5)
+        k.BackgroundColor3 = WHITE
+        k.BorderSizePixel = 0
+        k.Parent = track
+        Instance.new("UICorner", k).CornerRadius = UDim.new(1, 0)
+        local ks = Instance.new("UIStroke", k)
+        ks.Color = GREY
+        ks.Thickness = 2
+
+        local lo, hi = minV, maxV
+        local S = {}
+        function S.refresh()
+            local v = math.clamp(getV(), lo, hi)
+            local f = (hi > lo) and (v - lo) / (hi - lo) or 0
+            k.Position = UDim2.new(f, 0, 0.5, 0)
+            fill.Size = UDim2.fromScale(f, 1)
+            lab.Text = title .. ": " .. fmt(v)
+        end
+        function S.setRange(a, b) lo, hi = a, b S.refresh() end
+
+        local function setFromX(x)
+            local f = math.clamp((x - hit.AbsolutePosition.X) / math.max(hit.AbsoluteSize.X, 1), 0, 1)
+            local v = lo + f * (hi - lo)
+            v = math.floor(v / step + 0.5) * step
+            setV(math.clamp(v, lo, hi))
+            S.refresh()
+        end
+
+        local drag
+        inputConns[#inputConns + 1] = hit.InputBegan:Connect(function(i)
+            if isPress(i) and not drag then drag = i setFromX(i.Position.X) end
+        end)
+        inputConns[#inputConns + 1] = UIS.InputChanged:Connect(function(i)
+            if not drag then return end
+            local same = i == drag
+                or (drag.UserInputType == Enum.UserInputType.MouseButton1 and i.UserInputType == Enum.UserInputType.MouseMovement)
+            if same then setFromX(i.Position.X) end
+        end)
+        inputConns[#inputConns + 1] = UIS.InputEnded:Connect(function(i)
+            if drag and (i == drag or (isPress(i) and i.UserInputType == drag.UserInputType)) then drag = nil end
+        end)
+
+        S.refresh()
+        return S
+    end
+
+    local speedSlider = makeSlider("Speed", 6, CFG.SPEED_MIN, CFG.SPEED_MAX, CFG.SPEED_STEP,
+        function() return CFG.SPEED end,
+        function(v) CFG.SPEED = v end,
+        function(v) return tostring(math.floor(v)) end)
+
+    local heightSlider = makeSlider("Height", 52, 0, 100, 1,
+        function() return targetY or 0 end,
+        function(v) targetY = v end,
+        function(v) return tostring(math.floor(v)) end)
+
+    -- ---------- วางตำแหน่ง: จอยให้ตรงกับปุ่มเดินของเกม ----------
+    local function gameThumbCenter()
+        local pg = lp:FindFirstChildOfClass("PlayerGui")
+        local tg = pg and pg:FindFirstChild("TouchGui")
+        local cf = tg and tg:FindFirstChild("TouchControlFrame")
+        local tf = cf and cf:FindFirstChild("ThumbstickFrame")
+        if tf and tf:IsA("GuiObject") and tf.AbsoluteSize.X > 0 and tf.AbsoluteSize.X < 300 then
+            return tf.AbsolutePosition + tf.AbsoluteSize / 2
+        end
+        return nil
+    end
+
+    local function layout()
+        local vp = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1280, 720)
+        local cx, cy = CFG.JOY_FROM_LEFT, vp.Y - CFG.JOY_FROM_BOTTOM
+        if CFG.AUTO_ALIGN then
+            local ok, c = pcall(gameThumbCenter)
+            if ok and c then cx, cy = c.X, c.Y end
+        end
+        base.Position = UDim2.fromOffset(cx, cy)
+        panel.Position = UDim2.fromOffset(cx + R + 14, cy + R) -- ก้นแผงเสมอกับก้นจอย
+    end
+
+    -- ---------- อินพุตจอย (ลาก) ----------
+    local active -- input ที่กำลังลากจอย
+
     local function updateJoy(pos)
         local center = base.AbsolutePosition + base.AbsoluteSize / 2
         local off = Vector2.new(pos.X, pos.Y) - center
-        local r = CFG.JOY_RADIUS
-        if off.Magnitude > r then off = off.Unit * r end
+        if off.Magnitude > R then off = off.Unit * R end
         knob.Position = UDim2.new(0.5, off.X, 0.5, off.Y)
-        joy = off / r
+        joy = off / R
     end
 
     local function resetJoy()
@@ -2264,19 +2383,6 @@ do
         if active and (i == active or (isPress(i) and i.UserInputType == active.UserInputType)) then resetJoy() end
     end)
 
-    local function hold(btn, setter)
-        inputConns[#inputConns + 1] = btn.InputBegan:Connect(function(i) if isPress(i) then setter(true) end end)
-        inputConns[#inputConns + 1] = btn.InputEnded:Connect(function(i) if isPress(i) then setter(false) end end)
-    end
-    hold(btnUp, function(v) upHeld = v end)
-    hold(btnDown, function(v) downHeld = v end)
-    inputConns[#inputConns + 1] = btnSpdUp.Activated:Connect(function()
-        CFG.SPEED = math.min(CFG.SPEED + CFG.SPEED_STEP, CFG.SPEED_MAX) showSpeed()
-    end)
-    inputConns[#inputConns + 1] = btnSpdDn.Activated:Connect(function()
-        CFG.SPEED = math.max(CFG.SPEED - CFG.SPEED_STEP, CFG.SPEED_MIN) showSpeed()
-    end)
-
     -- ---------- หารถที่นั่งอยู่ ----------
     local function matchesMe(v)
         return v == lp.UserId or v == tostring(lp.UserId) or v == lp.Name
@@ -2295,11 +2401,16 @@ do
     local curSeat, curCar
     local function setUiVisible(v)
         if gui.Enabled == v then return end
+        if v then layout() end
         gui.Enabled = v
-        if not v then
-            resetJoy()
-            upHeld, downHeld = false, false
-        end
+        if not v then resetJoy() end
+    end
+
+    -- ขึ้นรถคันใหม่: ตั้งช่วงสไลด์ความสูงจากความสูงตอนนั้น
+    local function onEnterCar(car)
+        local y = car:GetPivot().Position.Y
+        targetY = y
+        heightSlider.setRange(y - CFG.H_BELOW, y + CFG.H_ABOVE)
     end
 
     -- ---------- ลูปบิน ----------
@@ -2319,6 +2430,7 @@ do
             end
             if seat ~= curSeat then
                 curSeat, curCar = seat, carOfSeat(seat)
+                if curCar then onEnterCar(curCar) end
             end
             local car = curCar
             if not (car and car.Parent) then return setUiVisible(false) end
@@ -2350,8 +2462,11 @@ do
                 end
             end
 
-            local vy = (upHeld and 1 or 0) - (downHeld and 1 or 0)
-            if vy ~= 0 then move += Vector3.new(0, vy * CFG.VSPEED * dt, 0) end
+            -- ความสูง: ค่อยๆ ขึ้น/ลงไปหาค่าที่ตั้งจากสไลด์
+            if targetY then
+                local dy = math.clamp(targetY - P.Position.Y, -CFG.VSPEED * dt, CFG.VSPEED * dt)
+                if math.abs(dy) > 1e-4 then move += Vector3.new(0, dy, 0) end
+            end
 
             -- ย้ายทั้งคัน แล้วตัดความเร็วทิ้ง (ลอยนิ่งเมื่อปล่อยจอย)
             car:PivotTo(newP + move)
@@ -2385,8 +2500,6 @@ do
         if not okUI then warn("[FlyCar] สร้าง Toggle ไม่ได้: " .. tostring(uiErr)) end
     end
 end
-
-
 
 -- FARM 1/2: วางก่อน แล้ววาง Farm 2/2 ต่อท้ายทันที (ห้ามมีอะไรคั่น)
 do
