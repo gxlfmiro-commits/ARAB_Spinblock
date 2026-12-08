@@ -1487,40 +1487,6 @@ do
     })
 end
 
-local ANIM_ID = "rbxassetid://104767795538635"
-local currentAnimTrack
-
-local function PlayAntiLook()
-    local char = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
-    local humanoid = char:WaitForChild("Humanoid")
-    local anim = Instance.new("Animation")
-    anim.AnimationId = ANIM_ID
-    currentAnimTrack = humanoid:LoadAnimation(anim)
-    currentAnimTrack.Looped = true
-    currentAnimTrack:Play()
-end
-
-local function StopAntiLook()
-    if currentAnimTrack then
-        currentAnimTrack:Stop()
-        currentAnimTrack = nil
-    end
-end
-
-CheaterTab:Toggle({
-    Title = "Anti Lock",
-    Flag = "AntiLookEnabled",
-    Value = AntiLookEnabled,
-    Callback = function(state)
-        AntiLookEnabled = state
-        if state then 
-            PlayAntiLook() 
-        else 
-            StopAntiLook() 
-        end
-    end
-})
-
 -- ===== Anti AFK (กันโดนเตะเพราะไม่ขยับนาน) =====
 do
     local Players = game:GetService("Players")
@@ -2917,48 +2883,6 @@ RunService.RenderStepped:Connect(function()
 end)
 
 ConfigTab:Section({ Title = "Config Manager" })
-
-local TeleportService = game:GetService("TeleportService")
-local HttpService = game:GetService("HttpService")
-
-local placeId = game.PlaceId
-local jobInput = ""
-local TargetPlayers = 14
-local PlaceIdForHop = game.PlaceId -- เดิมใส่เลข 88333682244532 ตรงๆ ใช้ของแมพที่อยู่จริงปลอดภัยกว่า
-
--- ห่อการสร้างปุ่มไว้ ปุ่มไหนพัง จะ warn แล้วปุ่มอื่นยังขึ้นต่อ (เมื่อก่อนพังตัวเดียวแล้วสคริปต์หยุดทั้งหมด)
-local function safeUi(name, fn)
-    local ok, err = pcall(fn)
-    if not ok then warn("[Setting] สร้าง " .. name .. " ไม่ได้: " .. tostring(err)) end
-end
-
--- ===== แถบสถานะ Ping | FPS | Players =====
-local statsButton
-safeUi("แถบสถานะ", function()
-    statsButton = ConfigTab:Button({
-        Title = "<font color=\"rgb(255,0,0)\">Ping : 0ms</font> | <font color=\"rgb(0,255,0)\">FPS : 0</font> | <font color=\"rgb(0,170,255)\">Players : 0</font>",
-        Callback = function() end,
-    })
-end)
-
-local lastTime, frameCount, fps, lastUi = tick(), 0, 0, 0
-RunService.RenderStepped:Connect(function()
-    frameCount += 1
-    local now = tick()
-    if now - lastTime >= 1 then
-        fps, frameCount, lastTime = frameCount, 0, now
-    end
-    if now - lastUi < 0.5 then return end -- อัปเดตแถบแค่ครึ่งวินาทีละครั้ง ไม่ใช่ทุกเฟรม
-    lastUi = now
-    if statsButton and statsButton.SetTitle then
-        local ping = math.floor(LocalPlayer:GetNetworkPing() * 1000)
-        statsButton:SetTitle(
-            "<font color=\"rgb(255,0,0)\">Ping : " .. ping .. "ms</font> | " ..
-            "<font color=\"rgb(0,255,0)\">FPS : " .. fps .. "</font> | " ..
-            "<font color=\"rgb(0,170,255)\">Players : " .. #Players:GetPlayers() .. "</font>"
-        )
-    end
-end)
 
 local ConfigManager = Window.ConfigManager  
 local Loaded = false  
