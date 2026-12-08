@@ -406,6 +406,7 @@ local CombatTab = MainSection:Tab({ Title = "Pvp :", Icon = "swords" })
 local applyTab = MainSection:Tab({ Title = "apply gun :", Icon = "box" })
 local CheaterTab = MainSection:Tab({ Title = "Character :", Icon = "user-pen" })
 local EspTab = MainSection:Tab({ Title = "Visual :", Icon = "scan-eye" })
+local CarTab = MainSection:Tab({ Title = "CAR :", Icon = "car" })
 local farmingTab = MainSection:Tab({ Title = "Farming :", Icon = "tractor" })
 Window:Divider()
 local ConfigTab = Window:Tab({ Title = "setting", Icon = "settings" })
@@ -1988,6 +1989,142 @@ else
     print("[ESP] เปิดแล้ว (ปิดด้วย getgenv().EspStop())")
 end
 
+-- Bring Car (ดึงรถของตัวเองมาหาตัว) | วางหลังประกาศ CheaterTab
+-- ปุ่ม: Bring Car (ดึงรถมาหาเรา) | Bring Car + Sit (ดึงรถมาแล้วนั่งที่คนขับเลย)
+do
+    local Players = game:GetService("Players")
+    local lp = Players.LocalPlayer
+
+    local CFG = {
+        FOLDER = "Vehicles", -- workspace.Vehicles (มีอ้างถึงในสคริปต์ฟาร์มของนาย)
+        OWNER_FIELD = "OwnerUserId", -- Attribute เจ้าของรถของเกมนี้
+        SIT_FIRST = false,   -- false = ดึงรถมาหาเรา (ค่าเริ่มต้น) | true = วาร์ปตัวไปนั่งรถก่อนแล้วย้ายคัน
+        LIFT = 3,            -- ยกสูงกันจมพื้น
+        FRONT = 12,          -- วางรถไว้ข้างหน้าเรากี่ studs
+        SIT_WAIT = 1.5,      -- รอนั่งติดสูงสุดกี่วิ
+    }
+
+    local busy = false
+
+    local function notify(text)
+        print("[BringCar] " .. text)
+        pcall(function() WindUI:Notify({ Title = "Bring Car", Content = text, Duration = 3 }) end)
+    end
+
+    local function folder()
+        return workspace:FindFirstChild(CFG.FOLDER)
+    end
+
+    -- ---------- เช็กว่ารถคันนี้เป็นของเรา ----------
+    local myId, myName = lp.UserId, lp.Name
+
+    local function matchesMe(v)
+        if v == lp or v == myId or v == myName then return true end
+        if type(v) == "string" and (v == tostring(myId) or v:lower() == myName:lower()) then return true end
+        return false
+    end
+
+    local function ownedByMe(model)
+        if CFG.OWNER_FIELD then
+            if matchesMe(model:GetAttribute(CFG.OWNER_FIELD)) then return true end
+            local c = model:FindFirstChild(CFG.OWNER_FIELD)
+            return c ~= nil and c:IsA("ValueBase") and matchesMe(c.Value)
+        end
+        for _, v in pairs(model:GetAttributes()) do
+            if matchesMe(v) then return true end
+        end
+        for _, c in ipairs(model:GetChildren()) do
+            if c:IsA("ValueBase") and matchesMe(c.Value) then return true end
+        end
+        return model.Name:lower():find(myName:lower(), 1, true) ~= nil
+    end
+
+    local function findMyCar()
+        local f = folder()
+        if not f then return nil, "ไม่เจอโฟลเดอร์ workspace." .. CFG.FOLDER end
+        for _, m in ipairs(f:GetChildren()) do
+            if m:IsA("Model") and ownedByMe(m) then return m end
+        end
+        return nil, "ไม่เจอรถของเรา (ต้องเรียกรถออกมาในแมพก่อน)"
+    end
+
+    local function findSeat(model)
+        return model:FindFirstChildWhichIsA("VehicleSeat", true) or model:FindFirstChildWhichIsA("Seat", true)
+    end
+
+    local function zeroVelocity(model)
+        for _, p in ipairs(model:GetDescendants()) do
+            if p:IsA("BasePart") then
+                p.AssemblyLinearVelocity = Vector3.zero
+                p.AssemblyAngularVelocity = Vector3.zero
+            end
+        end
+    end
+
+    -- ---------- นั่งที่คนขับ ----------
+    local function sitIn(seat, hum, hrp)
+        hrp.CFrame = seat.CFrame * CFrame.new(0, 2.5, 0)
+        pcall(seat.Sit, seat, hum)
+        local t0 = os.clock()
+        while hum.SeatPart ~= seat and os.clock() - t0 < CFG.SIT_WAIT do task.wait(0.05) end
+        return hum.SeatPart == seat
+    end
+
+    -- ---------- ดึงรถ (sitDriver = true: ดึงมาแล้วนั่งคนขับเลย) ----------
+    local function bringCar(sitDriver)
+        if busy then return notify("กำลังดึงอยู่ รอแป๊บ") end
+        busy = true
+        local ok, err = pcall(function()
+            local ch = lp.Character
+            local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+            local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+            if not (hrp and hum and hum.Health > 0) then return notify("ไม่มีตัวละคร") end
+
+            local car, why = findMyCar()
+            if not car then return notify(why) end
+
+            local origin = hrp.CFrame
+            local seat = findSeat(car)
+
+            if CFG.SIT_FIRST and seat and not seat.Occupant then
+                -- วาร์ปตัวไปที่เบาะ นั่ง แล้วค่อยย้ายทั้งคัน (ตัวนั่งอยู่ รถไปพร้อมกัน)
+                sitIn(seat, hum, hrp)
+            end
+
+            zeroVelocity(car)
+            if seat and hum.SeatPart == seat then
+                -- วางให้เบาะอยู่ตรงที่เรายืนเดิม คงทิศรถตามตัวเรา
+                local want = origin * CFrame.new(0, CFG.LIFT, 0)
+                car:PivotTo(want * seat.CFrame:ToObjectSpace(car:GetPivot()))
+            else
+                car:PivotTo(origin * CFrame.new(0, CFG.LIFT, -CFG.FRONT))
+            end
+            zeroVelocity(car)
+
+            if sitDriver then
+                if not seat then return notify("ไม่เจอเบาะคนขับ") end
+                if hum.SeatPart ~= seat then
+                    if seat.Occupant then return notify("มีคนนั่งที่คนขับอยู่แล้ว") end
+                    if not sitIn(seat, hum, hrp) then return notify("นั่งไม่ติด ลองกดอีกที") end
+                end
+                return notify("ดึงรถ " .. car.Name .. " แล้วนั่งคนขับแล้ว")
+            end
+            notify("ดึงรถ " .. car.Name .. " แล้ว")
+        end)
+        busy = false
+        if not ok then warn("[BringCar] error: " .. tostring(err)) end
+    end
+
+    _G.BringCar = function() bringCar(false) end
+    _G.BringCarSit = function() bringCar(true) end
+
+    if CarTab then
+        pcall(function() CarTab:Button({ Title = "🚗 Bring Car", Callback = function() bringCar(false) end }) end)
+        pcall(function() CarTab:Button({ Title = "🚗 Bring Car + Sit (นั่งคนขับ)", Callback = function() bringCar(true) end }) end)
+    end
+end
+
+
 -- FARM 1/2: วางก่อน แล้ววาง Farm 2/2 ต่อท้ายทันที (ห้ามมีอะไรคั่น)
 do
     local Players = game:GetService("Players")
@@ -2730,157 +2867,8 @@ farmingTab:Toggle({
     end,
 })
 
- 
--- ===== FPS Boost (ปุ่มกดครั้งเดียว ลบถาวร ไม่คืนค่า) =====
-do
-    local Lighting = game:GetService("Lighting")
-
-    local OPT = {
-        PLAIN_BLOCKS = true,    -- บล็อกเป็น SmoothPlastic + ลบลาย (Decal/Texture/SurfaceAppearance/TextureID)
-        NO_SHADOWS = true,      -- ปิดเงา
-        NO_FOG = true,          -- ลบหมอก
-        NO_POST = true,         -- ลบเอฟเฟกต์แสง (Bloom/Blur/SunRays/ColorCorrection/DepthOfField)
-        NO_LIGHTS = true,       -- ลบไฟ Point/Spot/Surface
-        NO_PARTICLES = true,    -- ลบ Particle/Trail/Beam/ไฟ/ควัน
-        SKIP_CHARACTERS = true, -- ไม่แตะตัวละคร
-        KEEP_WATCHING = true,   -- ของที่โหลดเข้ามาใหม่ทีหลังก็ลบให้ด้วย (ฟังตลอดจนออกเกม)
-    }
-
-    local KILL = {
-        Decal = "PLAIN_BLOCKS", Texture = "PLAIN_BLOCKS", SurfaceAppearance = "PLAIN_BLOCKS",
-        BloomEffect = "NO_POST", BlurEffect = "NO_POST", SunRaysEffect = "NO_POST",
-        ColorCorrectionEffect = "NO_POST", DepthOfFieldEffect = "NO_POST",
-        Atmosphere = "NO_FOG",
-        ParticleEmitter = "NO_PARTICLES", Trail = "NO_PARTICLES", Beam = "NO_PARTICLES",
-        Fire = "NO_PARTICLES", Smoke = "NO_PARTICLES", Sparkles = "NO_PARTICLES",
-        PointLight = "NO_LIGHTS", SpotLight = "NO_LIGHTS", SurfaceLight = "NO_LIGHTS",
-    }
-
-    local function inCharacter(inst)
-        local m = inst:FindFirstAncestorOfClass("Model")
-        return m ~= nil and m:FindFirstChildOfClass("Humanoid") ~= nil
-    end
-
-    local function apply(inst)
-        if OPT.SKIP_CHARACTERS and inCharacter(inst) then return end
-        local flag = KILL[inst.ClassName]
-        if flag then
-            if OPT[flag] then pcall(inst.Destroy, inst) end
-        elseif inst:IsA("BasePart") and not inst:IsA("Terrain") then
-            if OPT.PLAIN_BLOCKS then
-                pcall(function()
-                    inst.Material = Enum.Material.SmoothPlastic
-                    inst.Reflectance = 0
-                    if inst:IsA("MeshPart") then inst.TextureID = "" end
-                end)
-            end
-            if OPT.NO_SHADOWS then pcall(function() inst.CastShadow = false end) end
-        end
-    end
-
-    local done, watching = false, false
-
-    local function boost()
-        if done then print("[FPS] ทำไปแล้ว ถ้าอยากทำซ้ำให้รีจอยก่อน") return end
-        done = true
-
-        -- แสงรวมทั้งแมพ
-        if OPT.NO_FOG then pcall(function() Lighting.FogEnd = 9e9 Lighting.FogStart = 9e9 end) end
-        if OPT.NO_SHADOWS then pcall(function() Lighting.GlobalShadows = false end) end
-        pcall(function() settings().Rendering.QualityLevel = Enum.QualityLevel.Level01 end)
-
-        -- น้ำ
-        local terrain = workspace:FindFirstChildOfClass("Terrain")
-        if terrain and OPT.PLAIN_BLOCKS then
-            pcall(function()
-                terrain.WaterWaveSize = 0
-                terrain.WaterWaveSpeed = 0
-                terrain.WaterReflectance = 0
-                terrain.WaterTransparency = 1
-            end)
-            pcall(function() if sethiddenproperty then sethiddenproperty(terrain, "Decoration", false) end end)
-        end
-
-        -- เอฟเฟกต์ใน Lighting ลบทันที (ไม่กี่ชิ้น)
-        for _, d in ipairs(Lighting:GetDescendants()) do apply(d) end
-
-        -- ไล่ทั้งแมพเป็นช่วงๆ ไม่ให้เกมค้าง
-        task.spawn(function()
-            local n = 0
-            for _, d in ipairs(workspace:GetDescendants()) do
-                apply(d)
-                n += 1
-                if n % 1500 == 0 then task.wait() end
-            end
-            print(("[FPS] ไล่ปรับแล้ว %d ชิ้น"):format(n))
-        end)
-
-        -- ของที่โหลดเข้ามาใหม่ทีหลัง (แมพโหลดเป็นช่วง)
-        if OPT.KEEP_WATCHING and not watching then
-            watching = true
-            workspace.DescendantAdded:Connect(apply)
-            Lighting.DescendantAdded:Connect(apply)
-        end
-    end
-
-    ConfigTab:Button({
-        Title = "FPS Boost",
-        Desc = "ลบ texture ลบหมอก ลบเอฟเฟกต์แสง (ถาวรจนกว่าจะรีจอย ไม่คืนค่า)",
-        Callback = boost,
-    })
-
-    _G.FPSBoost = boost
-end
-
     
 ConfigTab:Section({ Title = "Config Manager" })
-
-local TeleportService = game:GetService("TeleportService")
-local HttpService = game:GetService("HttpService")
-
-local placeId = game.PlaceId
-local jobInput = ""
-local TargetPlayers = 14
-local PlaceIdForHop = 88333682244532
-
-
-local statsButton = ServerTab:Button({
-    Title = "<font color=\"rgb(255,0,0)\">Ping : 0ms</font> | <font color=\"rgb(0,255,0)\">FPS : 0</font> | <font color=\"rgb(0,170,255)\">Players : 0</font>",
-    Callback = function()
-        -- ไม่ต้องทำอะไรเมื่อกด
-    end
-})
-
--- ตัวแปรช่วยคำนวณ FPS
-local lastTime = tick()
-local frameCount = 0
-local fps = 0
-
-RunService.RenderStepped:Connect(function()
-    -- คำนวณ FPS
-    frameCount = frameCount + 1
-    local now = tick()
-    if now - lastTime >= 1 then
-        fps = frameCount
-        frameCount = 0
-        lastTime = now
-    end
-
-    -- ดึงค่าปิง
-    local ping = math.floor(LocalPlayer:GetNetworkPing() * 1000)
-
-    -- จำนวนผู้เล่น
-    local playerCount = #Players:GetPlayers()
-
-    -- อัปเดต Title ของปุ่ม
-    if statsButton and statsButton.SetTitle then
-        statsButton:SetTitle(
-            "<font color=\"rgb(255,0,0)\">Ping : "..ping.."ms</font> | "..
-            "<font color=\"rgb(0,255,0)\">FPS : "..fps.."</font> | "..
-            "<font color=\"rgb(0,170,255)\">Players : "..playerCount.."</font>"
-        )
-    end
-end)
 
 ConfigTab:Section({ Title = "Config Manager" })
 
