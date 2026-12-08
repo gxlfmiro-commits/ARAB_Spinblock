@@ -1343,10 +1343,8 @@ do
     end
 end
 
-
 local lp = Players.LocalPlayer
-
-local CheaterTab = CheaterTab or CheaterTab -- ไม่มีทั้งคู่ = nil
+local UITab = MiscTab or FarmTab -- ไม่มีทั้งคู่ = nil
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 
 local function note(text)
@@ -1356,30 +1354,28 @@ local function note(text)
     end
 end
 
--- ================= 1) พุ่ง (Dash Speed) =================
+-- ================= 1) พุ่ง =================
 do
     local DASH = {
-        Mult = 1.5,        -- เร็วกว่าเดิมกี่เท่า (คูณจากความเร็วเดินตอนนั้น รวมตอนกดสปรินต์)
+        Mult = 1.5,      -- เร็วกว่าเดิมกี่เท่า (คิดจาก WalkSpeed ตอนนั้น รวมตอนกดสปรินต์)
+        MAX_DELTA = 0.05, -- กันกระโดดไกลตอนเฟรมสะดุด (วินาที)
     }
     local conn
 
-    local function step()
-        local ch = lp.Character
-        local hum = ch and ch:FindFirstChildOfClass("Humanoid")
-        local root = ch and ch:FindFirstChild("HumanoidRootPart")
-        if not (hum and root) or hum.Health <= 0 then return end
-        if hum.Sit or hum.SeatPart then return end                  -- นั่งอยู่ (รวมตอนวาร์ปด้วยเก้าอี้) ไม่ยุ่ง
-        local dir = hum.MoveDirection
-        if dir.Magnitude < 0.1 then return end                      -- ไม่ได้เดิน
-        if hum.FloorMaterial == Enum.Material.Air then return end   -- อยู่กลางอากาศ/ปีน/ว่ายน้ำ ไม่ยุ่ง
-        local spd = hum.WalkSpeed * DASH.Mult
-        local v = root.AssemblyLinearVelocity
-        root.AssemblyLinearVelocity = Vector3.new(dir.X * spd, v.Y, dir.Z * spd)
-    end
-
     local function startDash()
         if conn then return end
-        conn = RunService.Heartbeat:Connect(function() pcall(step) end)
+        conn = RunService.RenderStepped:Connect(function(delta)
+            local ch = lp.Character
+            local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+            local root = ch and ch:FindFirstChild("HumanoidRootPart")
+            if not (hum and root) or hum.Health <= 0 then return end
+            if hum.Sit or hum.SeatPart then return end -- นั่งอยู่ (รวมตอนวาร์ปด้วยเก้าอี้) ไม่ยุ่ง
+            local moveDir = hum.MoveDirection
+            if moveDir.Magnitude > 0 then
+                local extra = hum.WalkSpeed * (DASH.Mult - 1) -- ความเร็วที่บวกเพิ่ม (studs/วินาที)
+                root.CFrame = root.CFrame + moveDir.Unit * extra * math.min(delta, DASH.MAX_DELTA)
+            end
+        end)
         note(("พุ่งเปิดแล้ว x%.1f"):format(DASH.Mult))
     end
 
@@ -1394,7 +1390,7 @@ do
 
     if CheaterTab then
         CheaterTab:Toggle({
-            Title = "พุ่ง (Dash Speed x1.5)",
+            Title = "พุ่ง (x1.5)",
             Desc = "เดินแล้วพุ่งเร็วกว่าเดิม 1.5 เท่า",
             Flag = "DashSpeed",
             Value = false,
@@ -1405,13 +1401,13 @@ do
     end
 end
 
--- ================= 2) นั่งเก้าอี้ Teleport =================
+-- ================= 2) นั่งเก้าอี้ Teleport (แบบปกติ ไม่ no clip) =================
 do
     local CFG = {
         SEAT_NAMES = { FunitureSeat = true, FurnitureSeat = true }, -- ชื่อเก้าอี้ที่นั่งได้
         SEAT_RESCAN = 30,   -- สแกนหาเก้าอี้ใหม่ทุกกี่วินาที
         SEAT_WAIT = 1.0,    -- รอให้นั่งเก้าอี้ติดกี่วินาที
-        SEAT_DROP = 1.0,    -- ดึงเก้าอี้มาไว้ใต้ตัวกี่ studs (ระหว่างขา)
+        SEAT_DROP = 1.0,    -- ดึงเก้าอี้มาไว้ใต้ตัวกี่ studs
         SEAT_TRIES = 6,     -- ลองเก้าอี้ได้สูงสุดกี่ตัวต่อครั้ง
         TP_HOLD = 0.15,     -- รอหลังวาร์ปก่อนเช็กว่าถึงที่หมาย
     }
@@ -1485,44 +1481,12 @@ do
         return list
     end
 
-    -- ดึงเก้าอี้มาอยู่ระหว่างขา + no clip (ตัวเก้าอี้ + ชิ้นส่วนในโมเดลของมันถ้าโมเดลไม่ใหญ่)
-    local function pullSeat(seat, hrp)
-        local saved = { cf = seat.CFrame, parts = {} }
-        saved.parts[seat] = seat.CanCollide
-        seat.CanCollide = false -- ปิดแค่ชน CanTouch ยังเปิดอยู่ เลยนั่งได้
-        local model = seat:FindFirstAncestorOfClass("Model")
-        if model then
-            local all = model:GetDescendants()
-            if #all <= 80 then -- กันโมเดลใหญ่ทั้งแมพโดนปิดชนหมด
-                for _, p in ipairs(all) do
-                    if p:IsA("BasePart") and p ~= seat then
-                        saved.parts[p] = p.CanCollide
-                        p.CanCollide = false
-                    end
-                end
-            end
-        end
+    local function trySit(seat, hum, hrp)
+        local original = seat.CFrame
+        local offset = CFrame.new(0, -(seat.Size.Y / 2 + CFG.SEAT_DROP), 0)
         seat.AssemblyLinearVelocity = Vector3.zero
         seat.AssemblyAngularVelocity = Vector3.zero
-        seat.CFrame = hrp.CFrame * CFrame.new(0, -(seat.Size.Y / 2 + CFG.SEAT_DROP), 0)
-        return saved
-    end
-
-    local function releaseSeat(seat, saved)
-        if not saved then return end
-        if seat and seat.Parent then
-            seat.AssemblyLinearVelocity = Vector3.zero
-            seat.AssemblyAngularVelocity = Vector3.zero
-            seat.CFrame = saved.cf
-        end
-        for p, cc in pairs(saved.parts) do
-            if p.Parent then p.CanCollide = cc end
-        end
-    end
-
-    local function trySit(seat, hum, hrp)
-        local saved = pullSeat(seat, hrp)
-        local offset = CFrame.new(0, -(seat.Size.Y / 2 + CFG.SEAT_DROP), 0)
+        seat.CFrame = hrp.CFrame * offset -- ดึงเก้าอี้มาไว้ใต้ตัว
         -- ระหว่างรอนั่ง ตรึงเก้าอี้ไว้ใต้ตัวทุกเฟรม
         local pin = RunService.Heartbeat:Connect(function()
             if hum.SeatPart ~= seat and seat.Parent and hrp.Parent then
@@ -1543,7 +1507,15 @@ do
             task.wait(0.05)
         end
         pin:Disconnect()
-        return seated, saved
+        return seated, original
+    end
+
+    local function returnSeat(seat, original)
+        if seat and seat.Parent and original then
+            seat.AssemblyLinearVelocity = Vector3.zero
+            seat.AssemblyAngularVelocity = Vector3.zero
+            seat.CFrame = original
+        end
     end
 
     -- pos = ตำแหน่งที่ตัวละครจะไปยืน คืน (สำเร็จไหม, เหตุผลถ้าพลาด)
@@ -1555,19 +1527,19 @@ do
         if hum.SeatPart then hum.Sit = false task.wait(0.15) end
 
         -- 1) ดึงเก้าอี้ทีละตัวมานั่ง ตัวไหนนั่งไม่ติดก็คืนที่แล้วลองตัวถัดไป
-        local seat, saved
+        local seat, original
         local tried = 0
         for _, s in ipairs(candidates(hrp)) do
             tried += 1
             if tried > CFG.SEAT_TRIES then break end
-            local ok, sv = trySit(s, hum, hrp)
+            local ok, orig = trySit(s, hum, hrp)
             if ok then
-                seat, saved = s, sv
+                seat, original = s, orig
                 seatUsedAt[s] = os.clock()
                 break
             end
             hum.Sit = false
-            releaseSeat(s, sv)
+            returnSeat(s, orig)
             seatBad[s] = os.clock() + 60
         end
         if not seat then
@@ -1594,8 +1566,8 @@ do
         hrp.Anchored = false
         hrp.AssemblyLinearVelocity = Vector3.zero
 
-        -- 4) คืนเก้าอี้ที่เดิม + คืนค่าชน
-        releaseSeat(seat, saved)
+        -- 4) คืนเก้าอี้ที่เดิม
+        returnSeat(seat, original)
 
         if not arrived then return false, "ตำแหน่งไม่เปลี่ยน (โดนดึงกลับ?)" end
         return true
@@ -1624,7 +1596,7 @@ do
         for _, loc in ipairs(LOCATIONS) do
             CheaterTab:Button({
                 Title = "วาร์ปไป" .. loc.name,
-                Desc = "นั่งเก้าอี้ → วาร์ป → ลุก (เก้าอี้ no clip)",
+                Desc = "นั่งเก้าอี้ → วาร์ป → ลุก",
                 Callback = function() goTo(loc) end,
             })
         end
@@ -3172,94 +3144,157 @@ end
     
 ConfigTab:Section({ Title = "Config Manager" })
 
-local ConfigManager = Window.ConfigManager  
-local Loaded = false  
-local AutoSaveName = "MyAutoConfig"  
-_G.LastConfigName = _G.LastConfigName or AutoSaveName  
+local Players = game:GetService("Players")
+local LocalPlayer = Players.LocalPlayer
+local RunService = game:GetService("RunService")
+local TeleportService = game:GetService("TeleportService")
+local HttpService = game:GetService("HttpService")
 
-local function SendNotify(title, content, icon)  
-    if WindUI and WindUI.Notify then  
-        pcall(function()
-            WindUI:Notify({  
-                Title = title or "Notification",  
-                Content = content or "",  
-                Duration = 2,  
-                Icon = icon or "zap"  
-            })  
-        end)
-    end  
-end  
+local placeId = game.PlaceId
+local jobInput = ""
+local TargetPlayers = 22
+local PlaceIdForHop = 104715542330896
 
--- ปุ่มบันทึก Config
-ConfigTab:Button({  
-    Title = "Save Config",  
-    Icon = "save",  
-    Callback = function()  
-        local oldCfg = ConfigManager:CreateConfig(AutoSaveName)  
-        oldCfg:Delete()  -- ลบก่อนบันทึกใหม่  
-        local c = ConfigManager:CreateConfig(AutoSaveName)  
-        c:Save()  
-        _G.LastConfigName = AutoSaveName  
-        SendNotify("Config Manager", "Config Successfully Saved", "save")  
-    end  
-})  
 
--- ปุ่มโหลด Config
-ConfigTab:Button({  
-    Title = "Load Config",  
-    Icon = "clock",  
-    Callback = function()  
-        local success, err = pcall(function()  
-            local cfg = ConfigManager:CreateConfig(AutoSaveName)  
-            cfg:Load()  
-        end)  
-        if success then  
-            _G.LastConfigName = AutoSaveName  
-            SendNotify("Config Manager", "Config Successfully Loaded", "check")  
-        else  
-            SendNotify("Config Manager", "Load Failed: " .. tostring(err), "alert")  
-        end  
-    end  
-})  
+local statsButton = ServerTab:Button({
+    Title = "<font color=\"rgb(255,0,0)\">Ping : 0ms</font> | <font color=\"rgb(0,255,0)\">FPS : 0</font> | <font color=\"rgb(0,170,255)\">Players : 0</font>",
+    Callback = function()
+        -- ไม่ต้องทำอะไรเมื่อกด
+    end
+})
 
--- ปุ่มลบ Config
-ConfigTab:Button({  
-    Title = "Delete Config",  
-    Icon = "trash",  
-    Callback = function()  
-        local success, err = pcall(function()  
-            local cfg = ConfigManager:CreateConfig(AutoSaveName)  
-            cfg:Delete()  
-        end)  
-        if success then  
-            SendNotify("Config Manager", "Config Successfully Deleted", "trash")  
-        else  
-            SendNotify("Config Manager", "Delete Failed: " .. tostring(err), "alert")  
-        end  
-    end  
-})  
+-- ตัวแปรช่วยคำนวณ FPS
+local lastTime = tick()
+local frameCount = 0
+local fps = 0
 
--- โหลดอัตโนมัติเมื่อสคริปต์เริ่ม
-task.spawn(function()  
-    while not ConfigManager or not WindUI or not WindUI.Notify do  
-        task.wait(0.5)  
-    end  
+RunService.RenderStepped:Connect(function()
+    -- คำนวณ FPS
+    frameCount = frameCount + 1
+    local now = tick()
+    if now - lastTime >= 1 then
+        fps = frameCount
+        frameCount = 0
+        lastTime = now
+    end
 
-    if Loaded then return end  
-    Loaded = true  
+    -- ดึงค่าปิง
+    local ping = math.floor(LocalPlayer:GetNetworkPing() * 1000)
 
-    SendNotify("Config Manager", "Loading Config...", "clock")  
-    task.wait(1)  
+    -- จำนวนผู้เล่น
+    local playerCount = #Players:GetPlayers()
 
-    local success, err = pcall(function()  
-        local cfg = ConfigManager:CreateConfig(AutoSaveName)  
-        cfg:Load()  
-    end)  
-
-    if success then  
-        _G.LastConfigName = AutoSaveName  
-        SendNotify("Config Manager", "Config Successfully Loaded", "check")  
-    else  
-        SendNotify("Config Manager", "Load Failed: " .. tostring(err), "alert")  
-    end  
+    -- อัปเดต Title ของปุ่ม
+    if statsButton and statsButton.SetTitle then
+        statsButton:SetTitle(
+            "<font color=\"rgb(255,0,0)\">Ping : "..ping.."ms</font> | "..
+            "<font color=\"rgb(0,255,0)\">FPS : "..fps.."</font> | "..
+            "<font color=\"rgb(0,170,255)\">Players : "..playerCount.."</font>"
+        )
+    end
 end)
+
+ServerTab:Section({Title = "💻Server state :"})
+ServerTab:Code({
+    Title = "Server Id :",
+    Code = [[ServerId : ]] .. game.JobId
+})
+
+-- ปุ่ม Copy JobId
+ServerTab:Button({
+    Title = "Copy serverId",
+    Callback = function()
+        setclipboard(game.JobId)
+        print("Copied JobId:", game.JobId)
+    end
+})
+
+-- Input ใส่ JobId
+ServerTab:Input({
+    Title = "🌐JobId :",
+    Placeholder = "ใส่ ID",
+    Callback = function(text)
+        jobInput = text
+    end
+})
+
+-- ปุ่ม Join JobId
+ServerTab:Button({
+    Title = "🎮Join JobId",
+    Callback = function()
+        if jobInput ~= "" then
+            TeleportService:TeleportToPlaceInstance(placeId, jobInput, LocalPlayer)
+        else
+            warn("ใส่ JobId ให้ถูกต้อง")
+        end
+    end
+})
+
+-- ฟังก์ชันดึงรายชื่อเซิร์ฟเวอร์
+local function GetServers(cursor)
+    local url = ("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Desc&limit=100%s"):format(
+        PlaceIdForHop,
+        cursor and ("&cursor=" .. cursor) or ""
+    )
+
+    local success, result = pcall(function()
+        return HttpService:JSONDecode(game:HttpGet(url))
+    end)
+
+    return success and result or nil
+end
+
+-- ปุ่ม Server Hop
+ServerTab:Button({
+    Title = "Server Hop",
+    Callback = function()
+        task.spawn(function()
+            print("🔍 เริ่มค้นหาเซิร์ฟคน ≤ " .. TargetPlayers .. "...")
+
+            while true do
+                local cursor = nil
+                local found = false
+
+                repeat
+                    local data = GetServers(cursor)
+                    if not data then break end
+
+                    for _, server in ipairs(data.data) do
+                        local playing = server.playing or 0
+                        if playing <= TargetPlayers and playing < server.maxPlayers then
+                            print("📌 เจอเซิร์ฟ:", server.id, " | คน:", playing)
+                            TeleportService:TeleportToPlaceInstance(PlaceIdForHop, server.id, LocalPlayer)
+                            found = true
+                            break
+                        end
+                    end
+
+                    cursor = data.nextPageCursor
+                until cursor == nil or found
+
+                task.wait(0.2)
+            end
+        end)
+    end
+})
+
+-- ฟังก์ชัน Rejoin
+local function Rejoin()
+    local jobId = game.JobId
+    local success, err = pcall(function()
+        TeleportService:TeleportToPlaceInstance(placeId, jobId, LocalPlayer)
+    end)
+
+    if not success then
+        warn("Rejoin แบบ instance เดิมล้มเหลว:", err)
+        TeleportService:Teleport(placeId, LocalPlayer)
+    end
+end
+
+-- ปุ่ม Rejoin
+ServerTab:Button({
+    Title = "Rejoin",
+    Callback = function()
+        Rejoin()
+    end
+})
