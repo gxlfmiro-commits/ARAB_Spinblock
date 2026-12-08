@@ -2124,9 +2124,10 @@ do
     end
 end
 
--- Flying Car v2 (รถบิน) | วางหลังประกาศ CheaterTab
+-- Flying Car v3 (รถบิน) | วางหลังประกาศ CheaterTab
 -- เปิด Toggle แล้วขึ้นรถของตัวเอง จะมีจอยลากขึ้นมา: ลากไปทางไหน รถไปทางนั้นและหันหัวไปทางนั้นด้วย
 -- สไลด์ Speed = ปรับความเร็ว | สไลด์ Height = ปรับความสูงที่ต้องการ (รถค่อยๆ ขึ้น/ลงไปหา) | ออกจากรถแล้ว GUI หายเอง
+-- ลากแถบ "☰ ย้าย" เพื่อย้ายจอย/แผงสไลด์ไปวางที่อื่น (จำตำแหน่งไว้) | ปุ่ม ↺ บนแผง = รีเซ็ตตำแหน่ง
 do
     local Players = game:GetService("Players")
     local RunService = game:GetService("RunService")
@@ -2159,6 +2160,23 @@ do
     for _, c in ipairs(env.FlyCarInputConns or {}) do pcall(function() c:Disconnect() end) end
     local inputConns = {}
     env.FlyCarInputConns = inputConns
+
+    -- ตำแหน่งที่ผู้ใช้ลากย้าย เก็บเป็นสัดส่วนหน้าจอ (จำข้ามการรันซ้ำ + บันทึกลงไฟล์ถ้า executor รองรับ)
+    local HttpService = game:GetService("HttpService")
+    local SAVE_FILE = "FlyCarUI.json"
+    local function loadSaved()
+        local ok, data = pcall(function()
+            if isfile and readfile and isfile(SAVE_FILE) then
+                return HttpService:JSONDecode(readfile(SAVE_FILE))
+            end
+        end)
+        return (ok and type(data) == "table") and data or nil
+    end
+    local saved = env.FlyCarPos or loadSaved() or {}
+    local function persist()
+        env.FlyCarPos = saved
+        pcall(function() if writefile then writefile(SAVE_FILE, HttpService:JSONEncode(saved)) end end)
+    end
 
     local enabled = false
     local joy = Vector2.zero -- x ขวา+, y ลง+ (จอ)
@@ -2216,9 +2234,10 @@ do
 
     -- แผงสไลด์ (สีขาว) อยู่ข้างจอย
     local PW = CFG.PANEL_W
+    local PH = 122
     local panel = Instance.new("Frame")
     panel.AnchorPoint = Vector2.new(0, 1)
-    panel.Size = UDim2.fromOffset(PW, 100)
+    panel.Size = UDim2.fromOffset(PW, PH)
     panel.BackgroundColor3 = WHITE
     panel.BackgroundTransparency = 0.15
     panel.BorderSizePixel = 0
@@ -2229,6 +2248,35 @@ do
     panelStroke.Color = WHITE
     panelStroke.Thickness = 1.5
     panelStroke.Transparency = 0.2
+
+    -- แถบจับสำหรับลากย้ายแผง + ปุ่มรีเซ็ตตำแหน่ง
+    local panelHandle = Instance.new("TextLabel")
+    panelHandle.Position = UDim2.fromOffset(4, 4)
+    panelHandle.Size = UDim2.new(1, -40, 0, 20)
+    panelHandle.BackgroundColor3 = Color3.fromRGB(232, 232, 238)
+    panelHandle.BackgroundTransparency = 0.1
+    panelHandle.BorderSizePixel = 0
+    panelHandle.Active = true
+    panelHandle.Font = Enum.Font.GothamBold
+    panelHandle.TextSize = 11
+    panelHandle.TextColor3 = GREY
+    panelHandle.Text = "☰  ย้าย"
+    panelHandle.Parent = panel
+    Instance.new("UICorner", panelHandle).CornerRadius = UDim.new(0, 8)
+
+    local resetBtn = Instance.new("TextButton")
+    resetBtn.AnchorPoint = Vector2.new(1, 0)
+    resetBtn.Position = UDim2.new(1, -4, 0, 4)
+    resetBtn.Size = UDim2.fromOffset(28, 20)
+    resetBtn.BackgroundColor3 = Color3.fromRGB(232, 232, 238)
+    resetBtn.BackgroundTransparency = 0.1
+    resetBtn.BorderSizePixel = 0
+    resetBtn.Font = Enum.Font.GothamBold
+    resetBtn.TextSize = 14
+    resetBtn.TextColor3 = DARK
+    resetBtn.Text = "↺"
+    resetBtn.Parent = panel
+    Instance.new("UICorner", resetBtn).CornerRadius = UDim.new(0, 8)
 
     local function isPress(i)
         return i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1
@@ -2318,16 +2366,15 @@ do
         return S
     end
 
-    local speedSlider = makeSlider("Speed", 6, CFG.SPEED_MIN, CFG.SPEED_MAX, CFG.SPEED_STEP,
+    local speedSlider = makeSlider("Speed", 30, CFG.SPEED_MIN, CFG.SPEED_MAX, CFG.SPEED_STEP,
         function() return CFG.SPEED end,
         function(v) CFG.SPEED = v end,
         function(v) return tostring(math.floor(v)) end)
 
-    local heightSlider = makeSlider("Height", 52, 0, 100, 1,
+    local heightSlider = makeSlider("Height", 76, 0, 100, 1,
         function() return targetY or 0 end,
         function(v) targetY = v end,
         function(v) return tostring(math.floor(v)) end)
-
     -- ---------- วางตำแหน่ง: จอยให้ตรงกับปุ่มเดินของเกม ----------
     local function gameThumbCenter()
         local pg = lp:FindFirstChildOfClass("PlayerGui")
@@ -2340,16 +2387,113 @@ do
         return nil
     end
 
+    local function viewport()
+        return workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1280, 720)
+    end
+
+    -- ตัวจับลากย้ายจอย (อยู่เหนือจอย)
+    local joyGrip = Instance.new("TextLabel")
+    joyGrip.AnchorPoint = Vector2.new(0.5, 1)
+    joyGrip.Size = UDim2.fromOffset(56, 18)
+    joyGrip.BackgroundColor3 = WHITE
+    joyGrip.BackgroundTransparency = 0.15
+    joyGrip.BorderSizePixel = 0
+    joyGrip.Active = true
+    joyGrip.Font = Enum.Font.GothamBold
+    joyGrip.TextSize = 11
+    joyGrip.TextColor3 = GREY
+    joyGrip.Text = "☰  ย้าย"
+    joyGrip.Parent = gui
+    Instance.new("UICorner", joyGrip).CornerRadius = UDim.new(0, 9)
+
+    local function placeGrip()
+        joyGrip.Position = UDim2.fromOffset(base.Position.X.Offset, base.Position.Y.Offset - R - 4)
+    end
+
     local function layout()
-        local vp = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1280, 720)
+        local vp = viewport()
         local cx, cy = CFG.JOY_FROM_LEFT, vp.Y - CFG.JOY_FROM_BOTTOM
         if CFG.AUTO_ALIGN then
             local ok, c = pcall(gameThumbCenter)
             if ok and c then cx, cy = c.X, c.Y end
         end
+        if saved.joy then cx, cy = saved.joy[1] * vp.X, saved.joy[2] * vp.Y end
+        local px, py = cx + R + 14, cy + R -- ก้นแผงเสมอกับก้นจอย (ถ้ายังไม่ได้ย้ายแผงเอง)
+        if saved.panel then px, py = saved.panel[1] * vp.X, saved.panel[2] * vp.Y end
+        cx = math.clamp(cx, R, vp.X - R)
+        cy = math.clamp(cy, R + 22, vp.Y - R)
+        px = math.clamp(px, 0, math.max(vp.X - PW, 0))
+        py = math.clamp(py, PH, vp.Y)
         base.Position = UDim2.fromOffset(cx, cy)
-        panel.Position = UDim2.fromOffset(cx + R + 14, cy + R) -- ก้นแผงเสมอกับก้นจอย
+        panel.Position = UDim2.fromOffset(px, py)
+        placeGrip()
     end
+
+    -- ลากตัวจับเพื่อย้าย: getPos/setPos เป็นพิกัดพิกเซล onDone เรียกตอนปล่อยนิ้ว
+    local function makeDraggable(handle, getPos, setPos, onDone)
+        local drag, startMouse, startPos
+        inputConns[#inputConns + 1] = handle.InputBegan:Connect(function(i)
+            if isPress(i) and not drag then
+                drag = i
+                startMouse = Vector2.new(i.Position.X, i.Position.Y)
+                startPos = getPos()
+            end
+        end)
+        inputConns[#inputConns + 1] = UIS.InputChanged:Connect(function(i)
+            if not drag then return end
+            local same = i == drag
+                or (drag.UserInputType == Enum.UserInputType.MouseButton1 and i.UserInputType == Enum.UserInputType.MouseMovement)
+            if same then
+                setPos(startPos + (Vector2.new(i.Position.X, i.Position.Y) - startMouse))
+            end
+        end)
+        inputConns[#inputConns + 1] = UIS.InputEnded:Connect(function(i)
+            if drag and (i == drag or (isPress(i) and i.UserInputType == drag.UserInputType)) then
+                drag = nil
+                onDone()
+            end
+        end)
+    end
+
+    makeDraggable(joyGrip,
+        function() return Vector2.new(base.Position.X.Offset, base.Position.Y.Offset) end,
+        function(p)
+            local vp = viewport()
+            local x = math.clamp(p.X, R, vp.X - R)
+            local y = math.clamp(p.Y, R + 22, vp.Y - R)
+            base.Position = UDim2.fromOffset(x, y)
+            if not saved.panel then -- แผงยังไม่ได้ย้ายเอง ให้เดินตามจอย
+                panel.Position = UDim2.fromOffset(math.clamp(x + R + 14, 0, math.max(vp.X - PW, 0)), math.clamp(y + R, PH, vp.Y))
+            end
+            placeGrip()
+        end,
+        function()
+            local vp = viewport()
+            saved.joy = { base.Position.X.Offset / vp.X, base.Position.Y.Offset / vp.Y }
+            persist()
+        end)
+
+    makeDraggable(panelHandle,
+        function() return Vector2.new(panel.Position.X.Offset, panel.Position.Y.Offset) end,
+        function(p)
+            local vp = viewport()
+            panel.Position = UDim2.fromOffset(
+                math.clamp(p.X, 0, math.max(vp.X - PW, 0)),
+                math.clamp(p.Y, PH, vp.Y))
+        end,
+        function()
+            local vp = viewport()
+            saved.panel = { panel.Position.X.Offset / vp.X, panel.Position.Y.Offset / vp.Y }
+            persist()
+        end)
+
+    local function resetLayout()
+        saved.joy, saved.panel = nil, nil
+        persist()
+        layout()
+    end
+    inputConns[#inputConns + 1] = resetBtn.Activated:Connect(resetLayout)
+    _G.FlyCarResetUI = resetLayout
 
     -- ---------- อินพุตจอย (ลาก) ----------
     local active -- input ที่กำลังลากจอย
