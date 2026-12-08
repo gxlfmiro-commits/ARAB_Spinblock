@@ -2883,107 +2883,164 @@ RunService.RenderStepped:Connect(function()
     end
 end)
 
-ConfigTab:Section({Title = "💻Server state :"})
-ServerTab:Code({
-    Title = "Server Id :",
-    Code = [[ServerId : ]] .. game.JobId
-})
+ConfigTab:Section({ Title = "Config Manager" })
 
--- ปุ่ม Copy JobId
-ConfigTab:Button({
-    Title = "Copy serverId",
-    Callback = function()
-        setclipboard(game.JobId)
-        print("Copied JobId:", game.JobId)
+local TeleportService = game:GetService("TeleportService")
+local HttpService = game:GetService("HttpService")
+
+local placeId = game.PlaceId
+local jobInput = ""
+local TargetPlayers = 14
+local PlaceIdForHop = game.PlaceId -- เดิมใส่เลข 88333682244532 ตรงๆ ใช้ของแมพที่อยู่จริงปลอดภัยกว่า
+
+-- ห่อการสร้างปุ่มไว้ ปุ่มไหนพัง จะ warn แล้วปุ่มอื่นยังขึ้นต่อ (เมื่อก่อนพังตัวเดียวแล้วสคริปต์หยุดทั้งหมด)
+local function safeUi(name, fn)
+    local ok, err = pcall(fn)
+    if not ok then warn("[Setting] สร้าง " .. name .. " ไม่ได้: " .. tostring(err)) end
+end
+
+-- ===== แถบสถานะ Ping | FPS | Players =====
+local statsButton
+safeUi("แถบสถานะ", function()
+    statsButton = ConfigTab:Button({
+        Title = "<font color=\"rgb(255,0,0)\">Ping : 0ms</font> | <font color=\"rgb(0,255,0)\">FPS : 0</font> | <font color=\"rgb(0,170,255)\">Players : 0</font>",
+        Callback = function() end,
+    })
+end)
+
+local lastTime, frameCount, fps, lastUi = tick(), 0, 0, 0
+RunService.RenderStepped:Connect(function()
+    frameCount += 1
+    local now = tick()
+    if now - lastTime >= 1 then
+        fps, frameCount, lastTime = frameCount, 0, now
     end
-})
-
--- Input ใส่ JobId
-ConfigTab:Input({
-    Title = "🌐JobId :",
-    Placeholder = "ใส่ ID",
-    Callback = function(text)
-        jobInput = text
+    if now - lastUi < 0.5 then return end -- อัปเดตแถบแค่ครึ่งวินาทีละครั้ง ไม่ใช่ทุกเฟรม
+    lastUi = now
+    if statsButton and statsButton.SetTitle then
+        local ping = math.floor(LocalPlayer:GetNetworkPing() * 1000)
+        statsButton:SetTitle(
+            "<font color=\"rgb(255,0,0)\">Ping : " .. ping .. "ms</font> | " ..
+            "<font color=\"rgb(0,255,0)\">FPS : " .. fps .. "</font> | " ..
+            "<font color=\"rgb(0,170,255)\">Players : " .. #Players:GetPlayers() .. "</font>"
+        )
     end
-})
+end)
 
--- ปุ่ม Join JobId
-ConfigTab:Button({
-    Title = "🎮Join JobId",
-    Callback = function()
-        if jobInput ~= "" then
-            TeleportService:TeleportToPlaceInstance(placeId, jobInput, LocalPlayer)
-        else
-            warn("ใส่ JobId ให้ถูกต้อง")
-        end
-    end
-})
+-- ===== Server state =====
+ConfigTab:Section({ Title = "💻Server state :" })
 
--- ฟังก์ชันดึงรายชื่อเซิร์ฟเวอร์
+safeUi("Server Id", function()
+    ConfigTab:Code({
+        Title = "Server Id :",
+        Code = "ServerId : " .. game.JobId,
+    })
+end)
+
+safeUi("Copy serverId", function()
+    ConfigTab:Button({
+        Title = "Copy serverId",
+        Callback = function()
+            if setclipboard then
+                setclipboard(game.JobId)
+                print("Copied JobId:", game.JobId)
+            else
+                warn("executor นี้ไม่มี setclipboard JobId:", game.JobId)
+            end
+        end,
+    })
+end)
+
+safeUi("JobId input", function()
+    ConfigTab:Input({
+        Title = "🌐JobId :",
+        Placeholder = "ใส่ ID",
+        Callback = function(text) jobInput = text end,
+    })
+end)
+
+safeUi("Join JobId", function()
+    ConfigTab:Button({
+        Title = "🎮Join JobId",
+        Callback = function()
+            if jobInput ~= "" then
+                TeleportService:TeleportToPlaceInstance(placeId, jobInput, LocalPlayer)
+            else
+                warn("ใส่ JobId ให้ถูกต้อง")
+            end
+        end,
+    })
+end)
+
+-- ===== Server Hop =====
 local function GetServers(cursor)
-    local url = ("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Desc&limit=100%s"):format(
+    -- Asc = เซิร์ฟคนน้อยก่อน (เราต้องการคน ≤ TargetPlayers เจอไวกว่า Desc มาก)
+    local url = ("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=100&excludeFullGames=true%s"):format(
         PlaceIdForHop,
         cursor and ("&cursor=" .. cursor) or ""
     )
-
     local success, result = pcall(function()
         return HttpService:JSONDecode(game:HttpGet(url))
     end)
-
     return success and result or nil
 end
 
--- ปุ่ม Server Hop
-ConfigTab:Button({
-    Title = "Server Hop",
-    Callback = function()
-        task.spawn(function()
-            print("🔍 เริ่มค้นหาเซิร์ฟคน ≤ " .. TargetPlayers .. "...")
-
-            while true do
-                local cursor = nil
-                local found = false
-
-                repeat
-                    local data = GetServers(cursor)
-                    if not data then break end
-
-                    for _, server in ipairs(data.data) do
-                        local playing = server.playing or 0
-                        if playing <= TargetPlayers and playing < server.maxPlayers then
-                            print("📌 เจอเซิร์ฟ:", server.id, " | คน:", playing)
-                            TeleportService:TeleportToPlaceInstance(PlaceIdForHop, server.id, LocalPlayer)
-                            found = true
-                            break
-                        end
-                    end
-
-                    cursor = data.nextPageCursor
-                until cursor == nil or found
-
-                task.wait(0.2)
+local hopping = false
+local function serverHop()
+    if hopping then return end
+    hopping = true
+    task.spawn(function()
+        print("🔍 เริ่มค้นหาเซิร์ฟคน ≤ " .. TargetPlayers .. "...")
+        local target, cursor, pages = nil, nil, 0
+        repeat
+            local data = GetServers(cursor)
+            if not data or not data.data then break end
+            for _, server in ipairs(data.data) do
+                local playing = server.playing or 0
+                if server.id ~= game.JobId and playing <= TargetPlayers and playing < (server.maxPlayers or 0) then
+                    target = server
+                    break
+                end
             end
-        end)
-    end
-})
+            cursor = data.nextPageCursor
+            pages += 1
+            if not target and cursor then task.wait(0.5) end -- กัน rate limit
+        until target or cursor == nil or pages >= 5
 
--- ฟังก์ชัน Rejoin
-local function Rejoin()
-    local jobId = game.JobId
-    local success, err = pcall(function()
-        TeleportService:TeleportToPlaceInstance(placeId, jobId, LocalPlayer)
+        if target then
+            print("📌 เจอเซิร์ฟ:", target.id, " | คน:", target.playing or 0)
+            local ok, err = pcall(function()
+                TeleportService:TeleportToPlaceInstance(PlaceIdForHop, target.id, LocalPlayer)
+            end)
+            if not ok then warn("วาร์ปไม่ได้:", err) end
+        else
+            warn("ไม่เจอเซิร์ฟที่คน ≤ " .. TargetPlayers .. " (หรือดึงรายชื่อไม่ได้) ลองใหม่อีกครั้ง")
+        end
+        task.wait(8) -- ถ้าวาร์ปไม่สำเร็จ ปลดล็อกให้กดใหม่ได้
+        hopping = false
     end)
+end
 
+safeUi("Server Hop", function()
+    ConfigTab:Button({ Title = "Server Hop", Callback = serverHop })
+end)
+
+-- ===== Rejoin =====
+local function Rejoin()
+    if #Players:GetPlayers() <= 1 then
+        -- อยู่คนเดียว เซิร์ฟเดิมจะปิดตอนออก เข้าเซิร์ฟใหม่ของแมพเดิมแทน
+        TeleportService:Teleport(placeId, LocalPlayer)
+        return
+    end
+    local success, err = pcall(function()
+        TeleportService:TeleportToPlaceInstance(placeId, game.JobId, LocalPlayer)
+    end)
     if not success then
         warn("Rejoin แบบ instance เดิมล้มเหลว:", err)
         TeleportService:Teleport(placeId, LocalPlayer)
     end
 end
 
--- ปุ่ม Rejoin
-ConfigTab:Button({
-    Title = "Rejoin",
-    Callback = function()
-        Rejoin()
-    end
-})
+safeUi("Rejoin", function()
+    ConfigTab:Button({ Title = "Rejoin", Callback = Rejoin })
+end)
