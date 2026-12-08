@@ -2124,6 +2124,269 @@ do
     end
 end
 
+-- Flying Car (รถบิน) | วางหลังประกาศ CheaterTab
+-- เปิด Toggle แล้วขึ้นรถของตัวเอง จะมีจอยลากขึ้นมา: ลากไปทางไหน รถไปทางนั้นและหันหัวไปทางนั้นด้วย
+-- ปุ่ม ▲▼ = ขึ้น/ลง | SPD+ / SPD- = ปรับความเร็ว | ออกจากรถแล้วจอยหายเอง
+do
+    local Players = game:GetService("Players")
+    local RunService = game:GetService("RunService")
+    local UIS = game:GetService("UserInputService")
+    local lp = Players.LocalPlayer
+
+    local CFG = {
+        FOLDER = "Vehicles",
+        OWNER_FIELD = "OwnerUserId",
+        OWN_ONLY = true,      -- true = บินได้เฉพาะรถของตัวเอง
+        SPEED = 120,          -- studs/วินาที (ปรับสดด้วยปุ่ม SPD+/SPD-)
+        SPEED_MIN = 20, SPEED_MAX = 400, SPEED_STEP = 20,
+        VSPEED = 70,          -- ความเร็วขึ้น/ลง
+        TURN_RATE = math.rad(220), -- องศา/วินาที ที่รถหันหัว
+        NOSE_OFFSET_DEG = 0,  -- ถ้าหัวรถหันผิดทิศ ลอง 90 / 180 / -90 (วัดจากทิศที่เบาะคนขับหัน)
+        DEADZONE = 0.1,
+        JOY_RADIUS = 70,
+    }
+
+    local env = (typeof(getgenv) == "function" and getgenv()) or _G
+    env.FlyCarGen = (env.FlyCarGen or 0) + 1
+    local GEN = env.FlyCarGen
+    if env.FlyCarConn then pcall(function() env.FlyCarConn:Disconnect() end) end
+    for _, c in ipairs(env.FlyCarInputConns or {}) do pcall(function() c:Disconnect() end) end
+    local inputConns = {}
+    env.FlyCarInputConns = inputConns
+
+    local enabled = false
+    local joy = Vector2.zero -- x ขวา+, y ลง+ (จอ)
+    local upHeld, downHeld = false, false
+
+    local function notify(text)
+        print("[FlyCar] " .. text)
+        pcall(function() WindUI:Notify({ Title = "Flying Car", Content = text, Duration = 3 }) end)
+    end
+
+    -- ---------- GUI ----------
+    local parent = (typeof(gethui) == "function" and gethui()) or game:GetService("CoreGui")
+    local old = parent:FindFirstChild("FlyCarGui")
+    if old then old:Destroy() end
+
+    local gui = Instance.new("ScreenGui")
+    gui.Name = "FlyCarGui"
+    gui.ResetOnSpawn = false
+    gui.IgnoreGuiInset = true -- พิกัดจอยตรงกับพิกัดสัมผัสพอดี
+    gui.Enabled = false
+    gui.Parent = parent
+
+    local base = Instance.new("Frame")
+    base.Size = UDim2.fromOffset(CFG.JOY_RADIUS * 2 + 20, CFG.JOY_RADIUS * 2 + 20)
+    base.Position = UDim2.new(1, -(CFG.JOY_RADIUS * 2 + 90), 1, -(CFG.JOY_RADIUS * 2 + 90))
+    base.BackgroundColor3 = Color3.fromRGB(20, 20, 30)
+    base.BackgroundTransparency = 0.35
+    base.BorderSizePixel = 0
+    base.Active = true -- กินสัมผัส ไม่ให้ไปหมุนกล้อง
+    base.Parent = gui
+    Instance.new("UICorner", base).CornerRadius = UDim.new(1, 0)
+
+    local knob = Instance.new("Frame")
+    knob.Size = UDim2.fromOffset(60, 60)
+    knob.AnchorPoint = Vector2.new(0.5, 0.5)
+    knob.Position = UDim2.fromScale(0.5, 0.5)
+    knob.BackgroundColor3 = Color3.fromRGB(130, 90, 230)
+    knob.BorderSizePixel = 0
+    knob.Parent = base
+    Instance.new("UICorner", knob).CornerRadius = UDim.new(1, 0)
+
+    local function makeButton(text, pos, size)
+        local b = Instance.new("TextButton")
+        b.Size = size or UDim2.fromOffset(64, 64)
+        b.Position = pos
+        b.BackgroundColor3 = Color3.fromRGB(110, 70, 200)
+        b.BackgroundTransparency = 0.15
+        b.BorderSizePixel = 0
+        b.Text = text
+        b.TextColor3 = Color3.new(1, 1, 1)
+        b.Font = Enum.Font.GothamBold
+        b.TextSize = 20
+        b.AutoButtonColor = true
+        b.Parent = gui
+        Instance.new("UICorner", b).CornerRadius = UDim.new(0, 12)
+        return b
+    end
+
+    local btnUp = makeButton("▲", UDim2.new(0, 40, 0.5, -80))
+    local btnDown = makeButton("▼", UDim2.new(0, 40, 0.5, -4))
+    local btnSpdUp = makeButton("SPD+", UDim2.new(0, 112, 0.5, -80), UDim2.fromOffset(72, 64))
+    local btnSpdDn = makeButton("SPD-", UDim2.new(0, 112, 0.5, -4), UDim2.fromOffset(72, 64))
+    btnSpdUp.TextSize, btnSpdDn.TextSize = 15, 15
+
+    local spdLabel = Instance.new("TextLabel")
+    spdLabel.Size = UDim2.fromOffset(144, 22)
+    spdLabel.Position = UDim2.new(0, 40, 0.5, 70)
+    spdLabel.BackgroundTransparency = 1
+    spdLabel.TextColor3 = Color3.new(1, 1, 1)
+    spdLabel.Font = Enum.Font.GothamBold
+    spdLabel.TextSize = 14
+    spdLabel.Parent = gui
+    local function showSpeed() spdLabel.Text = ("Speed: %d"):format(CFG.SPEED) end
+    showSpeed()
+
+    -- ---------- อินพุตจอย (ลาก) ----------
+    local active -- input ที่กำลังลากจอย
+    local function isPress(i)
+        return i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1
+    end
+
+    local function updateJoy(pos)
+        local center = base.AbsolutePosition + base.AbsoluteSize / 2
+        local off = Vector2.new(pos.X, pos.Y) - center
+        local r = CFG.JOY_RADIUS
+        if off.Magnitude > r then off = off.Unit * r end
+        knob.Position = UDim2.new(0.5, off.X, 0.5, off.Y)
+        joy = off / r
+    end
+
+    local function resetJoy()
+        active, joy = nil, Vector2.zero
+        knob.Position = UDim2.fromScale(0.5, 0.5)
+    end
+
+    inputConns[#inputConns + 1] = base.InputBegan:Connect(function(i)
+        if isPress(i) and not active then
+            active = i
+            updateJoy(i.Position)
+        end
+    end)
+    inputConns[#inputConns + 1] = UIS.InputChanged:Connect(function(i)
+        if not active then return end
+        local same = i == active
+            or (active.UserInputType == Enum.UserInputType.MouseButton1 and i.UserInputType == Enum.UserInputType.MouseMovement)
+        if same then updateJoy(i.Position) end
+    end)
+    inputConns[#inputConns + 1] = UIS.InputEnded:Connect(function(i)
+        if active and (i == active or (isPress(i) and i.UserInputType == active.UserInputType)) then resetJoy() end
+    end)
+
+    local function hold(btn, setter)
+        inputConns[#inputConns + 1] = btn.InputBegan:Connect(function(i) if isPress(i) then setter(true) end end)
+        inputConns[#inputConns + 1] = btn.InputEnded:Connect(function(i) if isPress(i) then setter(false) end end)
+    end
+    hold(btnUp, function(v) upHeld = v end)
+    hold(btnDown, function(v) downHeld = v end)
+    inputConns[#inputConns + 1] = btnSpdUp.Activated:Connect(function()
+        CFG.SPEED = math.min(CFG.SPEED + CFG.SPEED_STEP, CFG.SPEED_MAX) showSpeed()
+    end)
+    inputConns[#inputConns + 1] = btnSpdDn.Activated:Connect(function()
+        CFG.SPEED = math.max(CFG.SPEED - CFG.SPEED_STEP, CFG.SPEED_MIN) showSpeed()
+    end)
+
+    -- ---------- หารถที่นั่งอยู่ ----------
+    local function matchesMe(v)
+        return v == lp.UserId or v == tostring(lp.UserId) or v == lp.Name
+    end
+
+    local function carOfSeat(seat)
+        local folder = workspace:FindFirstChild(CFG.FOLDER)
+        if not (folder and seat) then return nil end
+        local m = seat
+        while m and m.Parent ~= folder do m = m.Parent end
+        if not (m and m:IsA("Model")) then return nil end
+        if CFG.OWN_ONLY and not matchesMe(m:GetAttribute(CFG.OWNER_FIELD)) then return nil end
+        return m
+    end
+
+    local curSeat, curCar
+    local function setUiVisible(v)
+        if gui.Enabled == v then return end
+        gui.Enabled = v
+        if not v then
+            resetJoy()
+            upHeld, downHeld = false, false
+        end
+    end
+
+    -- ---------- ลูปบิน ----------
+    local function flatten(v)
+        local f = Vector3.new(v.X, 0, v.Z)
+        return f.Magnitude > 1e-3 and f.Unit or nil
+    end
+
+    env.FlyCarConn = RunService.Heartbeat:Connect(function(dt)
+        if env.FlyCarGen ~= GEN then return end
+        local ok, err = pcall(function()
+            local hum = lp.Character and lp.Character:FindFirstChildOfClass("Humanoid")
+            local seat = hum and hum.SeatPart
+            if not (enabled and seat) then
+                curSeat, curCar = nil, nil
+                return setUiVisible(false)
+            end
+            if seat ~= curSeat then
+                curSeat, curCar = seat, carOfSeat(seat)
+            end
+            local car = curCar
+            if not (car and car.Parent) then return setUiVisible(false) end
+            setUiVisible(true)
+
+            local P = car:GetPivot()
+            local newP = P
+            local move = Vector3.zero
+            local mag = math.min(joy.Magnitude, 1)
+
+            if mag > CFG.DEADZONE then
+                local cam = workspace.CurrentCamera.CFrame
+                local fwd = flatten(cam.LookVector) or flatten(cam.UpVector) or Vector3.new(0, 0, -1)
+                local right = flatten(cam.RightVector) or Vector3.new(1, 0, 0)
+                local dir = right * joy.X + fwd * -joy.Y
+                if dir.Magnitude > 1e-3 then
+                    dir = dir.Unit
+                    move += dir * CFG.SPEED * mag * dt
+
+                    -- หันหัวรถไปทางที่ลาก (หมุนรอบแกน Y ตามอัตราที่จำกัดไว้)
+                    local nose = CFrame.Angles(0, math.rad(CFG.NOSE_OFFSET_DEG), 0):VectorToWorldSpace(seat.CFrame.LookVector)
+                    local f = flatten(nose)
+                    if f then
+                        local ang = math.atan2(f:Cross(dir).Y, f:Dot(dir))
+                        local lim = CFG.TURN_RATE * dt
+                        ang = math.clamp(ang, -lim, lim)
+                        newP = CFrame.new(P.Position) * CFrame.Angles(0, ang, 0) * (P - P.Position)
+                    end
+                end
+            end
+
+            local vy = (upHeld and 1 or 0) - (downHeld and 1 or 0)
+            if vy ~= 0 then move += Vector3.new(0, vy * CFG.VSPEED * dt, 0) end
+
+            -- ย้ายทั้งคัน แล้วตัดความเร็วทิ้ง (ลอยนิ่งเมื่อปล่อยจอย)
+            car:PivotTo(newP + move)
+            local root = seat.AssemblyRootPart or seat
+            root.AssemblyLinearVelocity = Vector3.zero
+            root.AssemblyAngularVelocity = Vector3.zero
+        end)
+        if not ok then
+            warn("[FlyCar] error: " .. tostring(err))
+            enabled = false -- พังแล้วปิดเอง ไม่ให้ error ซ้ำทุกเฟรม
+            setUiVisible(false)
+        end
+    end)
+
+    local function setEnabled(on)
+        enabled = on and true or false
+        if not enabled then setUiVisible(false) end
+        notify(enabled and "เปิดรถบิน: ขึ้นรถของตัวเองแล้วลากจอย" or "ปิดรถบิน")
+    end
+    _G.FlyCar = setEnabled
+
+    if CarTab then
+        local okUI, uiErr = pcall(function()
+            CarTab:Toggle({
+                Title = "🚗 Flying Car (รถบิน)",
+                Flag = "FlyCar",
+                Value = false,
+                Callback = setEnabled,
+            })
+        end)
+        if not okUI then warn("[FlyCar] สร้าง Toggle ไม่ได้: " .. tostring(uiErr)) end
+    end
+end
+
+
 
 -- FARM 1/2: วางก่อน แล้ววาง Farm 2/2 ต่อท้ายทันที (ห้ามมีอะไรคั่น)
 do
