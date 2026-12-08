@@ -1357,7 +1357,7 @@ end
 -- ================= 1) พุ่ง =================
 do
     local DASH = {
-        Mult = 1.3,      -- เร็วกว่าเดิมกี่เท่า (คิดจาก WalkSpeed ตอนนั้น รวมตอนกดสปรินต์)
+        Mult = 1.4,      -- เร็วกว่าเดิมกี่เท่า (คิดจาก WalkSpeed ตอนนั้น รวมตอนกดสปรินต์)
         MAX_DELTA = 0.05, -- กันกระโดดไกลตอนเฟรมสะดุด (วินาที)
     }
     local conn
@@ -1487,6 +1487,39 @@ do
     })
 end
 
+local ANIM_ID = "rbxassetid://104767795538635"
+local currentAnimTrack
+
+local function PlayAntiLook()
+    local char = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
+    local humanoid = char:WaitForChild("Humanoid")
+    local anim = Instance.new("Animation")
+    anim.AnimationId = ANIM_ID
+    currentAnimTrack = humanoid:LoadAnimation(anim)
+    currentAnimTrack.Looped = true
+    currentAnimTrack:Play()
+end
+
+local function StopAntiLook()
+    if currentAnimTrack then
+        currentAnimTrack:Stop()
+        currentAnimTrack = nil
+    end
+end
+
+CheaterTab:Toggle({
+    Title = "Anti Lock",
+    Flag = "AntiLookEnabled",
+    Value = AntiLookEnabled,
+    Callback = function(state)
+        AntiLookEnabled = state
+        if state then 
+            PlayAntiLook() 
+        else 
+            StopAntiLook() 
+        end
+    end
+})
 
 -- ===== Anti AFK (กันโดนเตะเพราะไม่ขยับนาน) =====
 do
@@ -2927,120 +2960,94 @@ RunService.RenderStepped:Connect(function()
     end
 end)
 
--- ===== Server state =====
-ConfigTab:Section({ Title = "💻Server state :" })
+local ConfigManager = Window.ConfigManager  
+local Loaded = false  
+local AutoSaveName = "MyAutoConfig"  
+_G.LastConfigName = _G.LastConfigName or AutoSaveName  
 
-safeUi("Server Id", function()
-    ConfigTab:Code({
-        Title = "Server Id :",
-        Code = "ServerId : " .. game.JobId,
-    })
-end)
+local function SendNotify(title, content, icon)  
+    if WindUI and WindUI.Notify then  
+        pcall(function()
+            WindUI:Notify({  
+                Title = title or "Notification",  
+                Content = content or "",  
+                Duration = 2,  
+                Icon = icon or "zap"  
+            })  
+        end)
+    end  
+end  
 
-safeUi("Copy serverId", function()
-    ConfigTab:Button({
-        Title = "Copy serverId",
-        Callback = function()
-            if setclipboard then
-                setclipboard(game.JobId)
-                print("Copied JobId:", game.JobId)
-            else
-                warn("executor นี้ไม่มี setclipboard JobId:", game.JobId)
-            end
-        end,
-    })
-end)
+-- ปุ่มบันทึก Config
+ConfigTab:Button({  
+    Title = "Save Config",  
+    Icon = "save",  
+    Callback = function()  
+        local oldCfg = ConfigManager:CreateConfig(AutoSaveName)  
+        oldCfg:Delete()  -- ลบก่อนบันทึกใหม่  
+        local c = ConfigManager:CreateConfig(AutoSaveName)  
+        c:Save()  
+        _G.LastConfigName = AutoSaveName  
+        SendNotify("Config Manager", "Config Successfully Saved", "save")  
+    end  
+})  
 
-safeUi("JobId input", function()
-    ConfigTab:Input({
-        Title = "🌐JobId :",
-        Placeholder = "ใส่ ID",
-        Callback = function(text) jobInput = text end,
-    })
-end)
+-- ปุ่มโหลด Config
+ConfigTab:Button({  
+    Title = "Load Config",  
+    Icon = "clock",  
+    Callback = function()  
+        local success, err = pcall(function()  
+            local cfg = ConfigManager:CreateConfig(AutoSaveName)  
+            cfg:Load()  
+        end)  
+        if success then  
+            _G.LastConfigName = AutoSaveName  
+            SendNotify("Config Manager", "Config Successfully Loaded", "check")  
+        else  
+            SendNotify("Config Manager", "Load Failed: " .. tostring(err), "alert")  
+        end  
+    end  
+})  
 
-safeUi("Join JobId", function()
-    ConfigTab:Button({
-        Title = "🎮Join JobId",
-        Callback = function()
-            if jobInput ~= "" then
-                TeleportService:TeleportToPlaceInstance(placeId, jobInput, LocalPlayer)
-            else
-                warn("ใส่ JobId ให้ถูกต้อง")
-            end
-        end,
-    })
-end)
+-- ปุ่มลบ Config
+ConfigTab:Button({  
+    Title = "Delete Config",  
+    Icon = "trash",  
+    Callback = function()  
+        local success, err = pcall(function()  
+            local cfg = ConfigManager:CreateConfig(AutoSaveName)  
+            cfg:Delete()  
+        end)  
+        if success then  
+            SendNotify("Config Manager", "Config Successfully Deleted", "trash")  
+        else  
+            SendNotify("Config Manager", "Delete Failed: " .. tostring(err), "alert")  
+        end  
+    end  
+})  
 
--- ===== Server Hop =====
-local function GetServers(cursor)
-    -- Asc = เซิร์ฟคนน้อยก่อน (เราต้องการคน ≤ TargetPlayers เจอไวกว่า Desc มาก)
-    local url = ("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=100&excludeFullGames=true%s"):format(
-        PlaceIdForHop,
-        cursor and ("&cursor=" .. cursor) or ""
-    )
-    local success, result = pcall(function()
-        return HttpService:JSONDecode(game:HttpGet(url))
-    end)
-    return success and result or nil
-end
+-- โหลดอัตโนมัติเมื่อสคริปต์เริ่ม
+task.spawn(function()  
+    while not ConfigManager or not WindUI or not WindUI.Notify do  
+        task.wait(0.5)  
+    end  
 
-local hopping = false
-local function serverHop()
-    if hopping then return end
-    hopping = true
-    task.spawn(function()
-        print("🔍 เริ่มค้นหาเซิร์ฟคน ≤ " .. TargetPlayers .. "...")
-        local target, cursor, pages = nil, nil, 0
-        repeat
-            local data = GetServers(cursor)
-            if not data or not data.data then break end
-            for _, server in ipairs(data.data) do
-                local playing = server.playing or 0
-                if server.id ~= game.JobId and playing <= TargetPlayers and playing < (server.maxPlayers or 0) then
-                    target = server
-                    break
-                end
-            end
-            cursor = data.nextPageCursor
-            pages += 1
-            if not target and cursor then task.wait(0.5) end -- กัน rate limit
-        until target or cursor == nil or pages >= 5
+    if Loaded then return end  
+    Loaded = true  
 
-        if target then
-            print("📌 เจอเซิร์ฟ:", target.id, " | คน:", target.playing or 0)
-            local ok, err = pcall(function()
-                TeleportService:TeleportToPlaceInstance(PlaceIdForHop, target.id, LocalPlayer)
-            end)
-            if not ok then warn("วาร์ปไม่ได้:", err) end
-        else
-            warn("ไม่เจอเซิร์ฟที่คน ≤ " .. TargetPlayers .. " (หรือดึงรายชื่อไม่ได้) ลองใหม่อีกครั้ง")
-        end
-        task.wait(8) -- ถ้าวาร์ปไม่สำเร็จ ปลดล็อกให้กดใหม่ได้
-        hopping = false
-    end)
-end
+    SendNotify("Config Manager", "Loading Config...", "clock")  
+    task.wait(1)  
 
-safeUi("Server Hop", function()
-    ConfigTab:Button({ Title = "Server Hop", Callback = serverHop })
-end)
+    local success, err = pcall(function()  
+        local cfg = ConfigManager:CreateConfig(AutoSaveName)  
+        cfg:Load()  
+    end)  
 
--- ===== Rejoin =====
-local function Rejoin()
-    if #Players:GetPlayers() <= 1 then
-        -- อยู่คนเดียว เซิร์ฟเดิมจะปิดตอนออก เข้าเซิร์ฟใหม่ของแมพเดิมแทน
-        TeleportService:Teleport(placeId, LocalPlayer)
-        return
-    end
-    local success, err = pcall(function()
-        TeleportService:TeleportToPlaceInstance(placeId, game.JobId, LocalPlayer)
-    end)
-    if not success then
-        warn("Rejoin แบบ instance เดิมล้มเหลว:", err)
-        TeleportService:Teleport(placeId, LocalPlayer)
-    end
-end
-
-safeUi("Rejoin", function()
-    ConfigTab:Button({ Title = "Rejoin", Callback = Rejoin })
+    if success then  
+        _G.LastConfigName = AutoSaveName  
+        SendNotify("Config Manager", "Config Successfully Loaded", "check")  
+    else  
+        SendNotify("Config Manager", "Load Failed: " .. tostring(err), "alert")  
+    end  
 end)
