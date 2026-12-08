@@ -2841,8 +2841,8 @@ local HttpService = game:GetService("HttpService")
 
 local placeId = game.PlaceId
 local jobInput = ""
-local TargetPlayers = 22
-local PlaceIdForHop = 104715542330896
+local TargetPlayers = 14
+local PlaceIdForHop = 88333682244532
 
 
 local statsButton = ServerTab:Button({
