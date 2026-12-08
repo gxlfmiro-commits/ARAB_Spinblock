@@ -1549,7 +1549,7 @@ local RS = game:GetService("ReplicatedStorage")
 local ContentProvider = game:GetService("ContentProvider")
 local LP = Players.LocalPlayer
 
-local UITab = MiscTab or FarmTab -- ไม่มีทั้งคู่ = nil
+local UITab = EspTab
 
 local SHRINK = 1.5 -- ลดความกว้างแถบเลือด + ขนาดตัวอักษรชื่อ/ระยะ ลงกี่เท่า (ตัวอักษรเล็กไปก็ลดเลขนี้)
 local CFG = {
