@@ -1,0 +1,1235 @@
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local CoreGui = game:GetService("CoreGui")
+local UserInputService = game:GetService("UserInputService")
+local Lighting = game:GetService("Lighting")
+local Workspace = game:GetService("Workspace")
+local TweenService = game:GetService("TweenService")
+local LocalPlayer = Players.LocalPlayer
+
+local CONFIG = {
+    ImageId = "rbxassetid://82474118010334",
+    Keys    = { "DEKHOI-LOVE-FEMBOY-6712" },
+    Accent  = Color3.fromRGB(150, 80, 255),
+    Contact = "TikTok @gxlfmhenmht",
+    Toast   = "ใส่คีย์ถูกแล้วค่ะ ใช้ให้สนุกได้เลยนะ",
+}
+
+local function safe(fn, ...)
+    local ok, res = pcall(fn, ...)
+    if not ok then warn("[DekHoI] " .. tostring(res)) end
+    return ok, res
+end
+
+local function ValidateKey(input)
+    input = tostring(input or ""):gsub("%s+", "")
+    for _, k in ipairs(CONFIG.Keys) do
+        if input == k then return true end
+    end
+    return false
+end
+
+local parent
+do
+    local ok, h = pcall(function() return gethui and gethui() end)
+    if ok and h then parent = h end
+    if not parent then
+        local ok2 = pcall(function() return game:GetService("CoreGui").Name end)
+        parent = ok2 and game:GetService("CoreGui") or Players.LocalPlayer:WaitForChild("PlayerGui")
+    end
+end
+
+safe(function()
+    local old = parent:FindFirstChild("DekHoIKeySystem")
+    if old then old:Destroy() end
+end)
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "DekHoIKeySystem"
+gui.ResetOnSpawn = false
+gui.IgnoreGuiInset = true
+gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+gui.DisplayOrder = 999
+gui.Parent = parent
+
+---------------------------------------------------------------- WINDOW
+local main = Instance.new("Frame")
+main.Size = UDim2.fromOffset(440, 226)
+main.AnchorPoint = Vector2.new(0.5, 0.5)
+main.Position = UDim2.fromScale(0.5, 0.5)
+main.BackgroundColor3 = Color3.fromRGB(20, 15, 36)
+main.BorderSizePixel = 0
+main.Parent = gui
+Instance.new("UICorner", main).CornerRadius = UDim.new(0, 16)
+
+local stroke = Instance.new("UIStroke", main)
+stroke.Color = CONFIG.Accent
+stroke.Thickness = 1.5
+stroke.Transparency = 0.2
+
+local cam = workspace.CurrentCamera
+local vp = cam and cam.ViewportSize or Vector2.new(800, 450)
+local baseScale = math.clamp(math.min(vp.X / 480, vp.Y / 270), 0.6, 1)
+local scale = Instance.new("UIScale", main)
+scale.Scale = 0
+
+local img = Instance.new("ImageLabel")
+img.Size = UDim2.new(0, 150, 1, -20)
+img.Position = UDim2.fromOffset(10, 10)
+img.BackgroundColor3 = Color3.fromRGB(26, 20, 46)
+img.BorderSizePixel = 0
+img.Image = CONFIG.ImageId
+img.ScaleType = Enum.ScaleType.Crop
+img.Parent = main
+Instance.new("UICorner", img).CornerRadius = UDim.new(0, 12)
+
+local right = Instance.new("Frame")
+right.BackgroundTransparency = 1
+right.Size = UDim2.new(1, -184, 1, -20)
+right.Position = UDim2.fromOffset(172, 10)
+right.Parent = main
+
+local function label(text, size, color, y, h, font)
+    local l = Instance.new("TextLabel")
+    l.BackgroundTransparency = 1
+    l.Size = UDim2.new(1, 0, 0, h)
+    l.Position = UDim2.fromOffset(0, y)
+    l.Text = text
+    l.TextSize = size
+    l.TextColor3 = color
+    l.Font = font or Enum.Font.GothamBold
+    l.TextXAlignment = Enum.TextXAlignment.Left
+    l.TextYAlignment = Enum.TextYAlignment.Top
+    l.TextWrapped = true
+    l.Parent = right
+    return l
+end
+
+local title = label("Key System", 22, CONFIG.Accent, 0, 26)
+title.Size = UDim2.new(1, -30, 0, 26)
+label("DekHoI", 15, Color3.new(1, 1, 1), 26, 20)
+
+local box = Instance.new("TextBox")
+box.Size = UDim2.new(1, 0, 0, 34)
+box.Position = UDim2.fromOffset(0, 58)
+box.BackgroundColor3 = Color3.fromRGB(32, 25, 54)
+box.BorderSizePixel = 0
+box.PlaceholderText = "ใส่คีย์ที่นี่..."
+box.PlaceholderColor3 = Color3.fromRGB(140, 130, 170)
+box.Text = ""
+box.TextColor3 = Color3.new(1, 1, 1)
+box.TextSize = 14
+box.Font = Enum.Font.Gotham
+box.ClearTextOnFocus = false
+box.TextTruncate = Enum.TextTruncate.AtEnd
+box.Parent = right
+Instance.new("UICorner", box).CornerRadius = UDim.new(0, 9)
+local bs = Instance.new("UIStroke", box)
+bs.Color = CONFIG.Accent
+bs.Transparency = 0.6
+
+local btn = Instance.new("TextButton")
+btn.Size = UDim2.new(1, 0, 0, 34)
+btn.Position = UDim2.fromOffset(0, 100)
+btn.BackgroundColor3 = CONFIG.Accent
+btn.BorderSizePixel = 0
+btn.Text = "ยืนยันคีย์"
+btn.TextColor3 = Color3.new(1, 1, 1)
+btn.TextSize = 14
+btn.Font = Enum.Font.GothamBold
+btn.AutoButtonColor = false
+btn.Parent = right
+Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 9)
+
+local status = label("", 12, Color3.fromRGB(255, 90, 100), 138, 14, Enum.Font.Gotham)
+
+label(
+    "คีย์หาซื้อได้จากช่องทาง " .. CONFIG.Contact ..
+    "\nไม่มีดิสคอร์ด รับคีย์ได้ที่ช่องทางติดต่อเท่านั้น ค่ะ",
+    11, Color3.fromRGB(180, 170, 210), 160, 40, Enum.Font.Gotham
+)
+
+local close = Instance.new("TextButton")
+close.Size = UDim2.fromOffset(24, 24)
+close.Position = UDim2.new(1, -32, 0, 8)
+close.BackgroundColor3 = Color3.fromRGB(38, 29, 64)
+close.BorderSizePixel = 0
+close.Text = ""
+close.AutoButtonColor = false
+close.ZIndex = 5
+close.Parent = main
+Instance.new("UICorner", close).CornerRadius = UDim.new(1, 0)
+
+local function bar(rot)
+    local f = Instance.new("Frame")
+    f.AnchorPoint = Vector2.new(0.5, 0.5)
+    f.Position = UDim2.fromScale(0.5, 0.5)
+    f.Size = UDim2.fromOffset(12, 2)
+    f.Rotation = rot
+    f.BackgroundColor3 = Color3.fromRGB(215, 205, 240)
+    f.BorderSizePixel = 0
+    f.ZIndex = 6
+    f.Parent = close
+    Instance.new("UICorner", f).CornerRadius = UDim.new(1, 0)
+end
+bar(45); bar(-45)
+
+---------------------------------------------------------------- TOAST
+local toast = Instance.new("Frame")
+toast.AnchorPoint = Vector2.new(0.5, 0)
+toast.Size = UDim2.fromOffset(320, 46)
+toast.Position = UDim2.new(0.5, 0, 0, -70)
+toast.BackgroundColor3 = Color3.fromRGB(22, 38, 32)
+toast.BorderSizePixel = 0
+toast.ZIndex = 20
+toast.Parent = gui
+Instance.new("UICorner", toast).CornerRadius = UDim.new(0, 14)
+local ts = Instance.new("UIStroke", toast)
+ts.Color = Color3.fromRGB(90, 230, 140)
+ts.Thickness = 1.5
+
+local toastScale = Instance.new("UIScale", toast)
+toastScale.Scale = baseScale
+
+local tick = Instance.new("TextLabel")
+tick.Size = UDim2.fromOffset(26, 26)
+tick.Position = UDim2.fromOffset(12, 10)
+tick.BackgroundColor3 = Color3.fromRGB(90, 230, 140)
+tick.Text = "OK"
+tick.TextColor3 = Color3.fromRGB(12, 30, 22)
+tick.TextSize = 11
+tick.Font = Enum.Font.GothamBold
+tick.ZIndex = 21
+tick.Parent = toast
+Instance.new("UICorner", tick).CornerRadius = UDim.new(1, 0)
+
+local toastText = Instance.new("TextLabel")
+toastText.BackgroundTransparency = 1
+toastText.Size = UDim2.new(1, -56, 1, 0)
+toastText.Position = UDim2.fromOffset(48, 0)
+toastText.Text = CONFIG.Toast
+toastText.TextColor3 = Color3.new(1, 1, 1)
+toastText.TextSize = 14
+toastText.Font = Enum.Font.GothamBold
+toastText.TextXAlignment = Enum.TextXAlignment.Left
+toastText.TextWrapped = true
+toastText.ZIndex = 21
+toastText.Parent = toast
+
+---------------------------------------------------------------- ANIMATION
+local busy, closed, keyAccepted = false, false, false
+
+local function tween(obj, info, props)
+    if not obj or not obj.Parent then return end
+    safe(function() TweenService:Create(obj, info, props):Play() end)
+end
+
+local function cleanup()
+    if closed then return end
+    closed = true
+    safe(function() gui:Destroy() end)
+end
+
+local function animIn()
+    tween(scale, TweenInfo.new(0.45, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = baseScale })
+end
+
+local function showToast()
+    tween(toast, TweenInfo.new(0.45, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
+        Position = UDim2.new(0.5, 0, 0, 24)
+    })
+end
+
+local function animOut()
+    tween(scale, TweenInfo.new(0.3, Enum.EasingStyle.Back, Enum.EasingDirection.In), { Scale = 0 })
+    tween(toast, TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
+        Position = UDim2.new(0.5, 0, 0, -70)
+    })
+    task.delay(0.35, cleanup)
+end
+
+local function shake()
+    local base = main.Position
+    for _, dx in ipairs({ 10, -10, 6, -6, 0 }) do
+        if closed then return end
+        tween(main, TweenInfo.new(0.05), {
+            Position = UDim2.new(base.X.Scale, base.X.Offset + dx, base.Y.Scale, base.Y.Offset)
+        })
+        task.wait(0.05)
+    end
+end
+
+local function submit()
+    if busy or closed then return end
+    busy = true
+    if ValidateKey(box.Text) then
+        keyAccepted = true
+        status.Text = ""
+        showToast()
+        task.wait(2)
+        animOut()
+    else
+        status.TextColor3 = Color3.fromRGB(255, 90, 100)
+        status.Text = "คีย์ไม่ถูกต้อง"
+        shake()
+        busy = false
+    end
+end
+
+btn.MouseButton1Click:Connect(submit)
+box.FocusLost:Connect(function(enter) if enter then submit() end end)
+close.MouseButton1Click:Connect(function()
+    if busy or closed then return end
+    busy = true
+    animOut()
+end)
+
+local function hover(obj, on, off)
+    obj.MouseEnter:Connect(function() tween(obj, TweenInfo.new(0.15), { BackgroundColor3 = on }) end)
+    obj.MouseLeave:Connect(function() tween(obj, TweenInfo.new(0.15), { BackgroundColor3 = off }) end)
+end
+hover(btn, Color3.fromRGB(175, 115, 255), CONFIG.Accent)
+hover(close, Color3.fromRGB(200, 60, 80), Color3.fromRGB(38, 29, 64))
+
+animIn()
+
+---------------------------------------------------------------- WAIT FOR KEY
+repeat task.wait() until closed
+if not keyAccepted then return end
+
+---------------------------------------------------------------- WINDUI
+local ok, WindUI = pcall(function()
+    return loadstring(game:HttpGet("https://github.com/Footagesus/WindUI/releases/latest/download/main.lua"))()
+end)
+if not ok or not WindUI then
+    warn("[DekHoI] โหลด WindUI ไม่สำเร็จ: " .. tostring(WindUI))
+    return
+end
+
+local Window = WindUI:CreateWindow({
+    Title = "DEKHOI Hub Pvp 🛠️ [ ARAB SPIN ]",
+    Icon = "swords",
+    Author = "My Konpok8 ✓",
+    Folder = "MyXhub",
+    Size = UDim2.fromOffset(500, 350),
+    Transparent = true,
+    Theme = "Violet",
+    Resizable = true,
+    SideBarWidth = 200,
+    HideSearchBar = true,
+    ScrollBarEnabled = true,
+
+            Background = "rbxassetid://96810723288346", -- rbxassetid
+
+    User = {
+        Enabled = true,
+        Anonymous = false,
+        Callback = function()
+            print("clicked")
+        end,
+    },
+})
+
+Window:Tag({
+    Title = "Paid",
+    Icon = "lock-keyhole-open",
+    Color = Color3.fromHex("#63F86D"),
+    Radius = 13,
+})
+
+Window:EditOpenButton({ Enabled = false })
+
+local ScreenGui = Instance.new("ScreenGui")
+local ToggleBtn = Instance.new("ImageButton")
+
+ScreenGui.Name = "WindUI_Toggle"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.Parent = CoreGui
+
+ToggleBtn.Size = UDim2.new(0, 50, 0, 50)
+ToggleBtn.Position = UDim2.new(0, 20, 0.5, -25)
+ToggleBtn.BackgroundTransparency = 1
+ToggleBtn.Image = "rbxassetid://110173817504743" 
+ToggleBtn.Active = true
+ToggleBtn.Draggable = true
+ToggleBtn.Parent = ScreenGui
+
+local opened = true
+
+local function toggle()
+    opened = not opened
+    if Window.UI then
+        Window.UI.Enabled = opened
+    else
+        Window:Toggle()
+    end
+end
+
+ToggleBtn.MouseButton1Click:Connect(function()
+    ToggleBtn:TweenSize(
+        UDim2.new(0, 56, 0, 56),
+        Enum.EasingDirection.Out,
+        Enum.EasingStyle.Quad,
+        0.12,
+        true,
+        function()
+            ToggleBtn:TweenSize(
+                UDim2.new(0, 50, 0, 50),
+                Enum.EasingDirection.Out,
+                Enum.EasingStyle.Quad,
+                0.12,
+                true
+            )
+        end
+    )
+    toggle()
+end)
+
+UserInputService.InputBegan:Connect(function(input, gp)
+    if gp then return end
+    if input.KeyCode == Enum.KeyCode.G then
+        pcall(function() Window:Toggle() end) -- แก้จาก toggle() ที่ไม่เคยถูกประกาศ
+    end
+end)
+
+local infoTab = Window:Tab({ Title = "Info", Icon = "info" })
+
+Window:Divider()
+
+local MainSection = Window:Section({
+    Title = "Main",
+    Icon = "star",
+    Opened = false,
+})
+
+local CombatTab = MainSection:Tab({ Title = "Pvp :", Icon = "swords" })
+local applyTab = MainSection:Tab({ Title = "apply gun :", Icon = "box" })
+local CheaterTab = MainSection:Tab({ Title = "Character :", Icon = "user-pen" })
+local EspTab = MainSection:Tab({ Title = "Visual :", Icon = "scan-eye" })
+local CarTab = MainSection:Tab({ Title = "CAR :", Icon = "car" })
+Window:Divider()
+local ConfigTab = Window:Tab({ Title = "setting", Icon = "settings" })
+
+local function copyLink(name, url)
+    local function note(text)
+        pcall(function() WindUI:Notify({ Title = name, Content = text, Duration = 3 }) end)
+    end
+    if not url or url == "" then return note("ยังไม่ได้ใส่ลิงก์") end
+    local clip = setclipboard or toclipboard
+    if typeof(clip) ~= "function" then return note(url) end
+    note(pcall(clip, url) and "คัดลอกลิงก์แล้ว" or "คัดลอกไม่ได้")
+end
+
+infoTab:Button({
+    Title = '<font color="#5865F2">Discord</font>',
+    Icon = "message-circle",
+    Callback = function()
+        copyLink("Discord", "https://discord.gg/6nYtsQgpM2")
+    end,
+})
+
+infoTab:Button({
+    Title = '<font color="#000000">TikTok</font>',
+    Icon = "music",
+    Callback = function()
+        copyLink("TikTok", "tiktok.com/@gxlfmhenmht")
+    end,
+})
+
+-- LOCK 1/2: วางก่อน แล้ววาง Lock 2/2 ต่อท้ายทันที (ห้ามมีอะไรคั่น) | วางหลังประกาศ LocalTab
+do
+    local Players = game:GetService("Players")
+    local RS = game:GetService("ReplicatedStorage")
+    local UIS = game:GetService("UserInputService")
+    local RunService = game:GetService("RunService")
+    local CoreGui = game:GetService("CoreGui")
+    local Debris = game:GetService("Debris")
+    local LP = Players.LocalPlayer
+    local caps = {
+        hookmetamethod = hookmetamethod, newcclosure = newcclosure,
+        checkcaller = checkcaller, getnamecallmethod = getnamecallmethod,
+        setnamecallmethod = setnamecallmethod,
+    }
+    for name, fn in pairs(caps) do
+        if typeof(fn) ~= "function" then
+            warn("[Aim] executor ไม่รองรับ " .. name)
+            return
+        end
+    end
+    local Remote = RS:WaitForChild("SpawnAnacondaAction", 10)
+    if not Remote then
+        warn("[Aim] ไม่เจอ SpawnAnacondaAction ในแมพนี้")
+        return
+    end
+    local CFG = {
+        On = true,
+        ShowFOV = true,
+        FOV = 250,
+        LockRange = 500,     -- studs: ไกลกว่านี้ไม่ล็อค
+        HitPercent = 100,    -- 100=หัว, 80≈คอ, 50=ตัว (คำนวณสอดแทรกระหว่างหัวกับ root)
+        WallCheck = true,
+        MinHealthSkip = 0,   -- เลือดเท่านี้หรือต่ำกว่า = ไม่ล็อค
+        Jitter = 0.2,
+        PickInterval = 0.01,
+        Stale = 0.1,
+        Lead = true,
+        PredictionFactor = 0.06,
+        CarMultiplier = 1.2,
+        PredictY = false,
+        MinSpeed = 2,
+        MaxLead = 8,
+        TracerEnabled = true,
+        TracerLife = 1,
+        TracerRainbowAt = 0.4,
+    }
+    local Excluded = {} -- [playerName] = true
+    local env = (typeof(getgenv) == "function" and getgenv()) or _G
+    env.AimGen = (env.AimGen or 0) + 1
+    local GEN = env.AimGen
+    local function alive() return env.AimGen == GEN end
+    if env.AimGui then pcall(function() env.AimGui:Destroy() end) end
+    if env.AimConns then
+        for _, c in ipairs(env.AimConns) do pcall(function() c:Disconnect() end) end
+    end
+    local conns = {}
+    env.AimConns = conns
+    local highlights = {}
+    local function applyHighlight(p)
+        local char = p.Character
+        if not char then return end
+        if highlights[p] and highlights[p].Parent then return end
+        local h = Instance.new("Highlight")
+        h.FillColor = Color3.fromRGB(0, 255, 0)
+        h.OutlineColor = Color3.fromRGB(0, 255, 0)
+        h.FillTransparency = 0.6
+        h.Adornee = char
+        h.Parent = char
+        highlights[p] = h
+    end
+    local function clearHighlight(p)
+        if highlights[p] then
+            pcall(function() highlights[p]:Destroy() end)
+            highlights[p] = nil
+        end
+    end
+    local function refreshHighlights()
+        for _, p in ipairs(Players:GetPlayers()) do
+            if Excluded[p.Name] then applyHighlight(p) else clearHighlight(p) end
+        end
+    end
+    conns[#conns + 1] = Players.PlayerAdded:Connect(function(p)
+        p.CharacterAdded:Connect(function()
+            if Excluded[p.Name] then task.wait(0.5) applyHighlight(p) end
+        end)
+    end)
+    for _, p in ipairs(Players:GetPlayers()) do
+        conns[#conns + 1] = p.CharacterAdded:Connect(function()
+            if Excluded[p.Name] then task.wait(0.5) applyHighlight(p) end
+        end)
+    end
+    local targets = {}
+    local function rescan()
+        local list = {}
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= LP and not Excluded[p.Name] then
+                local m = p.Character
+                local h = m and m:FindFirstChildOfClass("Humanoid")
+                local head = m and m:FindFirstChild("Head")
+                local root = m and m:FindFirstChild("HumanoidRootPart")
+                if h and h.Health > CFG.MinHealthSkip and head and head:IsA("BasePart") and root then
+                    list[#list + 1] = { hum = h, head = head, root = root }
+                end
+            end
+        end
+        targets = list
+    end
+    task.spawn(function()
+        while alive() do
+            pcall(rescan)
+            task.wait(1.5)
+        end
+    end)
+    local function aimSpotOf(t)
+        local pct = math.clamp(CFG.HitPercent, 50, 100)
+        local a = (pct - 50) / 50 -- 0 ที่ตัว, 1 ที่หัว
+        return t.root.Position:Lerp(t.head.Position, a)
+    end
+    local function findVehiclePart(model, root)
+        local hum = model:FindFirstChildOfClass("Humanoid")
+        local seat = hum and hum.SeatPart
+        if seat then return seat end
+        local weld = root:FindFirstChildWhichIsA("Weld") or root:FindFirstChildWhichIsA("WeldConstraint")
+        local part = weld and weld.Part0
+        if part and not part:IsDescendantOf(model) then return part end
+        return nil
+    end
+    local function predictPosition(basePos, root)
+        if not (root and CFG.Lead) then return basePos end
+        local model = root.Parent
+        local velocity = root.AssemblyLinearVelocity
+        local factor = CFG.PredictionFactor
+        local seat = model and findVehiclePart(model, root)
+        if seat then
+            velocity = seat.AssemblyLinearVelocity
+            factor = factor * CFG.CarMultiplier
+        end
+        if not CFG.PredictY then
+            velocity = Vector3.new(velocity.X, 0, velocity.Z)
+        end
+        if velocity.Magnitude < CFG.MinSpeed then return basePos end
+        local offset = velocity * factor
+        if offset.Magnitude > CFG.MaxLead then offset = offset.Unit * CFG.MaxLead end
+        return basePos + offset
+    end
+    local rp = RaycastParams.new()
+    rp.FilterType = Enum.RaycastFilterType.Exclude
+    pcall(function() rp.RespectCanCollide = true end)
+    local function visible(cam, pos, excludeModel)
+        local o = cam.CFrame.Position
+        local hit = workspace:Raycast(o, pos - o, rp)
+        return not hit or hit.Instance:IsDescendantOf(excludeModel)
+    end
+    local function pick()
+        local cam = workspace.CurrentCamera
+        if not cam then return nil end
+        local filter = { cam }
+        if LP.Character then filter[#filter + 1] = LP.Character end
+        rp.FilterDescendantsInstances = filter
+        local vp = cam.ViewportSize
+        local c = Vector2.new(vp.X / 2, vp.Y / 2)
+        local myPos = LP.Character and LP.Character.PrimaryPart and LP.Character.PrimaryPart.Position
+        local best, bestD = nil, math.huge
+        for _, t in ipairs(targets) do
+            if t.head.Parent and t.hum.Health > CFG.MinHealthSkip
+                and t.hum:GetState() ~= Enum.HumanoidStateType.Dead then
+                local spot = aimSpotOf(t)
+                if myPos and (spot - myPos).Magnitude > CFG.LockRange then
+                    continue
+                end
+      CombatTab:Toggle({
+        Title = "ล็อคทะลุกำแพง",
+        Flag = "AimWallCheck",
+        Value = not CFG.WallCheck,
+        Callback = function(s) CFG.WallCheck = not s end,
+    })
+    CombatTab:Slider({
+        Title = "ขนาด FOV",
+        Flag = "AimFOVSize",
+        Value = { Min = 100, Max = 2000, Default = CFG.FOV },
+        Callback = function(v) CFG.FOV = v end,
+    })
+    CombatTab:Slider({
+        Title = "เลือดต่ำกว่านี้ไม่ล็อค",
+        Flag = "AimMinHealthSkip",
+        Value = { Min = 0, Max = 30, Default = CFG.MinHealthSkip },
+        Callback = function(v) CFG.MinHealthSkip = v end,
+    })
+    local function playerNames()
+        local names = {}
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= LP then names[#names + 1] = p.Name end
+        end
+        return names
+    end
+    CombatTab:Dropdown({
+        Title = "ยกเว้นไม่ล็อคเป้า (ไฮไลท์เขียว)",
+        Values = playerNames(),
+        Multi = true,
+        Flag = "AimExcludedPlayers",
+        Value = {},
+        Callback = function(selected)
+            table.clear(Excluded)
+            if type(selected) == "table" then
+                for _, name in pairs(selected) do Excluded[name] = true end
+            end
+            refreshHighlights()
+        end,
+    })
+    local function tryRefreshDropdown()
+        if not excludeDropdown then return end
+        local names = playerNames()
+        local ok = pcall(function() excludeDropdown:Refresh(names) end)
+        if not ok then pcall(function() excludeDropdown:SetValues(names) end) end
+    end
+    conns[#conns + 1] = Players.PlayerAdded:Connect(function() task.wait(0.5) tryRefreshDropdown() end)
+    conns[#conns + 1] = Players.PlayerRemoving:Connect(function(p)
+        Excluded[p.Name] = nil
+        clearHighlight(p)
+        task.wait(0.5)
+        tryRefreshDropdown()
+    end)
+end
+
+
+local applyWeaponBtn = applyTab:Button({
+    Title = "apply weapon :",
+    Desc = "None",
+    Locked = false,
+    Callback = function()
+    end
+})
+
+RunService.RenderStepped:Connect(function()
+    if applyWeaponBtn and applyWeaponBtn.SetDesc then
+        local char = LocalPlayer.Character
+        local tool = char and char:FindFirstChildOfClass("Tool")
+        local name = tool and tool.Name or "None"
+        applyWeaponBtn:SetDesc(name)
+    end
+end)
+
+local godGunEnabled = false
+local godGunConnection = nil
+
+applyTab:Toggle({
+    Title = "God Gun",
+    Desc = "Shotguns will be supported in the Godgun version for all guns.",
+    Value = false,
+    Flag = "GodGun",
+    Callback = function(v)
+        godGunEnabled = v
+
+        if v then
+            godGunConnection = RunService.Heartbeat:Connect(function()
+                local backpack = LocalPlayer:FindFirstChild("Backpack")
+                if not backpack then return end
+
+                for _, tool in ipairs(backpack:GetChildren()) do
+                    local config = tool:FindFirstChild("Configuration")
+                    if config then
+                        -- FullDamageDistance = 9999
+                        local fullDmg = config:FindFirstChild("FullDamageDistance")
+                        if fullDmg and fullDmg:IsA("NumberValue") then
+                            fullDmg.Value = 9999
+                        end
+
+                        -- UpKick = 0
+                        local upKick = config:FindFirstChild("UpKick")
+                        if upKick and upKick:IsA("NumberValue") then
+                            upKick.Value = 0
+                        end
+
+                        -- SideKick = 0
+                        local sideKick = config:FindFirstChild("SideKick")
+                        if sideKick and sideKick:IsA("NumberValue") then
+                            sideKick.Value = 0
+                        end
+                    end
+                end
+
+                -- ปืนที่ถืออยู่ด้วย
+                local char = LocalPlayer.Character
+                if char then
+                    local tool = char:FindFirstChildOfClass("Tool")
+                    if tool then
+                        local config = tool:FindFirstChild("Configuration")
+                        if config then
+                            local fullDmg = config:FindFirstChild("FullDamageDistance")
+                            if fullDmg and fullDmg:IsA("NumberValue") then
+                                fullDmg.Value = 9999
+                            end
+                            local upKick = config:FindFirstChild("UpKick")
+                            if upKick and upKick:IsA("NumberValue") then
+                                upKick.Value = 0
+                            end
+                            local sideKick = config:FindFirstChild("SideKick")
+                            if sideKick and sideKick:IsA("NumberValue") then
+                                sideKick.Value = 0
+                            end
+                        end
+                    end
+                end
+            end)
+            SendNotify("God Gun", "God Gun ON", "zap")
+        else
+            if godGunConnection then
+                godGunConnection:Disconnect()
+                godGunConnection = nil
+            end
+            SendNotify("God Gun", "God Gun OFF", "zap")
+        end
+    end
+})
+
+applyTab:Divider()
+applyTab:Space()
+
+local noRecoilEnabled = false
+local noRecoilConnection = nil
+
+local function setNoRecoil(tool)
+    local config = tool:FindFirstChild("Configuration")
+    if config then
+        local recoilMin = config:FindFirstChild("RecoilMin")
+        local recoilMax = config:FindFirstChild("RecoilMax")
+        local recoilDecay = config:FindFirstChild("RecoilDecay")
+
+        if recoilMin and recoilMin:IsA("NumberValue") then
+            recoilMin.Value = 0
+        end
+        if recoilMax and recoilMax:IsA("NumberValue") then
+            recoilMax.Value = 0
+        end
+        if recoilDecay and recoilDecay:IsA("NumberValue") then
+            recoilDecay.Value = 0
+        end
+    end
+end
+
+applyTab:Toggle({
+    Title = "No Recoil",
+    Desc = "Set Recoil to 0 for all weapons",
+    Value = false,
+    Flag = "NoRecoil",
+    Callback = function(v)
+        noRecoilEnabled = v
+
+        if v then
+            noRecoilConnection = RunService.Heartbeat:Connect(function()
+                local backpack = LocalPlayer:FindFirstChild("Backpack")
+                if backpack then
+                    for _, tool in ipairs(backpack:GetChildren()) do
+                        if tool:IsA("Tool") then
+                            setNoRecoil(tool)
+                        end
+                    end
+                end
+
+                local char = LocalPlayer.Character
+                if char then
+                    local tool = char:FindFirstChildOfClass("Tool")
+                    if tool then
+                        setNoRecoil(tool)
+                    end
+                end
+            end)
+            SendNotify("Weapon", "No Recoil ON", "zap")
+        else
+            if noRecoilConnection then
+                noRecoilConnection:Disconnect()
+                noRecoilConnection = nil
+            end
+            SendNotify("Weapon", "No Recoil OFF", "zap")
+        end
+    end
+})
+
+        pcall(function()
+            WindUI:Notify({ Title = "Stamina", Content = text, Duration = 3 })
+        end)
+    end
+
+    local ST = { On = false, Orig = nil, PrevMult = nil, Warned = false }
+    local function free() return true end
+
+    local function grabOrig()
+        if ST.Orig then return ST.Orig end
+        if not getcallbackvalue then return end
+        local ok, f = pcall(getcallbackvalue, bf, "OnInvoke")
+        if not ok or type(f) ~= "function" then return end
+        local ok2, ups = pcall(debug.getupvalues, f)
+        if ok2 and typeof(ups[1]) == "Instance" and ups[1]:IsA("Humanoid") and type(ups[2]) == "number" then
+            ST.Orig = f
+        end
+        return ST.Orig
+    end
+
+    RunService.Heartbeat:Connect(function()
+        if not alive() or not ST.On then return end
+
+        -- ชั้นสำรอง: ตัวคูณการหักเป็น 0
+        if lp:GetAttribute("StaminaConsumeMultiplier") ~= 0 then
+            lp:SetAttribute("StaminaConsumeMultiplier", 0)
+        end
+
+        -- ชั้นหลัก: เขียนทับตัวแปรสตามิน่าจริงผ่าน upvalue
+        local f = grabOrig()
+        if f and debug.setupvalue then
+            local maxv = lp:GetAttribute("MaxStamina") or 110
+            pcall(debug.setupvalue, f, 2, maxv)   -- สตามิน่าปัจจุบัน
+            pcall(debug.setupvalue, f, 3, 0)      -- ตัวหน่วง regen
+            pcall(debug.setupvalue, f, 4, false)  -- สถานะหมดแรง
+        else
+            -- ล็อกค่าจริงไม่ได้ ให้ต่อย/ตีจ่ายได้เสมอแทน
+            pcall(function() bf.OnInvoke = free end)
+            if not ST.Warned then
+                ST.Warned = true
+                notify("ล็อกค่าจริงไม่ได้ ใช้ชั้นสำรอง (วิ่ง/ต่อยไม่หัก กระโดดยังหัก)")
+            end
+        end
+    end)
+
+    local function enable()
+        ST.PrevMult = lp:GetAttribute("StaminaConsumeMultiplier")
+        grabOrig() -- จับตัวจริงก่อนจะมีอะไรไปทับ
+        ST.On = true
+    end
+
+    local function disable()
+        ST.On = false
+        ST.Warned = false
+        lp:SetAttribute("StaminaConsumeMultiplier", ST.PrevMult)
+        if ST.Orig then pcall(function() bf.OnInvoke = ST.Orig end) end
+    end
+
+   CheaterTab:Toggle({
+        Title = "Infinite Stamina",
+        Flag = "InfStamina",
+        Value = false,
+        Callback = function(s)
+            if s then enable() else disable() end
+        end,
+    })
+end
+
+                                    f.Visible = false
+                                end
+                            else
+                                f.Visible = false
+                            end
+                        end
+                    else
+                        for _, l in ipairs(o.lines) do l.Visible = false end
+                    end
+                else
+                    hide(o)
+                end
+            else
+                hide(o)
+            end
+        end
+    end
+end
+
+env.EspConn = RunService.RenderStepped:Connect(function()
+    local ok, err = pcall(update)
+    if not ok and not env.EspWarned then
+        env.EspWarned = true
+        warn("[ESP] error: " .. tostring(err))
+    end
+end)
+env.EspRemoving = Players.PlayerRemoving:Connect(destroyObj)
+
+env.EspStop = function()
+    CFG.On = false
+    pcall(function() env.EspConn:Disconnect() end)
+    pcall(function() env.EspRemoving:Disconnect() end)
+    pcall(function() gui:Destroy() end)
+    env.EspStop = nil
+end
+_G.EspConfig = CFG -- ปรับค่าตอนรันได้ เช่น _G.EspConfig.Skeleton = false
+
+-- ===== ปุ่มเปิดปิด (เมื่อรันในฮับ WindUI) =====
+if EspTab then
+    EspTab:Section({ Title = "ESP :" })
+    EspTab:Toggle({ Title = "ESP", Flag = "EspOn", Value = CFG.On, Callback = function(s) CFG.On = s end })
+    EspTab:Toggle({ Title = "ESP ชื่อ", Flag = "EspName", Value = CFG.Name, Callback = function(s) CFG.Name = s end })
+    EspTab:Toggle({ Title = "ESP เลือด", Flag = "EspHealth", Value = CFG.Health, Callback = function(s) CFG.Health = s end })
+    EspTab:Toggle({ Title = "ESP ระยะ", Flag = "EspDistance", Value = CFG.Distance, Callback = function(s) CFG.Distance = s end })
+    EspTab:Toggle({ Title = "ESP โครงกระดูก", Flag = "EspSkeleton", Value = CFG.Skeleton, Callback = function(s) CFG.Skeleton = s end })
+    EspTab:Toggle({ Title = "ESP ของ (วงกลม)", Flag = "EspItems", Value = CFG.Items, Callback = function(s) CFG.Items = s end })
+    EspTab:Slider({
+        Title = "ระยะสูงสุดที่แสดง (studs)",
+        Flag = "EspMaxDist",
+        Value = { Min = 100, Max = 5000, Default = CFG.MaxDist },
+        Callback = function(v) CFG.MaxDist = v end,
+    })
+else
+    print("[ESP] เปิดแล้ว (ปิดด้วย getgenv().EspStop())")
+end
+
+-- Bring Car (ดึงรถของตัวเองมาหาตัว) | วางหลังประกาศ CheaterTab
+-- ปุ่ม: Bring Car (ดึงรถมาหาเรา) | Bring Car + Sit (ดึงรถมาแล้วนั่งที่คนขับเลย)
+do
+    local Players = game:GetService("Players")
+    local lp = Players.LocalPlayer
+
+    local CFG = {
+        FOLDER = "Vehicles", -- workspace.Vehicles (มีอ้างถึงในสคริปต์ฟาร์มของนาย)
+        OWNER_FIELD = "OwnerUserId", -- Attribute เจ้าของรถของเกมนี้
+        SIT_FIRST = false,   -- false = ดึงรถมาหาเรา (ค่าเริ่มต้น) | true = วาร์ปตัวไปนั่งรถก่อนแล้วย้ายคัน
+        LIFT = 3,            -- ยกสูงกันจมพื้น
+        FRONT = 12,          -- วางรถไว้ข้างหน้าเรากี่ studs
+        SIT_WAIT = 1.5,      -- รอนั่งติดสูงสุดกี่วิ
+    }
+
+    local busy = false
+
+    local function notify(text)
+        print("[BringCar] " .. text)
+        pcall(function() WindUI:Notify({ Title = "Bring Car", Content = text, Duration = 3 }) end)
+    end
+
+    local function folder()
+        return workspace:FindFirstChild(CFG.FOLDER)
+    end
+
+    -- ---------- เช็กว่ารถคันนี้เป็นของเรา ----------
+    local myId, myName = lp.UserId, lp.Name
+
+    local function matchesMe(v)
+        if v == lp or v == myId or v == myName then return true end
+        if type(v) == "string" and (v == tostring(myId) or v:lower() == myName:lower()) then return true end
+        return false
+    end
+
+    local function ownedByMe(model)
+        if CFG.OWNER_FIELD then
+            if matchesMe(model:GetAttribute(CFG.OWNER_FIELD)) then return true end
+            local c = model:FindFirstChild(CFG.OWNER_FIELD)
+            return c ~= nil and c:IsA("ValueBase") and matchesMe(c.Value)
+        end
+        for _, v in pairs(model:GetAttributes()) do
+            if matchesMe(v) then return true end
+        end
+        for _, c in ipairs(model:GetChildren()) do
+            if c:IsA("ValueBase") and matchesMe(c.Value) then return true end
+        end
+        return model.Name:lower():find(myName:lower(), 1, true) ~= nil
+    end
+
+    local function findMyCar()
+        local f = folder()
+        if not f then return nil, "ไม่เจอโฟลเดอร์ workspace." .. CFG.FOLDER end
+        for _, m in ipairs(f:GetChildren()) do
+            if m:IsA("Model") and ownedByMe(m) then return m end
+        end
+        return nil, "ไม่เจอรถของเรา (ต้องเรียกรถออกมาในแมพก่อน)"
+    end
+
+    local function findSeat(model)
+        return model:FindFirstChildWhichIsA("VehicleSeat", true) or model:FindFirstChildWhichIsA("Seat", true)
+    end
+
+    local function zeroVelocity(model)
+        for _, p in ipairs(model:GetDescendants()) do
+            if p:IsA("BasePart") then
+                p.AssemblyLinearVelocity = Vector3.zero
+                p.AssemblyAngularVelocity = Vector3.zero
+            end
+        end
+    end
+
+        end
+    end)
+    inputConns[#inputConns + 1] = UIS.InputChanged:Connect(function(i)
+        if not active then return end
+        local same = i == active
+            or (active.UserInputType == Enum.UserInputType.MouseButton1 and i.UserInputType == Enum.UserInputType.MouseMovement)
+        if same then updateJoy(i.Position) end
+    end)
+    inputConns[#inputConns + 1] = UIS.InputEnded:Connect(function(i)
+        if active and (i == active or (isPress(i) and i.UserInputType == active.UserInputType)) then resetJoy() end
+    end)
+
+    -- ---------- หารถที่นั่งอยู่ ----------
+    local function matchesMe(v)
+        return v == lp.UserId or v == tostring(lp.UserId) or v == lp.Name
+    end
+
+    local function carOfSeat(seat)
+        local folder = workspace:FindFirstChild(CFG.FOLDER)
+        if not (folder and seat) then return nil end
+        local m = seat
+        while m and m.Parent ~= folder do m = m.Parent end
+        if not (m and m:IsA("Model")) then return nil end
+        if CFG.OWN_ONLY and not matchesMe(m:GetAttribute(CFG.OWNER_FIELD)) then return nil end
+        return m
+    end
+
+    local curSeat, curCar
+    local function setUiVisible(v)
+        if gui.Enabled == v then return end
+        if v then layout() end
+        gui.Enabled = v
+        if not v then resetJoy() end
+    end
+
+    -- ขึ้นรถคันใหม่: ตั้งช่วงสไลด์ความสูงจากความสูงตอนนั้น
+    local function onEnterCar(car)
+        local y = car:GetPivot().Position.Y
+        targetY = y
+        heightSlider.setRange(y - CFG.H_BELOW, y + CFG.H_ABOVE)
+    end
+
+    -- ---------- ลูปบิน ----------
+    local function flatten(v)
+        local f = Vector3.new(v.X, 0, v.Z)
+        return f.Magnitude > 1e-3 and f.Unit or nil
+    end
+
+    env.FlyCarConn = RunService.Heartbeat:Connect(function(dt)
+        if env.FlyCarGen ~= GEN then return end
+        local ok, err = pcall(function()
+            local hum = lp.Character and lp.Character:FindFirstChildOfClass("Humanoid")
+            local seat = hum and hum.SeatPart
+            if not (enabled and seat) then
+                curSeat, curCar = nil, nil
+                return setUiVisible(false)
+            end
+            if seat ~= curSeat then
+                curSeat, curCar = seat, carOfSeat(seat)
+                if curCar then onEnterCar(curCar) end
+            end
+            local car = curCar
+            if not (car and car.Parent) then return setUiVisible(false) end
+            setUiVisible(true)
+
+            local P = car:GetPivot()
+            local newP = P
+            local move = Vector3.zero
+            local mag = math.min(joy.Magnitude, 1)
+
+            if mag > CFG.DEADZONE then
+                local cam = workspace.CurrentCamera.CFrame
+                local fwd = flatten(cam.LookVector) or flatten(cam.UpVector) or Vector3.new(0, 0, -1)
+                local right = flatten(cam.RightVector) or Vector3.new(1, 0, 0)
+                local dir = right * joy.X + fwd * -joy.Y
+                if dir.Magnitude > 1e-3 then
+                    dir = dir.Unit
+                    move += dir * CFG.SPEED * mag * dt
+
+                    -- หันหัวรถไปทางที่ลาก (หมุนรอบแกน Y ตามอัตราที่จำกัดไว้)
+                    local nose = CFrame.Angles(0, math.rad(CFG.NOSE_OFFSET_DEG), 0):VectorToWorldSpace(seat.CFrame.LookVector)
+                    local f = flatten(nose)
+                    if f then
+                        local ang = math.atan2(f:Cross(dir).Y, f:Dot(dir))
+                        local lim = CFG.TURN_RATE * dt
+                        ang = math.clamp(ang, -lim, lim)
+                        newP = CFrame.new(P.Position) * CFrame.Angles(0, ang, 0) * (P - P.Position)
+                    end
+                end
+            end
+
+            -- ความสูง: ค่อยๆ ขึ้น/ลงไปหาค่าที่ตั้งจากสไลด์
+            if targetY then
+                local dy = math.clamp(targetY - P.Position.Y, -CFG.VSPEED * dt, CFG.VSPEED * dt)
+                if math.abs(dy) > 1e-4 then move += Vector3.new(0, dy, 0) end
+            end
+
+            -- ย้ายทั้งคัน แล้วตัดความเร็วทิ้ง (ลอยนิ่งเมื่อปล่อยจอย)
+            car:PivotTo(newP + move)
+            local root = seat.AssemblyRootPart or seat
+            root.AssemblyLinearVelocity = Vector3.zero
+            root.AssemblyAngularVelocity = Vector3.zero
+        end)
+        if not ok then
+            warn("[FlyCar] error: " .. tostring(err))
+            enabled = false -- พังแล้วปิดเอง ไม่ให้ error ซ้ำทุกเฟรม
+            setUiVisible(false)
+        end
+    end)
+
+    local function setEnabled(on)
+        enabled = on and true or false
+        if not enabled then setUiVisible(false) end
+        notify(enabled and "เปิดรถบิน: ขึ้นรถของตัวเองแล้วลากจอย" or "ปิดรถบิน")
+    end
+    _G.FlyCar = setEnabled
+
+    if CarTab then
+        local okUI, uiErr = pcall(function()
+            CarTab:Toggle({
+                Title = "🚗 Flying Car (รถบิน)",
+                Flag = "FlyCar",
+                Value = false,
+                Callback = setEnabled,
+            })
+        end)
+        if not okUI then warn("[FlyCar] สร้าง Toggle ไม่ได้: " .. tostring(uiErr)) end
+    end
+end
+
+ConfigTab:Section({ Title = "Config Manager" })
+
+local ConfigManager = Window.ConfigManager  
+local Loaded = false  
+local AutoSaveName = "MyAutoConfig"  
+_G.LastConfigName = _G.LastConfigName or AutoSaveName  
+
+local function SendNotify(title, content, icon)  
+    if WindUI and WindUI.Notify then  
+        pcall(function()
+            WindUI:Notify({  
+                Title = title or "Notification",  
+                Content = content or "",  
+                Duration = 2,  
+                Icon = icon or "zap"  
+            })  
+        end)
+    end  
+end  
+
+-- ปุ่มบันทึก Config
+ConfigTab:Button({  
+    Title = "Save Config",  
+    Icon = "save",  
+    Callback = function()  
+        local oldCfg = ConfigManager:CreateConfig(AutoSaveName)  
+        oldCfg:Delete()  -- ลบก่อนบันทึกใหม่  
+        local c = ConfigManager:CreateConfig(AutoSaveName)  
+        c:Save()  
+        _G.LastConfigName = AutoSaveName  
+        SendNotify("Config Manager", "Config Successfully Saved", "save")  
+    end  
+})  
+
+-- ปุ่มโหลด Config
+ConfigTab:Button({  
+    Title = "Load Config",  
+    Icon = "clock",  
+    Callback = function()  
+        local success, err = pcall(function()  
+            local cfg = ConfigManager:CreateConfig(AutoSaveName)  
+            cfg:Load()  
+        end)  
+        if success then  
+            _G.LastConfigName = AutoSaveName  
+            SendNotify("Config Manager", "Config Successfully Loaded", "check")  
+        else  
+            SendNotify("Config Manager", "Load Failed: " .. tostring(err), "alert")  
+        end  
+    end  
+})  
+
+-- ปุ่มลบ Config
+ConfigTab:Button({  
+    Title = "Delete Config",  
+    Icon = "trash",  
+    Callback = function()  
+        local success, err = pcall(function()  
+            local cfg = ConfigManager:CreateConfig(AutoSaveName)  
+            cfg:Delete()  
+        end)  
+        if success then  
+            SendNotify("Config Manager", "Config Successfully Deleted", "trash")  
+        else  
+            SendNotify("Config Manager", "Delete Failed: " .. tostring(err), "alert")  
+        end  
+    end  
+})  
+
+-- โหลดอัตโนมัติเมื่อสคริปต์เริ่ม
+task.spawn(function()  
+    while not ConfigManager or not WindUI or not WindUI.Notify do  
+        task.wait(0.5)  
+    end  
+
+    if Loaded then return end  
+    Loaded = true  
+
+    SendNotify("Config Manager", "Loading Config...", "clock")  
+    task.wait(1)  
+
+    local success, err = pcall(function()  
+        local cfg = ConfigManager:CreateConfig(AutoSaveName)  
+        cfg:Load()  
+    end)  
+
+    if success then  
+        _G.LastConfigName = AutoSaveName  
+        SendNotify("Config Manager", "Config Successfully Loaded", "check")  
+    else  
+        SendNotify("Config Manager", "Load Failed: " .. tostring(err), "alert")  
+    end  
+end)
