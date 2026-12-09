@@ -814,6 +814,183 @@ applyTab:Toggle({
     end
 })
 
+local noSpreadEnabled = false
+local noSpreadConnection = nil
+
+local function setMaxSpread(tool)
+    local config = tool:FindFirstChild("Configuration")
+    if config then
+        local maxSpread = config:FindFirstChild("MaxSpread")
+        if maxSpread and maxSpread:IsA("NumberValue") then
+            maxSpread.Value = 0
+        end
+    end
+end
+
+applyTab:Toggle({
+    Title = "No Spread",
+    Desc = "Set MaxSpread to 0 for all weapons",
+    Value = false,
+    Flag = "NoSpread",
+    Callback = function(v)
+        noSpreadEnabled = v
+
+        if v then
+            noSpreadConnection = RunService.Heartbeat:Connect(function()
+                local backpack = LocalPlayer:FindFirstChild("Backpack")
+                if backpack then
+                    for _, tool in ipairs(backpack:GetChildren()) do
+                        if tool:IsA("Tool") then
+                            setMaxSpread(tool)
+                        end
+                    end
+                end
+
+                local char = LocalPlayer.Character
+                if char then
+                    local tool = char:FindFirstChildOfClass("Tool")
+                    if tool then
+                        setMaxSpread(tool)
+                    end
+                end
+            end)
+            SendNotify("Weapon", "No Spread ON", "zap")
+        else
+            if noSpreadConnection then
+                noSpreadConnection:Disconnect()
+                noSpreadConnection = nil
+            end
+            SendNotify("Weapon", "No Spread OFF", "zap")
+        end
+    end
+})
+
+local fastFireEnabled = false
+local fastFireConnection = nil
+
+local function setFastFire(tool)
+    local config = tool:FindFirstChild("Configuration")
+    if config then
+        local shotCooldown = config:FindFirstChild("ShotCooldown")
+        if shotCooldown and shotCooldown:IsA("NumberValue") then
+            shotCooldown.Value = 0.10
+        end
+    end
+end
+
+applyTab:Toggle({
+    Title = "Automatic",
+    Desc = "Set Fast Fire for all weapons",
+    Value = false,
+    Flag = "FastFire",
+    Callback = function(v)
+        fastFireEnabled = v
+
+        if v then
+            fastFireConnection = RunService.Heartbeat:Connect(function()
+                local backpack = LocalPlayer:FindFirstChild("Backpack")
+                if backpack then
+                    for _, tool in ipairs(backpack:GetChildren()) do
+                        if tool:IsA("Tool") then
+                            setFastFire(tool)
+                        end
+                    end
+                end
+
+                local char = LocalPlayer.Character
+                if char then
+                    local tool = char:FindFirstChildOfClass("Tool")
+                    if tool then
+                        setFastFire(tool)
+                    end
+                end
+            end)
+            SendNotify("Weapon", "Fast Fire ON", "zap")
+        else
+            if fastFireConnection then
+                fastFireConnection:Disconnect()
+                fastFireConnection = nil
+            end
+            SendNotify("Weapon", "Fast Fire OFF", "zap")
+        end
+    end
+})
+
+local muzzleFlashEnabled = false
+local muzzleFlashConnection = nil
+
+applyTab:Toggle({
+    Title = "No Muzzle Flash",
+    Desc = "Remove Muzzle Flash to eliminate the weapon's effect.",
+    Value = false,
+    Flag = "MuzzleFlashDisable",
+    Callback = function(v)
+        muzzleFlashEnabled = v
+        local backpack = game:GetService("Players").LocalPlayer.Backpack
+
+        local function applyToWeapon(weapon)
+            local config = weapon:FindFirstChild("Configuration")
+            if not config then return end
+            local flash0 = config:FindFirstChild("MuzzleFlashSize0")
+            local flash1 = config:FindFirstChild("MuzzleFlashSize1")
+            if flash0 then flash0.Value = 0 end
+            if flash1 then flash1.Value = 0 end
+        end
+
+        if v then
+            for _, weapon in ipairs(backpack:GetChildren()) do
+                applyToWeapon(weapon)
+            end
+            muzzleFlashConnection = backpack.ChildAdded:Connect(function(weapon)
+                applyToWeapon(weapon)
+            end)
+            SendNotify("Weapon", "Muzzle Flash ปิดแล้ว", "zap")
+        else
+            if muzzleFlashConnection then
+                muzzleFlashConnection:Disconnect()
+                muzzleFlashConnection = nil
+            end
+            SendNotify("Weapon", "Muzzle Flash เปิดแล้ว", "zap")
+        end
+    end
+})
+
+
+    if env.DashStop then pcall(env.DashStop) end
+    env.DashStop = function() stopDash() env.DashStop = nil end
+    _G.StartDash, _G.StopDash, _G.DashConfig = startDash, stopDash, DASH -- ปรับตอนรันได้: _G.DashConfig.Mult = 1.3
+
+    if CheaterTab then
+        CheaterTab:Toggle({
+            Title = "พุ่ง (x1.5)",
+            Desc = "เดินแล้วพุ่งเร็วกว่าเดิม 1.5 เท่า",
+            Flag = "DashSpeed",
+            Value = false,
+            Callback = function(s) if s then startDash() else stopDash() end end,
+        })
+    else
+        startDash()
+    end
+end
+
+do
+    local RS = game:GetService("ReplicatedStorage")
+    local RunService = game:GetService("RunService")
+    local lp = game:GetService("Players").LocalPlayer
+    local XX = RS:WaitForChild("XXSpin", 10)
+    local bf = XX and XX:FindFirstChild("XXSpinConsumeStamina")
+    if not bf then warn("[Stamina] ไม่เจอ XXSpinConsumeStamina") return end
+
+    -- ปิดบล็อกเก่าที่รันค้างอยู่ทุกเวอร์ชัน
+    local env = (getgenv and getgenv()) or _G
+    env.InfStaminaGen = (env.InfStaminaGen or 0) + 1
+    env.InfStamina2Gen = (env.InfStamina2Gen or 0) + 1
+    env.InfStamina3Gen = (env.InfStamina3Gen or 0) + 1
+    env.InfStamina4Gen = (env.InfStamina4Gen or 0) + 1
+    local GEN = env.InfStamina4Gen
+    local function alive() return env.InfStamina4Gen == GEN end
+
+    local function notify(text)
         pcall(function()
             WindUI:Notify({ Title = "Stamina", Content = text, Duration = 3 })
         end)
@@ -882,25 +1059,6 @@ applyTab:Toggle({
     })
 end
 
-                                    f.Visible = false
-                                end
-                            else
-                                f.Visible = false
-                            end
-                        end
-                    else
-                        for _, l in ipairs(o.lines) do l.Visible = false end
-                    end
-                else
-                    hide(o)
-                end
-            else
-                hide(o)
-            end
-        end
-    end
-end
-
 env.EspConn = RunService.RenderStepped:Connect(function()
     local ok, err = pcall(update)
     if not ok and not env.EspWarned then
@@ -938,207 +1096,6 @@ else
     print("[ESP] เปิดแล้ว (ปิดด้วย getgenv().EspStop())")
 end
 
--- Bring Car (ดึงรถของตัวเองมาหาตัว) | วางหลังประกาศ CheaterTab
--- ปุ่ม: Bring Car (ดึงรถมาหาเรา) | Bring Car + Sit (ดึงรถมาแล้วนั่งที่คนขับเลย)
-do
-    local Players = game:GetService("Players")
-    local lp = Players.LocalPlayer
-
-    local CFG = {
-        FOLDER = "Vehicles", -- workspace.Vehicles (มีอ้างถึงในสคริปต์ฟาร์มของนาย)
-        OWNER_FIELD = "OwnerUserId", -- Attribute เจ้าของรถของเกมนี้
-        SIT_FIRST = false,   -- false = ดึงรถมาหาเรา (ค่าเริ่มต้น) | true = วาร์ปตัวไปนั่งรถก่อนแล้วย้ายคัน
-        LIFT = 3,            -- ยกสูงกันจมพื้น
-        FRONT = 12,          -- วางรถไว้ข้างหน้าเรากี่ studs
-        SIT_WAIT = 1.5,      -- รอนั่งติดสูงสุดกี่วิ
-    }
-
-    local busy = false
-
-    local function notify(text)
-        print("[BringCar] " .. text)
-        pcall(function() WindUI:Notify({ Title = "Bring Car", Content = text, Duration = 3 }) end)
-    end
-
-    local function folder()
-        return workspace:FindFirstChild(CFG.FOLDER)
-    end
-
-    -- ---------- เช็กว่ารถคันนี้เป็นของเรา ----------
-    local myId, myName = lp.UserId, lp.Name
-
-    local function matchesMe(v)
-        if v == lp or v == myId or v == myName then return true end
-        if type(v) == "string" and (v == tostring(myId) or v:lower() == myName:lower()) then return true end
-        return false
-    end
-
-    local function ownedByMe(model)
-        if CFG.OWNER_FIELD then
-            if matchesMe(model:GetAttribute(CFG.OWNER_FIELD)) then return true end
-            local c = model:FindFirstChild(CFG.OWNER_FIELD)
-            return c ~= nil and c:IsA("ValueBase") and matchesMe(c.Value)
-        end
-        for _, v in pairs(model:GetAttributes()) do
-            if matchesMe(v) then return true end
-        end
-        for _, c in ipairs(model:GetChildren()) do
-            if c:IsA("ValueBase") and matchesMe(c.Value) then return true end
-        end
-        return model.Name:lower():find(myName:lower(), 1, true) ~= nil
-    end
-
-    local function findMyCar()
-        local f = folder()
-        if not f then return nil, "ไม่เจอโฟลเดอร์ workspace." .. CFG.FOLDER end
-        for _, m in ipairs(f:GetChildren()) do
-            if m:IsA("Model") and ownedByMe(m) then return m end
-        end
-        return nil, "ไม่เจอรถของเรา (ต้องเรียกรถออกมาในแมพก่อน)"
-    end
-
-    local function findSeat(model)
-        return model:FindFirstChildWhichIsA("VehicleSeat", true) or model:FindFirstChildWhichIsA("Seat", true)
-    end
-
-    local function zeroVelocity(model)
-        for _, p in ipairs(model:GetDescendants()) do
-            if p:IsA("BasePart") then
-                p.AssemblyLinearVelocity = Vector3.zero
-                p.AssemblyAngularVelocity = Vector3.zero
-            end
-        end
-    end
-
-        end
-    end)
-    inputConns[#inputConns + 1] = UIS.InputChanged:Connect(function(i)
-        if not active then return end
-        local same = i == active
-            or (active.UserInputType == Enum.UserInputType.MouseButton1 and i.UserInputType == Enum.UserInputType.MouseMovement)
-        if same then updateJoy(i.Position) end
-    end)
-    inputConns[#inputConns + 1] = UIS.InputEnded:Connect(function(i)
-        if active and (i == active or (isPress(i) and i.UserInputType == active.UserInputType)) then resetJoy() end
-    end)
-
-    -- ---------- หารถที่นั่งอยู่ ----------
-    local function matchesMe(v)
-        return v == lp.UserId or v == tostring(lp.UserId) or v == lp.Name
-    end
-
-    local function carOfSeat(seat)
-        local folder = workspace:FindFirstChild(CFG.FOLDER)
-        if not (folder and seat) then return nil end
-        local m = seat
-        while m and m.Parent ~= folder do m = m.Parent end
-        if not (m and m:IsA("Model")) then return nil end
-        if CFG.OWN_ONLY and not matchesMe(m:GetAttribute(CFG.OWNER_FIELD)) then return nil end
-        return m
-    end
-
-    local curSeat, curCar
-    local function setUiVisible(v)
-        if gui.Enabled == v then return end
-        if v then layout() end
-        gui.Enabled = v
-        if not v then resetJoy() end
-    end
-
-    -- ขึ้นรถคันใหม่: ตั้งช่วงสไลด์ความสูงจากความสูงตอนนั้น
-    local function onEnterCar(car)
-        local y = car:GetPivot().Position.Y
-        targetY = y
-        heightSlider.setRange(y - CFG.H_BELOW, y + CFG.H_ABOVE)
-    end
-
-    -- ---------- ลูปบิน ----------
-    local function flatten(v)
-        local f = Vector3.new(v.X, 0, v.Z)
-        return f.Magnitude > 1e-3 and f.Unit or nil
-    end
-
-    env.FlyCarConn = RunService.Heartbeat:Connect(function(dt)
-        if env.FlyCarGen ~= GEN then return end
-        local ok, err = pcall(function()
-            local hum = lp.Character and lp.Character:FindFirstChildOfClass("Humanoid")
-            local seat = hum and hum.SeatPart
-            if not (enabled and seat) then
-                curSeat, curCar = nil, nil
-                return setUiVisible(false)
-            end
-            if seat ~= curSeat then
-                curSeat, curCar = seat, carOfSeat(seat)
-                if curCar then onEnterCar(curCar) end
-            end
-            local car = curCar
-            if not (car and car.Parent) then return setUiVisible(false) end
-            setUiVisible(true)
-
-            local P = car:GetPivot()
-            local newP = P
-            local move = Vector3.zero
-            local mag = math.min(joy.Magnitude, 1)
-
-            if mag > CFG.DEADZONE then
-                local cam = workspace.CurrentCamera.CFrame
-                local fwd = flatten(cam.LookVector) or flatten(cam.UpVector) or Vector3.new(0, 0, -1)
-                local right = flatten(cam.RightVector) or Vector3.new(1, 0, 0)
-                local dir = right * joy.X + fwd * -joy.Y
-                if dir.Magnitude > 1e-3 then
-                    dir = dir.Unit
-                    move += dir * CFG.SPEED * mag * dt
-
-                    -- หันหัวรถไปทางที่ลาก (หมุนรอบแกน Y ตามอัตราที่จำกัดไว้)
-                    local nose = CFrame.Angles(0, math.rad(CFG.NOSE_OFFSET_DEG), 0):VectorToWorldSpace(seat.CFrame.LookVector)
-                    local f = flatten(nose)
-                    if f then
-                        local ang = math.atan2(f:Cross(dir).Y, f:Dot(dir))
-                        local lim = CFG.TURN_RATE * dt
-                        ang = math.clamp(ang, -lim, lim)
-                        newP = CFrame.new(P.Position) * CFrame.Angles(0, ang, 0) * (P - P.Position)
-                    end
-                end
-            end
-
-            -- ความสูง: ค่อยๆ ขึ้น/ลงไปหาค่าที่ตั้งจากสไลด์
-            if targetY then
-                local dy = math.clamp(targetY - P.Position.Y, -CFG.VSPEED * dt, CFG.VSPEED * dt)
-                if math.abs(dy) > 1e-4 then move += Vector3.new(0, dy, 0) end
-            end
-
-            -- ย้ายทั้งคัน แล้วตัดความเร็วทิ้ง (ลอยนิ่งเมื่อปล่อยจอย)
-            car:PivotTo(newP + move)
-            local root = seat.AssemblyRootPart or seat
-            root.AssemblyLinearVelocity = Vector3.zero
-            root.AssemblyAngularVelocity = Vector3.zero
-        end)
-        if not ok then
-            warn("[FlyCar] error: " .. tostring(err))
-            enabled = false -- พังแล้วปิดเอง ไม่ให้ error ซ้ำทุกเฟรม
-            setUiVisible(false)
-        end
-    end)
-
-    local function setEnabled(on)
-        enabled = on and true or false
-        if not enabled then setUiVisible(false) end
-        notify(enabled and "เปิดรถบิน: ขึ้นรถของตัวเองแล้วลากจอย" or "ปิดรถบิน")
-    end
-    _G.FlyCar = setEnabled
-
-    if CarTab then
-        local okUI, uiErr = pcall(function()
-            CarTab:Toggle({
-                Title = "🚗 Flying Car (รถบิน)",
-                Flag = "FlyCar",
-                Value = false,
-                Callback = setEnabled,
-            })
-        end)
-        if not okUI then warn("[FlyCar] สร้าง Toggle ไม่ได้: " .. tostring(uiErr)) end
-    end
-end
 
 ConfigTab:Section({ Title = "Config Manager" })
 
