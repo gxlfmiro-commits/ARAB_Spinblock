@@ -2645,6 +2645,7 @@ do
     end
 end
 
+
 -- FARM 1/2: วางก่อน แล้ววาง Farm 2/2 ต่อท้ายทันที (ห้ามมีอะไรคั่น)
 do
     local Players = game:GetService("Players")
@@ -2697,41 +2698,15 @@ do
             })
         end)
     end
+    local ORDER_LIST = { -- มีแค่ 4 อันตามในเกม
+        { id = "family", level = 45, mult = 2.8, name = "Family Meal" },
+        { id = "combo",  level = 25, mult = 1.7, name = "Combo Meal" },
+        { id = "burger", level = 10, mult = 1,   name = "Burger Meal" },
+        { id = "drink",  level = 1,  mult = 0.5, name = "Drink" },
+    }
     local function loadOrders()
-        if #orders >= 2 then return end -- แคชเฉพาะตอนสแกนเจอจริง (ของเดิมแคช drink ตัวเดียวค้างตลอด)
         orders = {}
-        local seen = {}
-        local function scan(strict)
-            if not getgc then return end
-            for _, t in ipairs(getgc(true)) do
-                if type(t) == "table" then
-                    local ok, id, lv, mu, nm, ic = pcall(function()
-                        return rawget(t, "id"), rawget(t, "level") or rawget(t, "minLevel") or rawget(t, "reqLevel"),
-                            rawget(t, "mult"), rawget(t, "name"), rawget(t, "icon")
-                    end)
-                    local shape = strict and (type(mu) == "number" and type(ic) == "string")
-                        or (not strict and (type(mu) == "number" or type(ic) == "string"))
-                    if ok and type(id) == "string" and type(lv) == "number" and type(nm) == "string"
-                        and shape and not seen[id] then
-                        seen[id] = true
-                        orders[#orders + 1] = { id = id, level = lv, mult = type(mu) == "number" and mu or 0, name = nm }
-                    end
-                end
-            end
-        end
-        scan(true)
-        if #orders < 2 then orders, seen = {}, {} scan(false) end -- รอบสอง: ผ่อนให้มี mult หรือ icon อย่างใดอย่างหนึ่ง
-        if #orders == 0 then
-            warn("[Deliver] สแกนตารางออเดอร์ไม่เจอ ใช้ drink อย่างเดียว (executor ไม่มี getgc?)")
-            orders[1] = { id = "drink", level = 1, mult = 0.5, name = "Drink" }
-        end
-        table.sort(orders, function(a, b)
-            if a.mult ~= b.mult then return a.mult > b.mult end
-            return a.level > b.level
-        end)
-        for _, o in ipairs(orders) do
-            print(("[Deliver] ออเดอร์ %s (%s) เลเวล %d ตัวคูณ %s"):format(o.id, o.name, o.level, tostring(o.mult)))
-        end
+        for _, o in ipairs(ORDER_LIST) do orders[#orders + 1] = o end
     end
     BE.OnClientEvent:Connect(function(kind, a, b, c)
         if kind == "target" and a == "delivery" and typeof(b) == "Vector3" then
@@ -2793,6 +2768,19 @@ do
     local seatCache, seatScanAt = {}, 0
     local seatBad = setmetatable({}, { __mode = "k" })
     local moved, lastGood = {}, nil
+    local lockedSeat = nil -- ล็อกเก้าอี้ตัวแรกที่ใกล้สุดแล้วใช้ตัวเดิมตลอด
+    local BAD_WORDS = { "submarine", "boat", "ship", "yacht", "vehicle", "helicopter", "heli", "plane", "jet", "ferry", "train", "tank", "kayak", "jetski", "cart" }
+    local function isVehicleSeat(s)
+        local p = s
+        while p and p ~= workspace do
+            local n = p.Name:lower()
+            for _, w in ipairs(BAD_WORDS) do
+                if n:find(w, 1, true) then return true end
+            end
+            p = p.Parent
+        end
+        return false
+    end
     local busy = false
     local lastNote = 0
     local function sdbg(...)
@@ -2823,6 +2811,7 @@ do
         if not (s.Parent and s:IsA("Seat")) or s.Occupant or s.Disabled then return false end
         local veh = workspace:FindFirstChild("Vehicles")
         if veh and s:IsDescendantOf(veh) then return false end
+        if isVehicleSeat(s) then return false end -- กันดึงเรือดำน้ำ/ยานพาหนะ
         for _, p in ipairs(Players:GetPlayers()) do
             if p.Character and s:IsDescendantOf(p.Character) then return false end
         end
@@ -2836,12 +2825,6 @@ do
             if n % 4000 == 0 then task.wait() end
         end
         seatCache, seatScanAt = list, os.clock()
-        if not lastGood then
-            local ok, s = pcall(function()
-                return workspace.Map.Tiles.MedicalClinicTIle.MedicalClinic.Interior:GetChildren()[11].FurnitureSeat
-            end)
-            if ok and s and s:IsA("Seat") then lastGood = s end
-        end
         print(("[Deliver] สแกนเจอที่นั่ง %d ตัว"):format(#list))
     end
     local function candidates(hrp)
@@ -2858,11 +2841,20 @@ do
             scanSeats()
             list = build()
         end
+        -- ถ้ามีเก้าอี้เฟอร์นิเจอร์ (FurnitureSeat) ให้ใช้กลุ่มนั้นก่อน ไม่งั้นใช้ทุกตัวที่ไม่ใช่ยานพาหนะ
+        local furn = {}
+        for _, s2 in ipairs(list) do
+            if s2.Name == "FurnitureSeat" then furn[#furn + 1] = s2 end
+        end
+        if #furn > 0 then list = furn end
+        local now = os.clock()
+        if lockedSeat and not (lockedSeat.Parent and usable(lockedSeat) and (seatBad[lockedSeat] or 0) < now) then
+            lockedSeat = nil
+        end
         table.sort(list, function(a, b)
             if a == b then return false end
-            if a == lastGood then return true end
-            if b == lastGood then return false end
-            if a.Anchored ~= b.Anchored then return not a.Anchored end
+            if a == lockedSeat then return true end
+            if b == lockedSeat then return false end
             return (a.Position - hrp.Position).Magnitude < (b.Position - hrp.Position).Magnitude
         end)
         return list
@@ -3024,6 +3016,7 @@ do
                     task.wait(0.1)
                     if (hrp.Position - spot).Magnitude <= 12 then -- บางเกมดึงกลับหลังลุก เช็กซ้ำ
                         lastGood = seat
+                        lockedSeat = seat -- ล็อกตัวนี้ใช้ต่อไปเรื่อยๆ
                         task.wait(CFG.SETTLE)
                         return true
                     end
@@ -3227,14 +3220,45 @@ do
         local ok, s, a, b = pcall(BK.InvokeServer, BK, XXNet.token(), "deposit", amount)
         return ok and s == true, s, a, b
     end
+    -- ถ้าฝากทั้งก้อนไม่ผ่าน (เช่นเกินเพดานต่อครั้ง) ให้ลองก้อนเล็กลงทีละขั้น แล้วฝากส่วนที่เหลือต่อ
+    local DEPOSIT_STEPS = { 50000000, 25000000, 10000000, 5000000, 1000000, 500000, 100000 }
+    local function depositSmart(amount)
+        local cands = { amount }
+        for _, c in ipairs(DEPOSIT_STEPS) do
+            if c < amount then cands[#cands + 1] = c end
+        end
+        local lastS, lastA
+        for _, amt in ipairs(cands) do
+            local ok, s, a, b = depositCall(amt)
+            if ok then
+                local total, bal = amt, b
+                local guard = 0
+                task.wait(0.4)
+                local left = math.floor(cashNow())
+                while left >= BANK.At and guard < 30 do
+                    guard += 1
+                    local part = math.min(left, amt)
+                    local o2, _, _, b2 = depositCall(part)
+                    if not o2 then break end
+                    total += part
+                    bal = b2
+                    task.wait(0.4)
+                    left = math.floor(cashNow())
+                end
+                return true, total, bal
+            end
+            lastS, lastA = s, a
+        end
+        return false, 0, nil, lastS, lastA
+    end
     local function maybeBank()
         refreshAt() -- อ่านยอดล่าสุดจากช่องพิมพ์ก่อนเช็กทุกครั้ง
         if not (BANK.On and BK) or os.clock() < BANK.nextTry then return end
         local amount = math.floor(cashNow())
         if amount < BANK.At then return end
-        local ok, s, a, b = false
+        local ok, total, bal, s, a = false, 0, nil, nil, nil
         if not BANK.needATM then
-            ok, s, a, b = depositCall(amount)
+            ok, total, bal, s, a = depositSmart(amount)
             if not ok then BANK.needATM = true end
         end
         if not ok then
@@ -3262,11 +3286,11 @@ do
                 return
             end
             amount = math.floor(cashNow())
-            ok, s, a, b = depositCall(amount)
+            ok, total, bal, s, a = depositSmart(amount)
         end
         if ok then
-            BANK.total += amount
-            notify(("ฝาก $%d แล้ว (ยอดธนาคาร $%s)"):format(amount, tostring(b)), 3)
+            BANK.total += total
+            notify(("ฝาก $%d แล้ว (ยอดธนาคาร $%s)"):format(total, tostring(bal)), 3)
         else
             warn("[Bank] ฝากไม่สำเร็จ:", tostring(s), tostring(a), "ลองใหม่ใน 10 วิ")
             BANK.nextTry = os.clock() + 10
