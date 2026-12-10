@@ -2645,7 +2645,6 @@ do
     end
 end
 
-
 -- FARM 1/2: วางก่อน แล้ววาง Farm 2/2 ต่อท้ายทันที (ห้ามมีอะไรคั่น)
 do
     local Players = game:GetService("Players")
@@ -2667,11 +2666,11 @@ do
         SETTLE = 0.2,
         DELIVER_WAIT = 6,
         SEAT_RESCAN = 30,   -- สแกนหาเก้าอี้ใหม่ทุกกี่วินาที
-        SEAT_TRIES = 6,     -- ลองเก้าอี้ได้สูงสุดกี่ตัวต่อครั้ง
+        SEAT_TRIES = 3,     -- ลองเก้าอี้ได้สูงสุดกี่ตัวต่อครั้ง
         SEAT_DEBUG = true,  -- แจ้งสาเหตุที่เก้าอี้โดนข้าม/วาร์ปไม่ติด เป็นแจ้งเตือนบนจอ + console (F9)
         REQUIRE_ANIM = true, -- ต้องเห็นอนิเมชั่นนั่งเล่นจริงถึงนับว่านั่งติด (จากไฟล์ 7)
         ANIM_WAIT = 1.0,    -- รอให้ SeatPart + อนิเมชั่นนั่งขึ้นกี่วินาทีต่อครั้ง
-        SIT_COOLDOWN = 0.3, -- รอหลังนั่งติดก่อนวาร์ป (วิ) ถ้าโดนดึงกลับให้เพิ่มเป็น 1-2
+        SIT_COOLDOWN = 0.12, -- รอหลังนั่งติดก่อนวาร์ป (วิ) ถ้าโดนดึงกลับให้เพิ่มเป็น 1-2
         MOVE_SPEED = 140,   -- ความเร็วไหลไปจุดหมาย (studs/วิ)
         MIN_MOVE = 0.6,
         MAX_MOVE = 6,
@@ -2769,6 +2768,27 @@ do
     local seatBad = setmetatable({}, { __mode = "k" })
     local moved, lastGood = {}, nil
     local lockedSeat = nil -- ล็อกเก้าอี้ตัวแรกที่ใกล้สุดแล้วใช้ตัวเดิมตลอด
+    local colBackup = setmetatable({}, { __mode = "k" })
+    local function seatGhost(seat) -- ปิดการชนเฉพาะเก้าอี้ที่เราใช้ กันมันจมพื้นแล้วดีดตัวเรา
+        if colBackup[seat] == nil then colBackup[seat] = seat.CanCollide end
+        seat.CanCollide = false
+    end
+    local function seatUnghost(seat)
+        local c = colBackup[seat]
+        if c ~= nil and seat.Parent then seat.CanCollide = c end
+        colBackup[seat] = nil
+    end
+    local function calm(seat, hrp, n) -- ตัดความเร็วค้างของเก้าอี้/ตัว ก่อนลุก
+        for _ = 1, n or 3 do
+            seat.AssemblyLinearVelocity = Vector3.zero
+            seat.AssemblyAngularVelocity = Vector3.zero
+            if hrp then
+                hrp.AssemblyLinearVelocity = Vector3.zero
+                hrp.AssemblyAngularVelocity = Vector3.zero
+            end
+            RunService.Heartbeat:Wait()
+        end
+    end
     local BAD_WORDS = { "submarine", "boat", "ship", "yacht", "vehicle", "helicopter", "heli", "plane", "jet", "ferry", "train", "tank", "kayak", "jetski", "cart" }
     local function isVehicleSeat(s)
         local p = s
@@ -2803,6 +2823,7 @@ do
             if hum and hum.SeatPart and moved[hum.SeatPart] then hum.Sit = false task.wait(0.2) end
             for seat, home in pairs(moved) do
                 if seat.Parent then seat.CFrame = home end
+                seatUnghost(seat)
                 moved[seat] = nil
             end
         end)
@@ -2899,6 +2920,7 @@ do
         end
     end
     local function pullSeat(seat, hrp)
+        seatGhost(seat)
         local want = hrp.CFrame * CFrame.new(0, -2.5, 0)
         if CFG.GLIDE then
             glide(seat, want, CFG.PULL_TIME)
@@ -2907,7 +2929,7 @@ do
             seat.AssemblyAngularVelocity = Vector3.zero
             seat.CFrame = want
         end
-        for _ = 1, 6 do
+        for _ = 1, 4 do
             if (seat.Position - want.Position).Magnitude < 3 then return true end
             task.wait(0.03)
             seat.CFrame = want
@@ -2927,7 +2949,7 @@ do
             local t0 = os.clock()
             while os.clock() - t0 < CFG.ANIM_WAIT do
                 if isSeated(hum, hrp, seat) and animOk(hum) then
-                    task.wait(0.15)
+                    task.wait(0.05)
                     if isSeated(hum, hrp, seat) and animOk(hum) then return true end
                 end
                 task.wait(0.03)
@@ -2948,8 +2970,10 @@ do
     end
     local function dropSeat(seat)
         if moved[seat] and seat.Parent then seat.CFrame = moved[seat] end
+        seatUnghost(seat)
         moved[seat] = nil
         seatBad[seat] = os.clock() + 90
+        if seat == lockedSeat then lockedSeat = nil end
     end
     local function seatTp(pos, dist)
         local ch = lp.Character
@@ -3009,9 +3033,12 @@ do
                     okMove = (hrp.Position - spot).Magnitude <= 12
                     if not okMove then why = "ตัวละครไม่ตามที่นั่งไป" end
                 end
+                calm(seat, hrp, 3)
                 hum.Sit = false
                 local t1 = os.clock()
                 while hum.SeatPart and os.clock() - t1 < 0.5 do task.wait(0.03) end
+                hrp.AssemblyLinearVelocity = Vector3.zero
+                hrp.AssemblyAngularVelocity = Vector3.zero
                 if okMove then
                     task.wait(0.1)
                     if (hrp.Position - spot).Magnitude <= 12 then -- บางเกมดึงกลับหลังลุก เช็กซ้ำ
@@ -3482,9 +3509,6 @@ farmingTab:Toggle({
         if _G.SetBank then _G.SetBank(s) end
     end,
 })
-
-
-
 
     
 ConfigTab:Section({ Title = "Config Manager" })
