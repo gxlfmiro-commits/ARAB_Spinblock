@@ -2659,7 +2659,7 @@ do
     if not (BA and BE and JE and netMod) then warn("[Deliver] ไม่เจอ remote งานส่งของ") return end
     local XXNet = require(netMod)
     local CFG = {
-        AUTO_SWITCH = true,
+        AUTO_SWITCH = false, -- ไม่หางานตามเลเวลแล้ว: ใช้ออเดอร์ที่เลือกใน Dropdown เท่านั้น
         ORDER = "drink",
         PROBE_EVERY = 4,
         BEACON_POS = Vector3.new(1544.5, 255.5, -527.8),
@@ -2810,6 +2810,7 @@ do
         task.spawn(function()
             local t0 = os.clock()
             while busy and os.clock() - t0 < 12 do task.wait(0.1) end
+            if running then return end -- เปิดฟาร์มใหม่แล้ว ห้ามดึงเก้าอี้กลับ/ลุกกลางทาง
             local hum = lp.Character and lp.Character:FindFirstChildOfClass("Humanoid")
             if hum and hum.SeatPart and moved[hum.SeatPart] then hum.Sit = false task.wait(0.2) end
             for seat, home in pairs(moved) do
@@ -3098,7 +3099,11 @@ do
     local function tryOrder()
         local list = orders
         if not CFG.AUTO_SWITCH then
-            list = { { id = CFG.ORDER, level = 1, mult = 0, name = CFG.ORDER } }
+            local nm = CFG.ORDER
+            for _, o in ipairs(orders) do
+                if o.id == CFG.ORDER then nm = o.name break end
+            end
+            list = { { id = CFG.ORDER, level = 1, mult = 0, name = nm } }
         end
         local probe = trips % CFG.PROBE_EVERY == 0
         local held = active and target or nil
@@ -3275,15 +3280,19 @@ do
                 ok = tryOrder()
                 if not ok then needBeacon = true end
             end
+            if not running then return end
             if not ok then
                 local okB, whyB = goBeacon()
+                if not running then return end
                 if not okB then failed("ไปบีคอนไม่ได้: " .. tostring(whyB)) return end
                 tryOrder()
             end
+            if not running then return end
             if not (active and target) then failed("สั่งออเดอร์ไม่สำเร็จ") return end
         end
         local dest = target.pos
         local ok2, why2 = seatTp(dest, CFG.DELIVER_DIST)
+        if not running then return end -- ปิดกลางทาง: เก็บออเดอร์ที่ถืออยู่ไว้ส่งต่อตอนเปิดใหม่
         if not ok2 then failed("ไปจุดส่งไม่ได้: " .. tostring(why2)) return end
         if active and not delivered then
             local prompt = findPrompt(dest)
@@ -3300,6 +3309,7 @@ do
             end
         end
         local result = waitResult(CFG.DELIVER_WAIT)
+        if result ~= "delivered" and not running then return end -- ปิดฟังก์ชัน ไม่นับว่าพลาด ไม่ทิ้งออเดอร์
         if result == "delivered" then
             fails, stuck = 0, 0
             trips += 1
@@ -3324,6 +3334,7 @@ do
     local function start()
         if running then return end
         running, fails, stuck = true, 0, 0
+        if active and target then notify("มีออเดอร์ค้างอยู่ ไปส่งให้เสร็จก่อน", 3) end
         task.spawn(function()
             loadOrders()
             while running do
@@ -3359,6 +3370,67 @@ do
     _G.SetBank = function(on) BANK.On = on and true or false BANK.nextTry = 0 end
     _G.SetBankAt = setAt
     _G.StartDeliver, _G.StopDeliver = start, stop
+    local function orderLabel(o)
+        local mult = (o.mult and o.mult > 0) and (" x" .. tostring(o.mult)) or ""
+        return ("Lv%d | %s%s [%s]"):format(o.level or 1, tostring(o.name), mult, tostring(o.id))
+    end
+    _G.LoadDeliveryOrders = function()
+        pcall(loadOrders)
+    end
+    _G.GetDeliveryOrders = function()
+        local out = {}
+        if #orders == 0 then
+            out[1] = { id = CFG.ORDER, label = orderLabel({ id = CFG.ORDER, name = CFG.ORDER, level = 1, mult = 0 }) }
+        end
+        for _, o in ipairs(orders) do out[#out + 1] = { id = o.id, label = orderLabel(o) } end
+        return out
+    end
+    _G.GetDeliveryOrder = function() return CFG.ORDER end
+    _G.SetDeliveryOrder = function(id)
+        if type(id) ~= "string" or id == "" or id == CFG.ORDER then return end
+        CFG.ORDER = id
+        notify("เลือกส่ง: " .. id .. ((active and target) and " (ส่งออเดอร์ที่ถืออยู่ก่อน)" or ""), 3)
+    end
+end
+local deliveryDropdown
+local function deliveryValues()
+    local values = {}
+    for _, o in ipairs(_G.GetDeliveryOrders and _G.GetDeliveryOrders() or {}) do
+        values[#values + 1] = o.label
+    end
+    if #values == 0 then values[1] = "Lv1 | drink [drink]" end
+    return values
+end
+do
+    local initial = deliveryValues()
+    deliveryDropdown = farmingTab:Dropdown({
+        Title = "เลือกของที่จะส่งให้ลูกค้า",
+        Values = initial,
+        Value = initial[1],
+        Multi = false,
+        AllowNone = false,
+        Flag = "DeliveryOrder",
+        Callback = function(v)
+            if type(v) == "table" then v = v[1] end
+            local id = type(v) == "string" and v:match("%[([^%[%]]+)%]$")
+            if id and _G.SetDeliveryOrder then _G.SetDeliveryOrder(id) end
+        end,
+    })
+    task.spawn(function() -- สแกนรายการออเดอร์จากเกมแล้วเติม Dropdown
+        if _G.LoadDeliveryOrders then _G.LoadDeliveryOrders() end
+        local values = deliveryValues()
+        if deliveryDropdown then
+            local ok = pcall(function() deliveryDropdown:Refresh(values) end)
+            if not ok then pcall(function() deliveryDropdown:SetValues(values) end) end
+            local cur = _G.GetDeliveryOrder and _G.GetDeliveryOrder()
+            for _, label in ipairs(values) do
+                if cur and label:sub(-(#cur + 2)) == "[" .. cur .. "]" then
+                    pcall(function() deliveryDropdown:Select(label) end)
+                    break
+                end
+            end
+        end
+    end)
 end
 farmingTab:Toggle({
     Title = "Auto Delivery",
@@ -3386,6 +3458,9 @@ farmingTab:Toggle({
         if _G.SetBank then _G.SetBank(s) end
     end,
 })
+
+
+
 
     
 ConfigTab:Section({ Title = "Config Manager" })
