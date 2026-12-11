@@ -3513,10 +3513,11 @@ farmingTab:Toggle({
 ;(function()
 local want = false
 local api = {}
+local toggleEl
 local tab = farmingTab
 
 if farmingTab then
-    farmingTab:Toggle({
+    toggleEl = farmingTab:Toggle({
         Title = "Auto Dumpster (ค้นถังขยะวนไปเรื่อยๆ)",
         Flag = "AutoDumpster",
         Value = false,
@@ -3642,28 +3643,21 @@ local opened, skipUntil = {}, {}
 
 local function markOpened(model)
     opened[model] = os.clock()
-    local part = model.PrimaryPart or model:FindFirstChildWhichIsA("BasePart", true)
-    if not part or part:FindFirstChild("OpenedMark") then return end
-    local bb = Instance.new("BillboardGui")
-    bb.Name = "OpenedMark"
-    bb.Size = UDim2.fromOffset(70, 20)
-    bb.StudsOffset = Vector3.new(0, 3, 0)
-    bb.AlwaysOnTop = true
-    local tl = Instance.new("TextLabel")
-    tl.Size = UDim2.fromScale(1, 1)
-    tl.BackgroundColor3 = Color3.fromRGB(30, 140, 60)
-    tl.BackgroundTransparency = 0.4
-    tl.TextColor3 = Color3.new(1, 1, 1)
-    tl.Text = "เปิดแล้ว"
-    tl.Font = Enum.Font.GothamBold
-    tl.TextSize = 12
-    tl.Parent = bb
-    bb.Parent = part
+    if model:FindFirstChild("OpenedMark") then return end
+    local hl = Instance.new("Highlight")
+    hl.Name = "OpenedMark"
+    hl.Adornee = model
+    hl.FillColor = Color3.fromRGB(0, 255, 90)
+    hl.OutlineColor = Color3.fromRGB(0, 255, 90)
+    hl.FillTransparency = 0.5
+    hl.OutlineTransparency = 0
+    hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+    hl.Parent = model
 end
 
 local function unmark(model)
     opened[model] = nil
-    for _, d in ipairs(model:GetDescendants()) do
+    for _, d in ipairs(model:GetChildren()) do
         if d.Name == "OpenedMark" then d:Destroy() end
     end
 end
@@ -3984,6 +3978,17 @@ local function loop()
                 end
             end
             if not did then
+                if #list > 0 and doneCount >= #list then
+                    for m in pairs(opened) do unmark(m) end
+                    running = false
+                    notify("เปิดครบทุกถังแล้ว ปิดฟังก์ชันอัตโนมัติ", 4)
+                    if toggleEl then
+                        pcall(function()
+                            if toggleEl.Set then toggleEl:Set(false) elseif toggleEl.SetValue then toggleEl:SetValue(false) end
+                        end)
+                    end
+                    return
+                end
                 setStatus(("เปิดครบแล้ว %d/%d ถัง รอรอบใหม่ | ว่าง %d อื่นๆ %d"):format(
                     doneCount, #list, stats.empty, stats.other))
                 task.wait(1)
