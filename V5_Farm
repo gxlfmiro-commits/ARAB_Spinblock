@@ -3510,8 +3510,434 @@ farmingTab:Toggle({
     end,
 })
 
-    
-ConfigTab:Section({ Title = "Config Manager" })
+;(function()
+
+local Players = game:GetService("Players")
+local RS = game:GetService("ReplicatedStorage")
+local StarterGui = game:GetService("StarterGui")
+local RunService = game:GetService("RunService")
+local lp = Players.LocalPlayer
+
+local CFG = {
+    FOLDER_PATH = { "Map", "Props" },
+    NAME = "Dumpster",
+    REPLY_WAIT = 1.0,
+    WARP = true,
+    NEAR = 10,
+    DELAY = 0,
+
+    SEAT_TRIES = 3,
+    ANIM_WAIT = 1.0,
+    SIT_COOLDOWN = 0.12,
+    WARP_HOLD = 0.15,
+    SETTLE = 0.2,
+    SEAT_RESCAN = 30,
+    RECHECK = 15,
+}
+
+local function notify(t, d)
+    print("[Dumpster] " .. tostring(t))
+    pcall(function()
+        StarterGui:SetCore("SendNotification", { Title = "Auto Dumpster", Text = tostring(t):sub(1, 150), Duration = d or 2 })
+    end)
+end
+
+local XX = RS:WaitForChild("XXSpin", 10)
+local LHE = XX and XX:FindFirstChild("LimitedHuntEvent")
+local netMod = XX and XX:FindFirstChild("XXNet")
+if not (LHE and netMod) then
+    notify("ไม่เจอ LimitedHuntEvent (อีเวนต์อาจจบแล้ว)", 5)
+    return
+end
+local XXNet = require(netMod)
+
+local running = false
+local results = {}
+local stats = { searched = 0, empty = 0, other = 0 }
+local lastStatus = ""
+local function setStatus(t)
+    if t ~= lastStatus then lastStatus = t print("[Dumpster] " .. t) end
+end
+
+local function fmt(v)
+    if typeof(v) == "Instance" then return v:GetFullName() end
+    return tostring(v)
+end
+
+LHE.OnClientEvent:Connect(function(kind, inst, ...)
+    local extra = { ... }
+    local parts = {}
+    for i, v in ipairs(extra) do parts[i] = fmt(v) end
+    print(("[Dumpster] IN: %s | %s | %s"):format(tostring(kind), fmt(inst), table.concat(parts, " | ")))
+    if typeof(inst) == "Instance" then
+        results[inst] = { kind = kind, msg = extra[1], t = os.clock() }
+    end
+end)
+
+local function getFolder()
+    local f = workspace
+    for _, n in ipairs(CFG.FOLDER_PATH) do
+        f = f and f:FindFirstChild(n)
+    end
+    return f
+end
+
+local function pivotPos(m)
+    local ok, cf = pcall(function() return m:GetPivot() end)
+    return ok and cf.Position or nil
+end
+
+local function listDumpsters(hrp)
+    local out = {}
+    local folder = getFolder() or workspace
+    for _, d in ipairs(folder:GetDescendants()) do
+        if d:IsA("Model") and d.Name == CFG.NAME then
+            local pos = pivotPos(d)
+            if pos then out[#out + 1] = { model = d, dist = (pos - hrp.Position).Magnitude, pos = pos } end
+        end
+    end
+    table.sort(out, function(a, b) return a.dist < b.dist end)
+    return out
+end
+
+local function fireSearch(model)
+    local t0 = os.clock()
+    stats.searched += 1
+    local ok, err = pcall(LHE.FireServer, LHE, XXNet.token(), "search", model)
+    if not ok then warn("[Dumpster] ส่งไม่ได้: " .. tostring(err)) return nil end
+    while running and os.clock() - t0 < CFG.REPLY_WAIT do
+        local r = results[model]
+        if r and r.t >= t0 then return r end
+        task.wait(0.05)
+    end
+    local r = results[model]
+    return (r and r.t >= t0) and r or nil
+end
+
+local moved = {}
+local seatBad = {}
+local colBackup = setmetatable({}, { __mode = "k" })
+local seatCache, seatScanAt = {}, 0
+local lockedSeat = nil
+local BAD_WORDS = { "submarine", "boat", "ship", "yacht", "vehicle", "helicopter", "heli", "plane", "jet", "ferry", "train", "tank", "kayak", "jetski", "cart" }
+
+local function isVehicleSeat(seat)
+    local p = seat
+    while p and p ~= workspace do
+        local n = p.Name:lower()
+        for _, w in ipairs(BAD_WORDS) do
+            if n:find(w, 1, true) then return true end
+        end
+        p = p.Parent
+    end
+    return false
+end
+
+local function seatGhost(seat)
+    if colBackup[seat] == nil then colBackup[seat] = seat.CanCollide end
+    seat.CanCollide = false
+end
+local function seatUnghost(seat)
+    local c = colBackup[seat]
+    if c ~= nil and seat.Parent then seat.CanCollide = c end
+    colBackup[seat] = nil
+end
+local function calm(seat, hrp, n)
+    for _ = 1, n or 3 do
+        seat.AssemblyLinearVelocity = Vector3.zero
+        seat.AssemblyAngularVelocity = Vector3.zero
+        if hrp then
+            hrp.AssemblyLinearVelocity = Vector3.zero
+            hrp.AssemblyAngularVelocity = Vector3.zero
+        end
+        RunService.Heartbeat:Wait()
+    end
+end
+
+local function usable(seat)
+    if not (seat.Parent and seat:IsA("Seat")) or seat.Occupant or seat.Disabled then return false end
+    local veh = workspace:FindFirstChild("Vehicles")
+    if veh and seat:IsDescendantOf(veh) then return false end
+    if isVehicleSeat(seat) then return false end
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p.Character and seat:IsDescendantOf(p.Character) then return false end
+    end
+    return true
+end
+
+local function scanSeats()
+    local list, n = {}, 0
+    for _, d in ipairs(workspace:GetDescendants()) do
+        if d:IsA("Seat") then list[#list + 1] = d end
+        n += 1
+        if n % 4000 == 0 then task.wait() end
+    end
+    seatCache, seatScanAt = list, os.clock()
+end
+
+local function seatCandidates(hrp)
+    if #seatCache == 0 or os.clock() - seatScanAt > CFG.SEAT_RESCAN then scanSeats() end
+    local function build()
+        local list, now = {}, os.clock()
+        for _, seat in ipairs(seatCache) do
+            if usable(seat) and (seatBad[seat] or 0) < now then list[#list + 1] = seat end
+        end
+        return list
+    end
+    local list = build()
+    if #list == 0 and os.clock() - seatScanAt > 3 then scanSeats() list = build() end
+    local furn = {}
+    for _, s2 in ipairs(list) do
+        if s2.Name == "FurnitureSeat" then furn[#furn + 1] = s2 end
+    end
+    if #furn > 0 then list = furn end
+    if lockedSeat and not (lockedSeat.Parent and usable(lockedSeat) and (seatBad[lockedSeat] or 0) < os.clock()) then
+        lockedSeat = nil
+    end
+    table.sort(list, function(a, b)
+        if a == b then return false end
+        if a == lockedSeat then return true end
+        if b == lockedSeat then return false end
+        return (a.Position - hrp.Position).Magnitude < (b.Position - hrp.Position).Magnitude
+    end)
+    return list
+end
+
+local function sitAnimId(ch)
+    local a = ch and ch:FindFirstChild("Animate")
+    local s0 = a and a:FindFirstChild("sit")
+    local anim = s0 and s0:FindFirstChildWhichIsA("Animation")
+    return anim and anim.AnimationId
+end
+local function animOk(hum)
+    local animator = hum:FindFirstChildOfClass("Animator")
+    local id = sitAnimId(hum.Parent)
+    if not (animator and id and id ~= "") then
+        return hum:GetState() == Enum.HumanoidStateType.Seated
+    end
+    for _, t in ipairs(animator:GetPlayingAnimationTracks()) do
+        if t.IsPlaying and t.Animation and t.Animation.AnimationId == id then return true end
+    end
+    return false
+end
+local function isSeated(hum, hrp, seat)
+    return hum.SeatPart == seat and hum.Sit and (hrp.Position - seat.Position).Magnitude < 8
+end
+
+local function pullSeat(seat, hrp)
+    seatGhost(seat)
+    local want = hrp.CFrame * CFrame.new(0, -2.5, 0)
+    seat.AssemblyLinearVelocity = Vector3.zero
+    seat.AssemblyAngularVelocity = Vector3.zero
+    seat.CFrame = want
+    for _ = 1, 4 do
+        if (seat.Position - want.Position).Magnitude < 3 then return true end
+        task.wait(0.03)
+        seat.CFrame = want
+    end
+    return (seat.Position - hrp.Position).Magnitude < 6
+end
+
+local function sitOn(seat, hum, hrp)
+    for _ = 1, 2 do
+        if hum.Health <= 0 then return false end
+        if hum.SeatPart and hum.SeatPart ~= seat then hum.Sit = false task.wait(0.15) end
+        hrp.AssemblyLinearVelocity = Vector3.zero
+        if not pullSeat(seat, hrp) then return false end
+        pcall(seat.Sit, seat, hum)
+        local t0 = os.clock()
+        while os.clock() - t0 < CFG.ANIM_WAIT do
+            if isSeated(hum, hrp, seat) and animOk(hum) then
+                task.wait(0.05)
+                if isSeated(hum, hrp, seat) and animOk(hum) then return true end
+            end
+            task.wait(0.03)
+        end
+    end
+    return false
+end
+
+local function warpSeat(seat, toCF, hum)
+    local t0 = os.clock()
+    repeat
+        if hum.SeatPart ~= seat then return false end
+        seat.AssemblyLinearVelocity = Vector3.zero
+        seat.AssemblyAngularVelocity = Vector3.zero
+        seat.CFrame = toCF
+        RunService.Heartbeat:Wait()
+    until os.clock() - t0 >= CFG.WARP_HOLD
+    return true
+end
+
+local function dropSeat(seat)
+    if moved[seat] and seat.Parent then seat.CFrame = moved[seat] end
+    seatUnghost(seat)
+    moved[seat] = nil
+    seatBad[seat] = os.clock() + 90
+    if seat == lockedSeat then lockedSeat = nil end
+end
+
+local function restoreSeats()
+    local hum = lp.Character and lp.Character:FindFirstChildOfClass("Humanoid")
+    if hum and hum.SeatPart and moved[hum.SeatPart] then hum.Sit = false task.wait(0.2) end
+    for seat, home in pairs(moved) do
+        if seat.Parent then seat.CFrame = home end
+        seatUnghost(seat)
+        moved[seat] = nil
+    end
+end
+
+local function landingNear(pos, from)
+    local dir = Vector3.new(from.X - pos.X, 0, from.Z - pos.Z)
+    dir = dir.Magnitude > 0.1 and dir.Unit or Vector3.new(0, 0, 1)
+    local flat = pos + dir * 4
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances = { lp.Character }
+    local hit = workspace:Raycast(flat + Vector3.new(0, 12, 0), Vector3.new(0, -40, 0), params)
+    local y = hit and (hit.Position.Y + 3) or (pos.Y + 2)
+    return Vector3.new(flat.X, y, flat.Z)
+end
+
+local function seatWarpTo(pos)
+    local ch = lp.Character
+    local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+    local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+    if not (hrp and hum) or hum.Health <= 0 then return false end
+    if hum.SeatPart then hum.Sit = false task.wait(0.15) end
+    local spot = landingNear(pos, hrp.Position)
+    local face = Vector3.new(pos.X, spot.Y, pos.Z)
+    local want = (face - spot).Magnitude > 0.5 and CFrame.lookAt(spot, face) or CFrame.new(spot)
+    local list = seatCandidates(hrp)
+    if #list == 0 then
+        warn("[Dumpster] ไม่เจอเก้าอี้ที่ใช้ได้ (เดินเข้าใกล้เก้าอี้ให้เกมโหลดก่อน)")
+        return false
+    end
+    for i = 1, math.min(#list, CFG.SEAT_TRIES) do
+        if not (hrp.Parent and hum.Health > 0) then return false end
+        local seat = list[i]
+        moved[seat] = moved[seat] or seat.CFrame
+        local okMove = false
+        if sitOn(seat, hum, hrp) then
+            task.wait(CFG.SIT_COOLDOWN)
+            if isSeated(hum, hrp, seat) then
+                local off = seat.CFrame:ToObjectSpace(hrp.CFrame)
+                okMove = warpSeat(seat, want * off:Inverse(), hum)
+            end
+            if okMove then
+                local t0 = os.clock()
+                while (hrp.Position - spot).Magnitude > 12 and os.clock() - t0 < 0.8 do task.wait(0.03) end
+                okMove = (hrp.Position - spot).Magnitude <= 12
+            end
+            calm(seat, hrp, 3)
+            hum.Sit = false
+            local t1 = os.clock()
+            while hum.SeatPart and os.clock() - t1 < 0.5 do task.wait(0.03) end
+            hrp.AssemblyLinearVelocity = Vector3.zero
+            hrp.AssemblyAngularVelocity = Vector3.zero
+            if okMove then
+                task.wait(0.1)
+                if (hrp.Position - spot).Magnitude <= 12 then
+                    lockedSeat = seat
+                    task.wait(CFG.SETTLE)
+                    return true
+                end
+            end
+            dropSeat(seat)
+        else
+            hum.Sit = false
+            dropSeat(seat)
+        end
+    end
+    return false
+end
+
+local farWorks = nil
+
+local function handle(item, hum)
+    local hrp = hum.Parent and hum.Parent:FindFirstChild("HumanoidRootPart")
+    local r
+    local close = hrp and (hrp.Position - item.pos).Magnitude <= CFG.NEAR
+    if close or farWorks ~= false then
+        r = fireSearch(item.model)
+        if r and not close and farWorks == nil then farWorks = true end
+        if not r and not close and farWorks == nil then farWorks = false end
+    end
+    if not r and CFG.WARP and running then
+        setStatus("วาร์ปด้วยเก้าอี้ไปที่ถัง...")
+        if seatWarpTo(item.pos) then r = fireSearch(item.model) end
+    end
+    if not r then return "noreply" end
+    if r.kind == "empty" then
+        stats.empty += 1
+        return "empty"
+    end
+    stats.other += 1
+    notify(("ผลไม่ใช่ empty: %s %s"):format(tostring(r.kind), tostring(r.msg or "")), 4)
+    return "other"
+end
+
+local function loop()
+    while running do
+        local ch = lp.Character
+        local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+        local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+        if hrp and hum and hum.Health > 0 then
+            local did = false
+            for _, item in ipairs(listDumpsters(hrp)) do
+                if not running then break end
+                local r = results[item.model]
+                local fresh = r and r.kind == "empty" and os.clock() - r.t < CFG.RECHECK
+                if not fresh then
+                    did = true
+                    setStatus(("ค้น %s (ไกล %d) | ค้น %d, ว่าง %d, อื่นๆ %d"):format(
+                        item.model.Name, item.dist, stats.searched, stats.empty, stats.other))
+                    handle(item, hum)
+                    task.wait()
+                end
+            end
+            if not did then
+                setStatus(("ครบทุกถังแล้ว รอรอบใหม่ | ค้น %d, ว่าง %d, อื่นๆ %d"):format(
+                    stats.searched, stats.empty, stats.other))
+                task.wait(0.5)
+            end
+        else
+            task.wait(1)
+        end
+    end
+end
+
+local tab = farmingTab
+if not tab then
+    warn("[Dumpster] ไม่เจอตัวแปร farmingTab (ต้องวางต่อท้ายหลังสร้างแท็บแล้ว)")
+    return
+end
+
+local function setRunning(on)
+    if on == running then return end
+    running = on
+    if on then
+        task.spawn(function()
+            local ok, err = pcall(loop)
+            if not ok then warn("[Dumpster] error: " .. tostring(err)) end
+            running = false
+            restoreSeats()
+        end)
+    else
+        setStatus("ปิดอยู่")
+        task.spawn(restoreSeats)
+    end
+end
+_G.AutoDumpsterToggle = setRunning
+
+farmingTab:Toggle({
+    Title = "Auto Dumpster (ค้นถังขยะวนไปเรื่อยๆ)",
+    Flag = "AutoDumpster",
+    Value = false,
+    Callback = function(s) setRunning(s) end,
+})
+end)()
+
 
 ConfigTab:Section({ Title = "Config Manager" })
 
