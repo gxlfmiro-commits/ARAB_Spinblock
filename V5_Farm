@@ -3511,7 +3511,26 @@ farmingTab:Toggle({
 })
 
 ;(function()
+local want = false
+local api = {}
+local tab = farmingTab
 
+if farmingTab then
+    farmingTab:Toggle({
+        Title = "Auto Dumpster (ค้นถังขยะวนไปเรื่อยๆ)",
+        Flag = "AutoDumpster",
+        Value = false,
+        Callback = function(s)
+            want = s
+            if api.set then api.set(s) end
+        end,
+    })
+else
+    warn("[Dumpster] ไม่เจอตัวแปร farmingTab (ต้องวางต่อท้ายหลังสร้างแท็บแล้ว)")
+end
+
+task.spawn(function()
+    local ok, err = pcall(function()
 local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
 local StarterGui = game:GetService("StarterGui")
@@ -3975,12 +3994,6 @@ local function loop()
     end
 end
 
-local tab = farmingTab
-if not tab then
-    warn("[Dumpster] ไม่เจอตัวแปร farmingTab (ต้องวางต่อท้ายหลังสร้างแท็บแล้ว)")
-    return
-end
-
 local function setRunning(on)
     if on == running then return end
     running = on
@@ -3996,14 +4009,13 @@ local function setRunning(on)
         task.spawn(restoreSeats)
     end
 end
-_G.AutoDumpsterToggle = setRunning
 
-farmingTab:Toggle({
-    Title = "Auto Dumpster (ค้นถังขยะวนไปเรื่อยๆ)",
-    Flag = "AutoDumpster",
-    Value = false,
-    Callback = function(s) setRunning(s) end,
-})
+api.set = setRunning
+_G.AutoDumpsterToggle = setRunning
+if want then setRunning(true) end
+    end)
+    if not ok then warn("[Dumpster] โหลดไม่สำเร็จ: " .. tostring(err)) end
+end)
 end)()
 
 
