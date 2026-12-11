@@ -20,7 +20,7 @@ local Window = WindUI:CreateWindow({
     Icon = "door-open",
     Author = "by KONPOK8",
     Folder = "MyKonxHub",
-    Size = "ScreenGui Size = UDim2.fromOffset(580, 460),
+    Size = UDim2.fromOffset(580, 460),
     MinSize = Vector2.new(560, 350),
     MaxSize = Vector2.new(850, 560),
     ToggleKey = Enum.KeyCode.LeftShift,
