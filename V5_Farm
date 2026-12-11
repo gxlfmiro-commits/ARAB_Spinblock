@@ -3998,7 +3998,7 @@ local function setRunning(on)
 end
 _G.AutoDumpsterToggle = setRunning
 
-farmingtab:Toggle({
+farmingTab:Toggle({
     Title = "Auto Dumpster (ค้นถังขยะวนไปเรื่อยๆ)",
     Flag = "AutoDumpster",
     Value = false,
