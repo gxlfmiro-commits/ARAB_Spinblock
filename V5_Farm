@@ -3771,6 +3771,258 @@ if want then setRunning(true) end
 end)
 end)()
 
+;(function()
+local Lighting = game:GetService("Lighting")
+local Players = game:GetService("Players")
+local StarterGui = game:GetService("StarterGui")
+local HttpService = game:GetService("HttpService")
+
+local FILE = "DekhoiFpsBoost.json"
+
+local CFG = {
+    SKY_ID = "140698133250102",
+    FOLIAGE = { "tree", "bush", "leaf", "leaves", "branch", "foliage", "shrub", "hedge", "flower", "palm", "pine", "twig", "vine", "plant" },
+    PROTECT = { "dumpster", "bin", "seat", "chair", "spawn" },
+    MAX_PART = 60,
+    MAX_MODEL = 80,
+}
+
+local EFFECT_CLASSES = {
+    Atmosphere = true,
+    Clouds = true,
+    BloomEffect = true,
+    BlurEffect = true,
+    ColorCorrectionEffect = true,
+    DepthOfFieldEffect = true,
+    SunRaysEffect = true,
+}
+
+local LIGHT_CLASSES = {
+    PointLight = true,
+    SpotLight = true,
+    SurfaceLight = true,
+}
+
+local opts = { light = false, tex = false, fol = false }
+local conns = {}
+local scanGen = 0
+
+local function notify(t)
+    print("[FPS] " .. tostring(t))
+    pcall(function()
+        StarterGui:SetCore("SendNotification", { Title = "FPS Boost", Text = tostring(t), Duration = 3 })
+    end)
+end
+
+local function loadSaved()
+    local ok, data = pcall(function()
+        if isfile and readfile and isfile(FILE) then
+            return HttpService:JSONDecode(readfile(FILE))
+        end
+    end)
+    if ok and type(data) == "table" then return data end
+    return {}
+end
+
+local function save()
+    pcall(function()
+        if writefile then writefile(FILE, HttpService:JSONEncode(opts)) end
+    end)
+end
+
+local function setProp(name, value)
+    pcall(function() Lighting[name] = value end)
+end
+
+local function nameHas(name, list)
+    name = name:lower()
+    for _, w in ipairs(list) do
+        if name:find(w, 1, true) then return true end
+    end
+    return false
+end
+
+local function isFoliage(o)
+    if not (o:IsA("BasePart") or o:IsA("Model")) then return false end
+    if o:IsA("Terrain") then return false end
+    if not nameHas(o.Name, CFG.FOLIAGE) then return false end
+    if nameHas(o.Name, CFG.PROTECT) then return false end
+    if not o:IsDescendantOf(workspace) then return false end
+    if o:FindFirstChildOfClass("Humanoid") then return false end
+    if o:IsA("BasePart") then
+        local s = o.Size
+        if math.max(s.X, s.Y, s.Z) > CFG.MAX_PART then return false end
+    else
+        local ok, size = pcall(function() return o:GetExtentsSize() end)
+        if not ok or math.max(size.X, size.Y, size.Z) > CFG.MAX_MODEL then return false end
+    end
+    if o:FindFirstChildWhichIsA("ProximityPrompt", true) or o:FindFirstChildWhichIsA("Seat", true) then return false end
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p.Character and o:IsDescendantOf(p.Character) then return false end
+    end
+    return true
+end
+
+local function processInstance(o)
+    local c = o.ClassName
+    if opts.light then
+        if c == "Sky" then
+            if o.Name ~= "FpsSky" then o:Destroy() return end
+        elseif EFFECT_CLASSES[c] then
+            o:Destroy()
+            return
+        elseif LIGHT_CLASSES[c] then
+            o.Enabled = false
+        elseif o:IsA("BasePart") and o.CastShadow then
+            o.CastShadow = false
+        end
+    end
+    if opts.tex then
+        if c == "Decal" or c == "Texture" or c == "SurfaceAppearance" then
+            o:Destroy()
+            return
+        elseif o:IsA("BasePart") then
+            if o.Material ~= Enum.Material.SmoothPlastic then o.Material = Enum.Material.SmoothPlastic end
+            if c == "MeshPart" and o.TextureID ~= "" then o.TextureID = "" end
+        end
+    end
+    if opts.fol and isFoliage(o) then
+        o:Destroy()
+    end
+end
+
+local function fullScan()
+    scanGen += 1
+    local gen = scanGen
+    for _, o in ipairs(Lighting:GetChildren()) do
+        pcall(processInstance, o)
+    end
+    local terrain = workspace:FindFirstChildOfClass("Terrain")
+    if terrain then
+        for _, o in ipairs(terrain:GetChildren()) do
+            pcall(processInstance, o)
+        end
+    end
+    local n = 0
+    for _, o in ipairs(workspace:GetDescendants()) do
+        if gen ~= scanGen then return end
+        if o.Parent then pcall(processInstance, o) end
+        n += 1
+        if n % 2000 == 0 then task.wait() end
+    end
+end
+
+local function buildSky()
+    local existing = Lighting:FindFirstChild("FpsSky")
+    if existing then return end
+    local sky
+    local okObj, objs = pcall(function() return game:GetObjects("rbxassetid://" .. CFG.SKY_ID) end)
+    if okObj and objs then
+        for _, ob in ipairs(objs) do
+            if ob:IsA("Sky") then sky = ob break end
+            local inner = ob:FindFirstChildWhichIsA("Sky", true)
+            if inner then sky = inner break end
+        end
+    end
+    if not sky then
+        sky = Instance.new("Sky")
+        local id = "rbxassetid://" .. CFG.SKY_ID
+        sky.SkyboxBk = id
+        sky.SkyboxDn = id
+        sky.SkyboxFt = id
+        sky.SkyboxLf = id
+        sky.SkyboxRt = id
+        sky.SkyboxUp = id
+        sky.StarCount = 0
+    end
+    sky.Name = "FpsSky"
+    sky.Parent = Lighting
+end
+
+local function applyLighting()
+    setProp("FogStart", 0)
+    setProp("FogEnd", 9e9)
+    setProp("GlobalShadows", false)
+    setProp("Brightness", 2)
+    setProp("ClockTime", 14)
+    setProp("Ambient", Color3.fromRGB(170, 170, 170))
+    setProp("OutdoorAmbient", Color3.fromRGB(170, 170, 170))
+    setProp("EnvironmentDiffuseScale", 0)
+    setProp("EnvironmentSpecularScale", 0)
+    setProp("ShadowSoftness", 0)
+    pcall(function() settings().Rendering.QualityLevel = Enum.QualityLevel.Level01 end)
+    task.spawn(function()
+        local ok, err = pcall(buildSky)
+        if not ok then warn("[FPS] ตั้ง Sky ไม่สำเร็จ: " .. tostring(err)) end
+    end)
+end
+
+local function ensureConns()
+    if #conns > 0 then return end
+    conns[#conns + 1] = workspace.DescendantAdded:Connect(function(o)
+        pcall(processInstance, o)
+    end)
+    conns[#conns + 1] = Lighting.ChildAdded:Connect(function(o)
+        pcall(processInstance, o)
+    end)
+    conns[#conns + 1] = Lighting:GetPropertyChangedSignal("FogEnd"):Connect(function()
+        if opts.light and Lighting.FogEnd < 1e8 then setProp("FogEnd", 9e9) end
+    end)
+    conns[#conns + 1] = Lighting:GetPropertyChangedSignal("GlobalShadows"):Connect(function()
+        if opts.light and Lighting.GlobalShadows then setProp("GlobalShadows", false) end
+    end)
+end
+
+local function apply(name, fromSaved)
+    if opts[name] then return end
+    opts[name] = true
+    if not fromSaved then save() end
+    if name == "light" then applyLighting() end
+    ensureConns()
+    task.spawn(function()
+        local ok, err = pcall(fullScan)
+        if not ok then warn("[FPS] error: " .. tostring(err)) end
+        notify("ทำเสร็จแล้ว: " .. name)
+    end)
+end
+
+local Tab = ConfigTab
+if ConfigTab then
+    ConfigTab:Button({
+        Title = "FPS Boost: ลบหมอก/แสง/เงา + ตั้ง Sky (ถาวร)",
+        Callback = function()
+            pcall(apply, "light")
+        end,
+    })
+    ConfigTab:Button({
+        Title = "ลบ Texture ทั้งหมด (ถาวร)",
+        Callback = function()
+            pcall(apply, "tex")
+        end,
+    })
+    ConfigTab:Button({
+        Title = "ลบต้นไม้/พุ่มไม้/กิ่งไม้/ใบไม้ (ถาวร)",
+        Callback = function()
+            pcall(apply, "fol")
+        end,
+    })
+else
+    warn("[FPS] ไม่เจอแท็บ (ต้องวางหลังประกาศ ConfigTab หรือ farmingTab)")
+end
+
+task.spawn(function()
+    if not game:IsLoaded() then game.Loaded:Wait() end
+    local s = loadSaved()
+    for name in pairs(opts) do
+        if s[name] == true then pcall(apply, name, true) end
+    end
+end)
+
+_G.FpsBoostApply = function(name)
+    pcall(apply, name)
+end
+end)()
+
 
 ConfigTab:Section({ Title = "Config Manager" })
 
