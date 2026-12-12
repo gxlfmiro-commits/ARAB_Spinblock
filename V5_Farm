@@ -2427,6 +2427,59 @@ do
     end
 end
 
+-- วางต่อจาก farmingTab:Toggle "Auto ฝากเงิน ATM"
+-- (ไม่บังคับ) ใน maybeBank ใต้บรรทัด  BANK.total += total  เพิ่ม:  _G.XXBankBalance = tonumber(bal) or _G.XXBankBalance
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local lp = Players.LocalPlayer
+
+local bankButton = farmingTab:Button({
+    Title = "🏦 Bank Balance :",
+    Desc = "<font color=\"rgb(0,255,255)\">$0</font>", -- สีฟ้าสดใส
+    Locked = false,
+    Callback = function()
+        -- ไม่ต้องทำอะไรเมื่อกด
+    end
+})
+
+-- สร้างปุ่มสำหรับดูเงินในมือ
+local handButton = farmingTab:Button({
+    Title = "💵 Hand Balance :",
+    Desc = "<font color=\"rgb(0,255,0)\">$0</font>", -- สีเขียวสดใส
+    Locked = false,
+    Callback = function()
+        -- ไม่ต้องทำอะไรเมื่อกด
+    end
+})
+
+-- ฟังก์ชันดึงจำนวนเงิน ATM (แมพนี้ไม่มีโมดูล Data: หาจากแอตทริบิวต์ที่ชื่อมี bank ก่อน ไม่งั้นใช้ยอดตอนฝากล่าสุด)
+local function GetBankMoney()
+    for k, v in pairs(lp:GetAttributes()) do
+        if type(v) == "number" and tostring(k):lower():find("bank", 1, true) then
+            return v
+        end
+    end
+    return tonumber(_G.XXBankBalance) or 0
+end
+
+-- ฟังก์ชันดึงจำนวนเงินในมือ (แอตทริบิวต์ตัวเดียวกับ cashNow ของสคริปต์ฟาร์ม)
+local function GetHandMoney()
+    return tonumber(lp:GetAttribute("Money")) or tonumber(lp:GetAttribute("Cash")) or 0
+end
+
+-- อัปเดต Desc ทุกเฟรม
+RunService.RenderStepped:Connect(function()
+    if bankButton and bankButton.SetDesc then
+        local bankMoney = GetBankMoney()
+        bankButton:SetDesc(("<font color=\"rgb(0,255,255)\">$%s</font>"):format(tostring(bankMoney)))
+    end
+    if handButton and handButton.SetDesc then
+        local handMoney = GetHandMoney()
+        handButton:SetDesc(("<font color=\"rgb(0,255,0)\">$%s</font>"):format(tostring(handMoney)))
+    end
+end)
+
+
 -- FARM 1/2: วางก่อน แล้ววาง Farm 2/2 ต่อท้ายทันที (ห้ามมีอะไรคั่น)
 do
     local Players = game:GetService("Players")
