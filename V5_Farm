@@ -2695,6 +2695,9 @@ RunService.RenderStepped:Connect(function()
     end
 end)
 
+farmingTab:Divider()
+farmingTab:Space()
+
 
 -- FARM 1/2: วางก่อน แล้ววาง Farm 2/2 ต่อท้ายทันที (ห้ามมีอะไรคั่น)
 do
@@ -3506,7 +3509,7 @@ end
 do
     local initial = deliveryValues()
     deliveryDropdown = farmingTab:Dropdown({
-        Title = "เลือกของที่จะส่งให้ลูกค้า",
+        Title = "Delivery Order",
         Values = initial,
         Value = initial[1],
         Multi = false,
@@ -3536,6 +3539,7 @@ do
 end
 farmingTab:Toggle({
     Title = "Auto Delivery",
+    Desc = "ออโต้รับออเดอร์ส่งของ เปิดAnti Afk ออโต้รับออเดอร์ส่งของ",
     Flag = "DeliveryOn",
     Value = false,
     Callback = function(s)
@@ -3543,6 +3547,8 @@ farmingTab:Toggle({
         if s then _G.StartDeliver() else _G.StopDeliver() end
     end,
 })
+
+farmingTab:Divider()
 
 farmingTab:Input({
     Title = "ATM :",
@@ -3564,6 +3570,9 @@ farmingTab:Toggle({
     end,
 })
 
+farmingTab:Divider()
+farmingTab:Space()
+
 ;(function()
 local want = false
 local api = {}
@@ -3572,7 +3581,8 @@ local tab = farmingTab
 
 if farmingTab then
     toggleEl = farmingTab:Toggle({
-        Title = "Auto Dumpster (ค้นถังขยะวนไปเรื่อยๆ)",
+        Title = "Auto Dumpster",
+    Desc = "ออโต้เปิดถังขยะ เมื่อได้กล่องดำให้ปิดฟังก์ชันด้วยแล้วเอาไปส่งเองเลย(ล่าสัตว์)",
         Flag = "AutoDumpster",
         Value = false,
         Callback = function(s)
