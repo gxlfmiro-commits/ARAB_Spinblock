@@ -221,20 +221,22 @@ do
         PickInterval = 0.01,
         Stale = 0.1,
         Lead = true,
-        DebugShot = false,   -- true = ยิงแล้วพิมพ์โครงสร้างข้อมูลช็อต + ก๊อปลงคลิปบอร์ด (ไว้ไล่บั๊ก)
-        VelSource = "engine",  -- "auto" = ใช้ velocity ของเกมก่อน ถ้าอ่านได้ ~0 ค่อยใช้ค่าที่วัดเอง | "engine" = velocity อย่างเดียว | "measured" = วัดเองอย่างเดียว
-        BulletSpeed = 0,   -- studs/วินาที ของกระสุน: ยิ่งต่ำยิ่งนำหน้ามาก (0 = ไม่คิดเวลากระสุนบิน)
-        LeadBase = 0.165,     -- ชดเชยคงที่ (วินาที) เผื่อความหน่วงการแสดงผลของเป้า
-        PingScale = 0,     -- เท่าตัวของ ping ที่ชดเชย (0 = ไม่ชดเชย ping)
+        VelSource = "auto",  -- "auto" = ใช้ velocity ของเกมก่อน ถ้าอ่านได้ ~0 ค่อยใช้ค่าที่วัดเอง | "engine" = velocity อย่างเดียว | "measured" = วัดเองอย่างเดียว
+        BulletSpeed = 0,     -- studs/วินาที ของกระสุน: ยิ่งต่ำยิ่งนำหน้ามาก (0 = ไม่คิดระยะ ใช้เวลานำคงที่ LeadBase)
+        LeadBase = 0.165,    -- เวลานำหน้า (วินาที): นำ = ความเร็ว x ค่านี้ (เท่ากับสคริปต์ที่ใช้ได้)
+        PingScale = 0,       -- เท่าตัวของ ping ที่ชดเชยเพิ่ม (0 = ไม่ชดเชย)
         VelRate = 12,        -- ความไวของการวัดความเร็วเอง: สูง = ตามการเลี้ยวไวแต่สั่น / ต่ำ = นิ่งแต่ช้า
         MaxTrackSpeed = 600, -- ความเร็วเกินนี้ถือว่าวาร์ป/เกิดใหม่ ทิ้งค่าวัด
-        MaxLeadTime = 1,   -- เวลานำหน้าสูงสุด (วินาที) กันเดาไกลเกินจริง
+        MaxLeadTime = 1,       -- เวลานำหน้าสูงสุด (วินาที) กันเดาไกลเกินจริง
         PredictY = false,    -- true = นำหน้าแนวตั้งด้วย (เช่น เป้ากระโดด/บินอยู่)
-        MinSpeed = 0,        -- ช้ากว่านี้ถือว่ายืนอยู่ ไม่นำหน้า
-        MaxLead = 9999,        -- ระยะนำหน้าสูงสุด (studs) เดิม 8 สั้นไปสำหรับรถ
+        MinSpeed = 0,        -- ช้ากว่านี้ถือว่ายืนอยู่ ไม่นำหน้า (0 = นำหน้าเสมอ)
+        MaxLead = 9999,      -- ระยะนำหน้าสูงสุด (studs) ตั้งสูงเท่ากับไม่จำกัด
+        CarMultiplier = 1.2, -- เป้านั่งรถ: คูณความเร็วรถเพิ่มเท่านี้
         TracerEnabled = true,
         TracerLife = 1,
         TracerRainbowAt = 0.4,
+        HideLines = false,       -- true = ซ่อนเส้นทั้งหมด (เส้นล็อกขาวดำบนจอ + เส้นกระสุน)
+        LineToPredicted = true,  -- เส้นล็อกบนจอชี้ไปจุดที่นำหน้าแล้ว (เห็นว่ามันนำจริง) / false = ชี้ที่ตัวเป้า
     }
     local Excluded = {} -- [playerName] = true
     local env = (typeof(getgenv) == "function" and getgenv()) or _G
@@ -345,23 +347,27 @@ do
         end
     end)
     local function predictPosition(basePos, root)
-        if not (root and CFG.Lead) then return basePos end
+        if not (root and CFG.Lead) then return basePos, "Lead ปิดอยู่" end
 
         -- velocity ของเกม (คนขับรถ = ใช้ของรถ) เหมือนเดิม
         local model = root.Parent
-        local velocity = root.AssemblyLinearVelocity
+        local engine = root.AssemblyLinearVelocity
         local seat = model and findVehiclePart(model, root)
-        if seat then velocity = seat.AssemblyLinearVelocity end
+        if seat then engine = seat.AssemblyLinearVelocity end
 
         local tr = track[root]
         local measured = tr and tr.vel or Vector3.zero
+        local velocity = engine
         if CFG.VelSource == "measured" then
             velocity = measured
-        elseif CFG.VelSource == "auto" and velocity.Magnitude < CFG.MinSpeed then
+        elseif CFG.VelSource == "auto" and velocity.Magnitude < 0.5 then
             velocity = measured -- ค่าของเกมเป็น ~0 แต่ตำแหน่งขยับจริง
         end
+        if seat then velocity = velocity * CFG.CarMultiplier end
         if not CFG.PredictY then velocity = Vector3.new(velocity.X, 0, velocity.Z) end
-        if velocity.Magnitude < CFG.MinSpeed then return basePos end
+        local info = ("engine=%.1f measured=%.1f%s ติดตาม=%s ใช้=%.1f"):format(
+            engine.Magnitude, measured.Magnitude, seat and "(รถ)" or "", tostring(tr ~= nil), velocity.Magnitude)
+        if velocity.Magnitude < CFG.MinSpeed then return basePos, info .. " -> ช้ากว่า MinSpeed ไม่นำ" end
 
         local cam = workspace.CurrentCamera
         local origin = cam and cam.CFrame.Position or basePos
@@ -380,7 +386,7 @@ do
 
         local offset = velocity * t
         if offset.Magnitude > CFG.MaxLead then offset = offset.Unit * CFG.MaxLead end
-        return basePos + offset
+        return basePos + offset, info .. (" -> t=%.2f นำ=%.1f studs"):format(t, offset.Magnitude)
     end
     local rp = RaycastParams.new()
     rp.FilterType = Enum.RaycastFilterType.Exclude
@@ -446,39 +452,14 @@ do
     end
 
 -- LOCK 2/2: วางต่อจาก Lock 1/2 ทันที
-    local lastDump = 0
 -- LOCK 2/2: วางต่อจาก LOCK 1/2 ทันที
-    local function dumpShot(a)
-        if os.clock() - lastDump < 1 then return end
-        lastDump = os.clock()
-        local parts = {}
-        for i = 1, a.n do
-            local v = a[i]
-            local d
-            if type(v) == "table" then
-                local c = 0
-                for _ in pairs(v) do c += 1 end
-                local _, first = next(v)
-                d = ("table(%d) ตัวแรก=%s"):format(c, first ~= nil and typeof(first) or "-")
-            elseif typeof(v) == "Instance" then
-                d = "Instance " .. v.ClassName .. " " .. v.Name
-            else
-                d = typeof(v) .. ":" .. tostring(v)
-            end
-            parts[#parts + 1] = ("[%d]=%s"):format(i, d)
-        end
-        local text = table.concat(parts, " | ")
-        print("[Shot] " .. text)
-        if typeof(setclipboard) == "function" then pcall(setclipboard, text) end
-    end
     local function rewrite(a)
         if a[2] ~= "shoot" or typeof(a[4]) ~= "Vector3" then return false end
-        if CFG.DebugShot then pcall(dumpShot, a) end
         local tgt = cache.target
         if not (tgt and tgt.head.Parent and os.clock() - cache.t < CFG.Stale) then return false end
         if tgt.hum.Health <= CFG.MinHealthSkip then return false end
         local spot = aimSpotOf(tgt)
-        local predicted = predictPosition(spot, tgt.root)
+        local predicted = (predictPosition(spot, tgt.root))
         local j = CFG.Jitter
         local aimPos = predicted + Vector3.new(
             (math.random() - 0.5) * 2 * j, (math.random() - 0.5) * 2 * j, (math.random() - 0.5) * 2 * j)
@@ -486,7 +467,7 @@ do
         -- ลูกซองยิงทีเดียวหลายเม็ด: a[8] มีหนึ่งช่องต่อเม็ด เก็บจำนวนช่องเดิมไว้แล้วใส่หัวเป้าให้ครบทุกช่อง
         local pellets = (type(a[8]) == "table" and #a[8] > 0) and #a[8] or 1
         a[8] = table.create(pellets, tgt.head)
-        if CFG.TracerEnabled then spawnTracer(aimPos) end
+        if CFG.TracerEnabled and not CFG.HideLines then spawnTracer(aimPos) end
         return true
     end
     local old
@@ -622,10 +603,13 @@ do
         local cam = workspace.CurrentCamera
         if tgt and tgt.head.Parent and cam then
             local spot = aimSpotOf(tgt)
+            if CFG.LineToPredicted then spot = (predictPosition(spot, tgt.root)) end
             local sp, on = cam:WorldToViewportPoint(spot)
             if on then
                 local vp = cam.ViewportSize
-                drawStrands(Vector2.new(vp.X / 2, vp.Y / 2), Vector2.new(sp.X, sp.Y))
+                if CFG.HideLines then hideStrands() else
+                    drawStrands(Vector2.new(vp.X / 2, vp.Y / 2), Vector2.new(sp.X, sp.Y))
+                end
                 return
             end
         end
@@ -634,42 +618,64 @@ do
     CombatTab:Section({ Title = "Aim Silent :" })
     CombatTab:Toggle({
         Title = "Aim Silent",
+        Desc = "เปิด/ปิดระบบล็อกเป้า ตอนยิงกระสุนจะพุ่งไปหาเป้าที่อยู่ในวง FOV",
         Flag = "AimOn",
         Value = CFG.On,
         Callback = function(s) CFG.On = s end,
     })
+
+CombatTab:Divider()
+CombatTab:Space()
+
     CombatTab:Toggle({
         Title = "Show FOV",
+        Desc = "แสดงวงกลม FOV บนจอ ไว้ดูขอบเขตที่ล็อกเป้า",
         Flag = "AimShowFOV",
         Value = CFG.ShowFOV,
         Callback = function(s) CFG.ShowFOV = s end,
     })
+    CombatTab:Toggle({
+        Title = "Hide Lines",
+        Desc = "ซ่อนเส้นล็อกขาวดำบนจอ และเส้นกระสุนที่ลากไปหาเป้า",
+        Flag = "AimHideLines",
+        Value = CFG.HideLines,
+        Callback = function(s) CFG.HideLines = s end,
+    })
+
+CombatTab:Divider()
+CombatTab:Space()
+
     CombatTab:Slider({
-        Title = "ระยะล็อคเป้าหมาย (studs)",
+        Title = "Lock Range",
+        Desc = "ระยะไกลสุดที่จะล็อกเป้า (studs)",
         Flag = "AimLockRange",
         Value = { Min = 100, Max = 1500, Default = CFG.LockRange },
         Callback = function(v) CFG.LockRange = v end,
     })
     CombatTab:Slider({
-        Title = "ตำแหน่งที่ล็อค (100=หัว 80≈คอ 50=ตัว)",
+        Title = "Hit Position",
+        Desc = "ตำแหน่งที่ล็อก: 100 = หัว, 80 ≈ คอ, 50 = ตัว",
         Flag = "AimHitPercent",
         Value = { Min = 50, Max = 100, Default = CFG.HitPercent },
         Callback = function(v) CFG.HitPercent = v end,
     })
     CombatTab:Toggle({
-        Title = "ล็อคทะลุกำแพง",
+        Title = "Lock Through Walls",
+        Desc = "ล็อกเป้าได้แม้มีกำแพงบัง (ปิด = ไม่ล็อกเป้าที่อยู่หลังกำแพง)",
         Flag = "AimWallCheck",
         Value = not CFG.WallCheck,
         Callback = function(s) CFG.WallCheck = not s end,
     })
     CombatTab:Slider({
-        Title = "ขนาด FOV",
+        Title = "FOV Size",
+        Desc = "ขนาดวงกลม FOV (ใหญ่ = ล็อกกว้างขึ้น)",
         Flag = "AimFOVSize",
         Value = { Min = 100, Max = 2000, Default = CFG.FOV },
         Callback = function(v) CFG.FOV = v end,
     })
     CombatTab:Slider({
-        Title = "เลือดต่ำกว่านี้ไม่ล็อค",
+        Title = "Skip Low Health",
+        Desc = "เป้าที่เลือดต่ำกว่าค่านี้จะไม่ถูกล็อก",
         Flag = "AimMinHealthSkip",
         Value = { Min = 0, Max = 30, Default = CFG.MinHealthSkip },
         Callback = function(v) CFG.MinHealthSkip = v end,
@@ -681,16 +687,31 @@ do
         end
         return names
     end
-    CombatTab:Dropdown({
-        Title = "ยกเว้นไม่ล็อคเป้า (ไฮไลท์เขียว)",
+CombatTab:Divider()
+CombatTab:Space()
+    local excludeDropdown
+    excludeDropdown = CombatTab:Dropdown({
+        Title = "Exclude Players",
+        Desc = "เลือกผู้เล่นที่จะไม่ล็อก (ไฮไลท์เขียว) กดซ้ำเพื่อเอาออกได้จนว่าง",
         Values = playerNames(),
         Multi = true,
+        AllowNone = true,
         Flag = "AimExcludedPlayers",
         Value = {},
         Callback = function(selected)
             table.clear(Excluded)
             if type(selected) == "table" then
-                for _, name in pairs(selected) do Excluded[name] = true end
+                for k, v in pairs(selected) do
+                    if type(v) == "string" then
+                        Excluded[v] = true
+                    elseif type(v) == "table" and (v.Title or v.Name) then
+                        Excluded[v.Title or v.Name] = true
+                    elseif v == true and type(k) == "string" then
+                        Excluded[k] = true
+                    end
+                end
+            elseif type(selected) == "string" and selected ~= "" then
+                Excluded[selected] = true
             end
             refreshHighlights()
         end,
@@ -709,6 +730,7 @@ do
         tryRefreshDropdown()
     end)
 end
+
 
 
 local applyWeaponBtn = applyTab:Button({
@@ -1006,6 +1028,175 @@ applyTab:Toggle({
 })
 
 do
+    local DASH = {
+        Mult = 1.4,       -- เร็วกว่าเดิมกี่เท่า (คิดจาก WalkSpeed ตอนนั้น รวมตอนกดสปรินต์) ปรับด้วยสไลด์ได้ 1.0 - 1.4
+        MIN = 1.0,
+        MAX = 1.4,
+        MAX_DELTA = 0.05, -- กันกระโดดไกลตอนเฟรมสะดุด (วินาที)
+    }
+    local conn
+
+    local function startDash()
+        if conn then return end
+        conn = RunService.RenderStepped:Connect(function(delta)
+            local ch = lp.Character
+            local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+            local root = ch and ch:FindFirstChild("HumanoidRootPart")
+            if not (hum and root) or hum.Health <= 0 then return end
+            if hum.Sit or hum.SeatPart then return end -- นั่งอยู่ (รวมตอนวาร์ปด้วยเก้าอี้) ไม่ยุ่ง
+            local moveDir = hum.MoveDirection
+            if moveDir.Magnitude > 0 then
+                local extra = hum.WalkSpeed * (DASH.Mult - 1) -- ความเร็วที่บวกเพิ่ม (studs/วินาที) ค่า 1.0 = ไม่เพิ่ม
+                root.CFrame = root.CFrame + moveDir.Unit * extra * math.min(delta, DASH.MAX_DELTA)
+            end
+        end)
+        note(("พุ่งเปิดแล้ว x%.2f"):format(DASH.Mult))
+    end
+
+    local function stopDash()
+        if conn then conn:Disconnect() conn = nil end
+        note("พุ่งปิดแล้ว")
+    end
+
+    if env.DashStop then pcall(env.DashStop) end
+    env.DashStop = function() stopDash() env.DashStop = nil end
+    _G.StartDash, _G.StopDash, _G.DashConfig = startDash, stopDash, DASH -- ปรับตอนรันได้: _G.DashConfig.Mult = 1.3
+
+    if CheaterTab then
+        CheaterTab:Slider({
+            Title = "Speed Multiplier",
+            Desc = "เร็วกว่าเดิมกี่เท่า (1.0 = ไม่เพิ่ม, 1.4 = เร็วสุด) ปรับได้ตอนเปิดอยู่",
+            Flag = "DashMult",
+            Step = 0.05,
+            Value = { Min = DASH.MIN, Max = DASH.MAX, Default = DASH.Mult },
+            Callback = function(v)
+                DASH.Mult = math.clamp(tonumber(v) or DASH.Mult, DASH.MIN, DASH.MAX)
+            end,
+        })
+        CheaterTab:Toggle({
+            Title = "Speed",
+            Desc = "เดินแล้วพุ่งเร็วกว่าเดิมตามค่าที่ตั้งในสไลด์ Speed Multiplier",
+            Flag = "DashSpeed",
+            Value = false,
+            Callback = function(s) if s then startDash() else stopDash() end end,
+        })
+    else
+        startDash()
+    end
+end
+
+
+-- Jump (กันพัง) | วางหลังประกาศ CheaterTab
+do
+    local Players = game:GetService("Players")
+    local RunService = game:GetService("RunService")
+    local LocalPlayer = Players.LocalPlayer
+
+    if not CheaterTab then
+        warn("[Jump] ไม่พบ CheaterTab (วางสคริปต์หลังประกาศแท็บ)")
+        return
+    end
+
+    -- รันซ้ำแล้วไม่ซ้อนกัน: เลิกการเชื่อมต่อของรอบก่อน
+    local env = (typeof(getgenv) == "function" and getgenv()) or _G
+    for _, c in ipairs(env.JumpConns or {}) do pcall(function() c:Disconnect() end) end
+    local conns = {}
+    env.JumpConns = conns
+
+    local JumpEnabled = false
+    local JumpValue = 20
+    local JUMP_MIN, JUMP_MAX = 10, 200
+
+    -- เก็บค่าเดิมของแต่ละ Humanoid ไว้คืนตอนปิด (ของเดิมฮาร์ดโค้ด 50 / 7.2 ซึ่งอาจไม่ตรงกับเกม)
+    local originals = setmetatable({}, { __mode = "k" })
+
+    local function getHumanoid()
+        local char = LocalPlayer and LocalPlayer.Character
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        if hum and hum.Parent then return hum end
+        return nil
+    end
+
+    local function ApplyJump(value)
+        local v = tonumber(value) or JumpValue
+        JumpValue = math.clamp(v, JUMP_MIN, JUMP_MAX)
+        local hum = getHumanoid()
+        if not hum then return end
+        if not originals[hum] then
+            originals[hum] = { power = hum.JumpPower, height = hum.JumpHeight }
+        end
+        -- เขียนเฉพาะตอนค่าเปลี่ยน ไม่เขียนซ้ำทุกเฟรม
+        if hum.JumpPower ~= JumpValue then hum.JumpPower = JumpValue end
+        local h = JumpValue / 2
+        if hum.JumpHeight ~= h then hum.JumpHeight = h end
+    end
+
+    local function RemoveJump()
+        local hum = getHumanoid()
+        if not hum then return end
+        local o = originals[hum]
+        hum.JumpPower = o and o.power or 50
+        hum.JumpHeight = o and o.height or 7.2
+    end
+
+    local function safe(fn, ...)
+        local ok, err = pcall(fn, ...)
+        if not ok then warn("[Jump] error: " .. tostring(err)) end
+        return ok
+    end
+
+    pcall(function()
+        CheaterTab:Slider({
+            Title = "Jump Height",
+            Step = 1,
+            Value = { Min = JUMP_MIN, Max = JUMP_MAX, Default = JumpValue },
+            Callback = function(value)
+                JumpValue = math.clamp(tonumber(value) or JumpValue, JUMP_MIN, JUMP_MAX)
+                if JumpEnabled then safe(ApplyJump, JumpValue) end
+            end,
+        })
+    end)
+
+    pcall(function()
+        CheaterTab:Toggle({
+            Title = "Jump",
+            Flag = "JumpEnabled",
+            Value = JumpEnabled,
+            Callback = function(state)
+                JumpEnabled = state and true or false
+                if not JumpEnabled then safe(RemoveJump) end
+            end,
+        })
+    end)
+
+    -- อัปเดตทุกเฟรม (พังซ้ำเกิน 30 ครั้งปิดระบบเอง ไม่ให้ error รัวทุกเฟรม)
+    local fails = 0
+    conns[#conns + 1] = RunService.RenderStepped:Connect(function()
+        if not JumpEnabled then return end
+        local ok, err = pcall(ApplyJump, JumpValue)
+        if ok then
+            fails = 0
+        else
+            fails += 1
+            if fails == 1 then warn("[Jump] error: " .. tostring(err)) end
+            if fails >= 30 then
+                JumpEnabled = false
+                warn("[Jump] พังซ้ำ 30 ครั้ง ปิดระบบกระโดด")
+            end
+        end
+    end)
+
+    -- เกิดใหม่: รอ Humanoid แบบมีเวลาจำกัด แทน task.wait(1) ที่อาจเร็ว/ช้าเกินไป
+    conns[#conns + 1] = LocalPlayer.CharacterAdded:Connect(function(char)
+        local hum = char:WaitForChild("Humanoid", 10)
+        if hum and JumpEnabled then safe(ApplyJump, JumpValue) end
+    end)
+end
+
+CheaterTab:Divider()
+CheaterTab:Space()
+
+do
     local Players = game:GetService("Players")
     local CoreGui = game:GetService("CoreGui")
     local LP = Players.LocalPlayer
@@ -1196,7 +1387,7 @@ do
 
     if CheaterTab then
         CheaterTab:Toggle({
-            Title = "ซ่อนชื่อตัวเอง",
+            Title = "Hide Name",
             Flag = "HideOwnTag",
             Value = false,
             Callback = setHidden,
@@ -1214,53 +1405,6 @@ local function note(text)
     print("[DashTP] " .. text)
     if type(WindUI) == "table" then
         pcall(function() WindUI:Notify({ Title = "DashTP", Content = text, Duration = 3 }) end)
-    end
-end
-
--- ================= 1) พุ่ง =================
-do
-    local DASH = {
-        Mult = 1.4,      -- เร็วกว่าเดิมกี่เท่า (คิดจาก WalkSpeed ตอนนั้น รวมตอนกดสปรินต์)
-        MAX_DELTA = 0.05, -- กันกระโดดไกลตอนเฟรมสะดุด (วินาที)
-    }
-    local conn
-
-    local function startDash()
-        if conn then return end
-        conn = RunService.RenderStepped:Connect(function(delta)
-            local ch = lp.Character
-            local hum = ch and ch:FindFirstChildOfClass("Humanoid")
-            local root = ch and ch:FindFirstChild("HumanoidRootPart")
-            if not (hum and root) or hum.Health <= 0 then return end
-            if hum.Sit or hum.SeatPart then return end -- นั่งอยู่ (รวมตอนวาร์ปด้วยเก้าอี้) ไม่ยุ่ง
-            local moveDir = hum.MoveDirection
-            if moveDir.Magnitude > 0 then
-                local extra = hum.WalkSpeed * (DASH.Mult - 1) -- ความเร็วที่บวกเพิ่ม (studs/วินาที)
-                root.CFrame = root.CFrame + moveDir.Unit * extra * math.min(delta, DASH.MAX_DELTA)
-            end
-        end)
-        note(("พุ่งเปิดแล้ว x%.1f"):format(DASH.Mult))
-    end
-
-    local function stopDash()
-        if conn then conn:Disconnect() conn = nil end
-        note("พุ่งปิดแล้ว")
-    end
-
-    if env.DashStop then pcall(env.DashStop) end
-    env.DashStop = function() stopDash() env.DashStop = nil end
-    _G.StartDash, _G.StopDash, _G.DashConfig = startDash, stopDash, DASH -- ปรับตอนรันได้: _G.DashConfig.Mult = 1.3
-
-    if CheaterTab then
-        CheaterTab:Toggle({
-            Title = "พุ่ง (x1.5)",
-            Desc = "เดินแล้วพุ่งเร็วกว่าเดิม 1.5 เท่า",
-            Flag = "DashSpeed",
-            Value = false,
-            Callback = function(s) if s then startDash() else stopDash() end end,
-        })
-    else
-        startDash()
     end
 end
 
@@ -3399,8 +3543,9 @@ farmingTab:Toggle({
         if s then _G.StartDeliver() else _G.StopDeliver() end
     end,
 })
+
 farmingTab:Input({
-    Title = "ฝากเมื่อเงินสดถึง ($) พิมพ์ตัวเลข",
+    Title = "ATM :",
     Flag = "BankAtText",
     Value = "50000",
     Placeholder = "เช่น 50000 หรือ 50k",
@@ -3408,8 +3553,10 @@ farmingTab:Input({
         if _G.SetBankAt then _G.SetBankAt(text) end
     end,
 })
+
 farmingTab:Toggle({
-    Title = "Auto ฝากเงิน ATM",
+    Title = "Auto ATM",
+    Desc = "ไปฝากเงิน สามารถเขียนจำนวนได้ด้านบน",
     Flag = "AutoBank",
     Value = false,
     Callback = function(s)
@@ -3929,6 +4076,210 @@ if want then setRunning(true) end
     if not ok then warn("[Dumpster] โหลดไม่สำเร็จ: " .. tostring(err)) end
 end)
 end)()
+
+-- Server tab (XXSpin) | วางหลังประกาศ MainSection / ConfigTab / Window ของฮับ
+do
+    local Players = game:GetService("Players")
+    local RunService = game:GetService("RunService")
+    local TeleportService = game:GetService("TeleportService")
+    local HttpService = game:GetService("HttpService")
+    local LocalPlayer = Players.LocalPlayer
+
+    -- แมพนี้ไม่มีแท็บ Server: สร้างใหม่ ถ้าสร้างไม่ได้ใช้แท็บ setting แทน
+    local okTab, ServerTab = pcall(function()
+        return MainSection:Tab({ Title = "Server :", Icon = "server" })
+    end)
+    if not (okTab and ServerTab) then ServerTab = ConfigTab end
+    if not ServerTab then
+        warn("[Server] ไม่พบแท็บ (วางหลังประกาศ MainSection/ConfigTab)")
+        return
+    end
+
+    -- รันซ้ำแล้วไม่ซ้อนกัน
+    local env = (typeof(getgenv) == "function" and getgenv()) or _G
+    env.ServerGen = (env.ServerGen or 0) + 1
+    local GEN = env.ServerGen
+    local function alive() return env.ServerGen == GEN end
+    if env.ServerConn then pcall(function() env.ServerConn:Disconnect() end) end
+
+    local placeId = game.PlaceId -- ใช้แมพปัจจุบันเสมอ (ของเดิมฮาร์ดโค้ด PlaceId ของแมพ BlockSpin)
+    local jobInput = ""
+    local TargetPlayers = 22
+
+    local function notify(title, text)
+        print(("[Server] %s: %s"):format(title, text))
+        pcall(function() WindUI:Notify({ Title = title, Content = text, Duration = 3 }) end)
+    end
+
+    -- ---------- Ping / FPS / Players ----------
+    local statsButton
+    pcall(function()
+        statsButton = ServerTab:Button({
+            Title = '<font color="rgb(255,0,0)">Ping : 0ms</font> | <font color="rgb(0,255,0)">FPS : 0</font> | <font color="rgb(0,170,255)">Players : 0</font>',
+            Callback = function() end,
+        })
+    end)
+
+    local frames = 0
+    env.ServerConn = RunService.RenderStepped:Connect(function() frames += 1 end)
+
+    -- อัปเดตป้ายทุก 0.5 วิ (ของเดิมยิง SetTitle ทุกเฟรม)
+    task.spawn(function()
+        local last = os.clock()
+        while alive() do
+            task.wait(0.5)
+            local now = os.clock()
+            local fps = math.floor(frames / math.max(now - last, 1e-3) + 0.5)
+            frames, last = 0, now
+            local okPing, ping = pcall(function() return math.floor(LocalPlayer:GetNetworkPing() * 1000) end)
+            local count = #Players:GetPlayers()
+            if statsButton and type(statsButton.SetTitle) == "function" then
+                pcall(statsButton.SetTitle, statsButton, ('<font color="rgb(255,0,0)">Ping : %dms</font> | <font color="rgb(0,255,0)">FPS : %d</font> | <font color="rgb(0,170,255)">Players : %d</font>')
+                    :format(okPing and ping or 0, fps, count))
+            end
+        end
+    end)
+
+    -- ---------- Server state ----------
+    pcall(function() ConfigTab:Section({ Title = "💻Server state :" }) end)
+    pcall(function()
+        ConfigTab:Code({ Title = "Server Id :", Code = "ServerId : " .. tostring(game.JobId) })
+    end)
+
+    ConfigTab:Button({
+        Title = "Copy serverId",
+        Callback = function()
+            if typeof(setclipboard) == "function" then
+                pcall(setclipboard, game.JobId)
+                notify("Server", "คัดลอก JobId แล้ว")
+            else
+                notify("Server", "executor ไม่มี setclipboard: " .. tostring(game.JobId))
+            end
+        end,
+    })
+
+    ConfigTab:Input({
+        Title = "🌐JobId :",
+        Placeholder = "ใส่ ID",
+        Callback = function(text)
+            jobInput = tostring(text or ""):gsub("%s+", "") -- ตัดช่องว่างที่ติดมาตอนวาง
+        end,
+    })
+
+    ConfigTab:Button({
+        Title = "🎮Join JobId",
+        Callback = function()
+            if jobInput == "" then return notify("Server", "ใส่ JobId ให้ถูกต้อง") end
+            if jobInput == game.JobId then return notify("Server", "อยู่เซิร์ฟนี้อยู่แล้ว") end
+            local ok, err = pcall(function()
+                TeleportService:TeleportToPlaceInstance(placeId, jobInput, LocalPlayer)
+            end)
+            if not ok then notify("Server", "เข้าเซิร์ฟไม่ได้: " .. tostring(err)) end
+        end,
+    })
+
+    -- ---------- Server Hop ----------
+    local function httpGet(url)
+        local ok, body = pcall(function() return game:HttpGet(url) end)
+        if ok and type(body) == "string" and body ~= "" then return body end
+        local req = (typeof(request) == "function" and request) or (typeof(http_request) == "function" and http_request)
+        if req then
+            local ok2, res = pcall(req, { Url = url, Method = "GET" })
+            if ok2 and res and res.Body and res.Body ~= "" then return res.Body end
+        end
+        return nil
+    end
+
+    local function GetServers(cursor)
+        -- เรียงจากคนน้อยไปมาก (Asc) เจอเซิร์ฟโล่งเร็วกว่าเดิมที่เรียงมากไปน้อย
+        local url = ("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=100%s"):format(
+            placeId, cursor and ("&cursor=" .. cursor) or "")
+        local body = httpGet(url)
+        if not body then return nil end
+        local ok, data = pcall(function() return HttpService:JSONDecode(body) end)
+        return ok and type(data) == "table" and type(data.data) == "table" and data or nil
+    end
+
+    local hopping, hopToken = false, 0
+    local tried = {}
+
+    local function startHop()
+        hopToken += 1
+        local token = hopToken
+        hopping = true
+        tried = {}
+        task.spawn(function()
+            notify("Server Hop", "ค้นหาเซิร์ฟคน ≤ " .. TargetPlayers .. " ...")
+            local backoff = 1
+            while hopping and token == hopToken and alive() do
+                local cursor, pages, foundAny = nil, 0, false
+                repeat
+                    local data = GetServers(cursor)
+                    if not data then
+                        task.wait(backoff) -- โดนจำกัดความถี่หรือเน็ตสะดุด: รอแล้วลองใหม่ ค่อยๆ เพิ่มเวลา
+                        backoff = math.min(backoff * 2, 10)
+                        break
+                    end
+                    backoff = 1
+                    pages += 1
+                    for _, server in ipairs(data.data) do
+                        local playing = server.playing or 0
+                        local full = server.maxPlayers and playing >= server.maxPlayers
+                        if server.id ~= game.JobId and not tried[server.id] and not full and playing <= TargetPlayers then
+                            tried[server.id] = true
+                            foundAny = true
+                            notify("Server Hop", ("เจอเซิร์ฟ %d คน กำลังย้าย"):format(playing))
+                            pcall(function()
+                                TeleportService:TeleportToPlaceInstance(placeId, server.id, LocalPlayer)
+                            end)
+                            task.wait(6) -- ถ้าย้ายสำเร็จเรากำลังจะหลุดเซิร์ฟนี้ไปแล้ว ถ้ายังอยู่แปลว่าไม่ติด ลองตัวต่อไป
+                            if not (hopping and token == hopToken and alive()) then return end
+                        end
+                    end
+                    cursor = data.nextPageCursor
+                until not cursor or pages >= 10 or not (hopping and token == hopToken)
+                if not foundAny then task.wait(3) end -- ไม่เจอเลยรอบนี้ พักก่อนสแกนใหม่
+            end
+        end)
+    end
+
+    ConfigTab:Slider({
+        Title = "Max Players",
+        Desc = "เลือกจำนวนคนในแต่ละ server เข้าไป",
+        Flag = "HopMaxPlayers",
+        Step = 1,
+        Value = { Min = 1, Max = 16, Default = TargetPlayers },
+        Callback = function(v) TargetPlayers = math.floor(tonumber(v) or TargetPlayers) end,
+    })
+
+    ConfigTab:Button({
+        Title = "Server Hop",
+        Desc = "กดอีกครั้งระหว่างค้นหาเพื่อหยุด",
+        Callback = function()
+            if hopping then
+                hopping = false
+                hopToken += 1
+                notify("Server Hop", "หยุดค้นหาแล้ว")
+            else
+                startHop()
+            end
+        end,
+    })
+
+    -- ---------- Rejoin ----------
+    local function Rejoin()
+        local ok, err = pcall(function()
+            TeleportService:TeleportToPlaceInstance(placeId, game.JobId, LocalPlayer)
+        end)
+        if not ok then
+            warn("Rejoin แบบ instance เดิมล้มเหลว:", err)
+            pcall(function() TeleportService:Teleport(placeId, LocalPlayer) end)
+        end
+    end
+
+    ConfigTab:Button({ Title = "Rejoin", Callback = Rejoin })
+end
+
 
 ;(function()
 local Lighting = game:GetService("Lighting")
