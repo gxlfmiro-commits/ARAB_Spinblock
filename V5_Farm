@@ -1906,10 +1906,10 @@ do
     end
 end
 
--- Flying Car v3 (รถบิน) | วางหลังประกาศ CheaterTab
--- เปิด Toggle แล้วขึ้นรถของตัวเอง จะมีจอยลากขึ้นมา: ลากไปทางไหน รถไปทางนั้นและหันหัวไปทางนั้นด้วย
--- สไลด์ Speed = ปรับความเร็ว | สไลด์ Height = ปรับความสูงที่ต้องการ (รถค่อยๆ ขึ้น/ลงไปหา) | ออกจากรถแล้ว GUI หายเอง
--- ลากแถบ "☰ ย้าย" เพื่อย้ายจอย/แผงสไลด์ไปวางที่อื่น (จำตำแหน่งไว้) | ปุ่ม ↺ บนแผง = รีเซ็ตตำแหน่ง
+-- Flying Car v4 (รถบิน) | วางหลังประกาศ CheaterTab  (Part 1/2 วางก่อน แล้ววาง Part 2/2 ต่อท้ายทันที)
+-- มือถือ: ลากจอยเพื่อบิน (จอยตำแหน่งตายตัว ย้ายไม่ได้) | ลากแถบ "☰ ย้าย" ย้ายได้เฉพาะแผงสไลด์ Speed/Height (จำตำแหน่งไว้)
+-- คอม: W A S D = เคลื่อนที่ | Y = ขึ้น | T = ลง | G = เพิ่มความเร็ว | H = ลดความเร็ว (กดค้างได้)
+-- ออกจากรถแล้ว GUI หายเอง | ปุ่ม ↺ บนแผง = รีเซ็ตตำแหน่งแผง
 do
     local Players = game:GetService("Players")
     local RunService = game:GetService("RunService")
@@ -1920,14 +1920,15 @@ do
         FOLDER = "Vehicles",
         OWNER_FIELD = "OwnerUserId",
         OWN_ONLY = true,           -- true = บินได้เฉพาะรถของตัวเอง
-        SPEED = 120,               -- studs/วินาที (ปรับสดด้วยสไลด์ Speed)
+        SPEED = 120,               -- studs/วินาที (ปรับสดด้วยสไลด์ Speed หรือปุ่ม G/H)
         SPEED_MIN = 20, SPEED_MAX = 400, SPEED_STEP = 10,
-        VSPEED = 70,               -- ความเร็วขึ้น/ลงไปหาความสูงที่ตั้งไว้
+        KEY_SPEED_RATE = 120,      -- กด G/H ค้าง: ความเร็วเปลี่ยนกี่หน่วยต่อวินาที
+        VSPEED = 70,               -- ความเร็วขึ้น/ลง (ทั้งสไลด์ความสูง และปุ่ม Y/T)
         H_BELOW = 20, H_ABOVE = 600, -- ช่วงสไลด์ความสูง เทียบกับความสูงตอนขึ้นรถ (studs)
         TURN_RATE = math.rad(220), -- องศา/วินาที ที่รถหันหัว
         NOSE_OFFSET_DEG = 0,       -- ถ้าหัวรถหันผิดทิศ ลอง 90 / 180 / -90 (วัดจากทิศที่เบาะคนขับหัน)
         DEADZONE = 0.1,
-        JOY_RADIUS = 46,           -- ขนาดจอย (รัศมี) เล็กลงจากเดิม
+        JOY_RADIUS = 60,           -- ขนาดจอย (รัศมี)
         KNOB = 38,                 -- ขนาดลูกกลมในจอย
         AUTO_ALIGN = true,         -- พยายามจัดจอยให้ตรงกับปุ่มเดินของเกมเอง
         JOY_FROM_LEFT = 90,        -- ถ้าจัดอัตโนมัติไม่ได้: กลางจอยห่างขอบซ้ายกี่ px (ขยับซ้าย/ขวาที่นี่)
@@ -1943,7 +1944,7 @@ do
     local inputConns = {}
     env.FlyCarInputConns = inputConns
 
-    -- ตำแหน่งที่ผู้ใช้ลากย้าย เก็บเป็นสัดส่วนหน้าจอ (จำข้ามการรันซ้ำ + บันทึกลงไฟล์ถ้า executor รองรับ)
+    -- ตำแหน่งแผงที่ผู้ใช้ลากย้าย เก็บเป็นสัดส่วนหน้าจอ (จำข้ามการรันซ้ำ + บันทึกลงไฟล์ถ้า executor รองรับ)
     local HttpService = game:GetService("HttpService")
     local SAVE_FILE = "FlyCarUI.json"
     local function loadSaved()
@@ -1955,6 +1956,7 @@ do
         return (ok and type(data) == "table") and data or nil
     end
     local saved = env.FlyCarPos or loadSaved() or {}
+    saved.joy = nil -- จอยไม่ให้ย้ายแล้ว ทิ้งตำแหน่งเก่าที่เคยบันทึกไว้
     local function persist()
         env.FlyCarPos = saved
         pcall(function() if writefile then writefile(SAVE_FILE, HttpService:JSONEncode(saved)) end end)
@@ -1962,7 +1964,8 @@ do
 
     local enabled = false
     local joy = Vector2.zero -- x ขวา+, y ลง+ (จอ)
-    local targetY = nil      -- ความสูงที่ตั้งจากสไลด์ (ค่า Y จริงของโลก)
+    local targetY = nil      -- ความสูงที่ตั้ง (ค่า Y จริงของโลก)
+    local hLo, hHi = -math.huge, math.huge -- ช่วงความสูงที่อนุญาต (ตั้งตอนขึ้นรถ)
 
     local DARK = Color3.fromRGB(35, 35, 45)
     local GREY = Color3.fromRGB(150, 150, 160)
@@ -2157,7 +2160,7 @@ do
         function() return targetY or 0 end,
         function(v) targetY = v end,
         function(v) return tostring(math.floor(v)) end)
-    -- ---------- วางตำแหน่ง: จอยให้ตรงกับปุ่มเดินของเกม ----------
+    -- ---------- วางตำแหน่ง: จอยให้ตรงกับปุ่มเดินของเกม (จอยตายตัว) ----------
     local function gameThumbCenter()
         local pg = lp:FindFirstChildOfClass("PlayerGui")
         local tg = pg and pg:FindFirstChild("TouchGui")
@@ -2173,25 +2176,6 @@ do
         return workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1280, 720)
     end
 
-    -- ตัวจับลากย้ายจอย (อยู่เหนือจอย)
-    local joyGrip = Instance.new("TextLabel")
-    joyGrip.AnchorPoint = Vector2.new(0.5, 1)
-    joyGrip.Size = UDim2.fromOffset(56, 18)
-    joyGrip.BackgroundColor3 = WHITE
-    joyGrip.BackgroundTransparency = 0.15
-    joyGrip.BorderSizePixel = 0
-    joyGrip.Active = true
-    joyGrip.Font = Enum.Font.GothamBold
-    joyGrip.TextSize = 11
-    joyGrip.TextColor3 = GREY
-    joyGrip.Text = "☰  ย้าย"
-    joyGrip.Parent = gui
-    Instance.new("UICorner", joyGrip).CornerRadius = UDim.new(0, 9)
-
-    local function placeGrip()
-        joyGrip.Position = UDim2.fromOffset(base.Position.X.Offset, base.Position.Y.Offset - R - 4)
-    end
-
     local function layout()
         local vp = viewport()
         local cx, cy = CFG.JOY_FROM_LEFT, vp.Y - CFG.JOY_FROM_BOTTOM
@@ -2199,16 +2183,14 @@ do
             local ok, c = pcall(gameThumbCenter)
             if ok and c then cx, cy = c.X, c.Y end
         end
-        if saved.joy then cx, cy = saved.joy[1] * vp.X, saved.joy[2] * vp.Y end
         local px, py = cx + R + 14, cy + R -- ก้นแผงเสมอกับก้นจอย (ถ้ายังไม่ได้ย้ายแผงเอง)
         if saved.panel then px, py = saved.panel[1] * vp.X, saved.panel[2] * vp.Y end
         cx = math.clamp(cx, R, vp.X - R)
-        cy = math.clamp(cy, R + 22, vp.Y - R)
+        cy = math.clamp(cy, R, vp.Y - R)
         px = math.clamp(px, 0, math.max(vp.X - PW, 0))
         py = math.clamp(py, PH, vp.Y)
         base.Position = UDim2.fromOffset(cx, cy)
         panel.Position = UDim2.fromOffset(px, py)
-        placeGrip()
     end
 
     -- ลากตัวจับเพื่อย้าย: getPos/setPos เป็นพิกัดพิกเซล onDone เรียกตอนปล่อยนิ้ว
@@ -2237,24 +2219,7 @@ do
         end)
     end
 
-    makeDraggable(joyGrip,
-        function() return Vector2.new(base.Position.X.Offset, base.Position.Y.Offset) end,
-        function(p)
-            local vp = viewport()
-            local x = math.clamp(p.X, R, vp.X - R)
-            local y = math.clamp(p.Y, R + 22, vp.Y - R)
-            base.Position = UDim2.fromOffset(x, y)
-            if not saved.panel then -- แผงยังไม่ได้ย้ายเอง ให้เดินตามจอย
-                panel.Position = UDim2.fromOffset(math.clamp(x + R + 14, 0, math.max(vp.X - PW, 0)), math.clamp(y + R, PH, vp.Y))
-            end
-            placeGrip()
-        end,
-        function()
-            local vp = viewport()
-            saved.joy = { base.Position.X.Offset / vp.X, base.Position.Y.Offset / vp.Y }
-            persist()
-        end)
-
+    -- ย้ายได้เฉพาะแผงสไลด์ (จอยตายตัว)
     makeDraggable(panelHandle,
         function() return Vector2.new(panel.Position.X.Offset, panel.Position.Y.Offset) end,
         function(p)
@@ -2336,7 +2301,8 @@ do
     local function onEnterCar(car)
         local y = car:GetPivot().Position.Y
         targetY = y
-        heightSlider.setRange(y - CFG.H_BELOW, y + CFG.H_ABOVE)
+        hLo, hHi = y - CFG.H_BELOW, y + CFG.H_ABOVE
+        heightSlider.setRange(hLo, hHi)
     end
 
     -- ---------- ลูปบิน ----------
@@ -2365,18 +2331,43 @@ do
             local P = car:GetPivot()
             local newP = P
             local move = Vector3.zero
-            local mag = math.min(joy.Magnitude, 1)
+
+            -- ---------- คีย์บอร์ด (คอม): โพลปุ่มทุกเฟรม ไม่ทำงานตอนพิมพ์แชท ----------
+            local typing = UIS:GetFocusedTextBox() ~= nil
+            local function key(k) return (not typing) and UIS:IsKeyDown(k) end
+
+            -- G / H = เพิ่ม / ลดความเร็ว (กดค้างได้)
+            local dv = (key(Enum.KeyCode.G) and 1 or 0) - (key(Enum.KeyCode.H) and 1 or 0)
+            if dv ~= 0 then
+                CFG.SPEED = math.clamp(CFG.SPEED + dv * CFG.KEY_SPEED_RATE * dt, CFG.SPEED_MIN, CFG.SPEED_MAX)
+                speedSlider.refresh()
+            end
+
+            -- Y = ขึ้น / T = ลง (เลื่อนความสูงเป้าหมาย รถค่อยๆ ตามไป)
+            local dh = (key(Enum.KeyCode.Y) and 1 or 0) - (key(Enum.KeyCode.T) and 1 or 0)
+            if dh ~= 0 then
+                targetY = math.clamp((targetY or P.Position.Y) + dh * CFG.VSPEED * dt, hLo, hHi)
+                heightSlider.refresh()
+            end
+
+            -- W A S D = เคลื่อนที่ตามทิศกล้อง รวมกับจอยได้
+            local kv = Vector2.new(
+                (key(Enum.KeyCode.D) and 1 or 0) - (key(Enum.KeyCode.A) and 1 or 0),
+                (key(Enum.KeyCode.S) and 1 or 0) - (key(Enum.KeyCode.W) and 1 or 0))
+            local jv = joy + kv
+            if jv.Magnitude > 1 then jv = jv.Unit end
+            local mag = math.min(jv.Magnitude, 1)
 
             if mag > CFG.DEADZONE then
                 local cam = workspace.CurrentCamera.CFrame
                 local fwd = flatten(cam.LookVector) or flatten(cam.UpVector) or Vector3.new(0, 0, -1)
                 local right = flatten(cam.RightVector) or Vector3.new(1, 0, 0)
-                local dir = right * joy.X + fwd * -joy.Y
+                local dir = right * jv.X + fwd * -jv.Y
                 if dir.Magnitude > 1e-3 then
                     dir = dir.Unit
                     move += dir * CFG.SPEED * mag * dt
 
-                    -- หันหัวรถไปทางที่ลาก (หมุนรอบแกน Y ตามอัตราที่จำกัดไว้)
+                    -- หันหัวรถไปทางที่ลาก/กดปุ่ม (หมุนรอบแกน Y ตามอัตราที่จำกัดไว้)
                     local nose = CFrame.Angles(0, math.rad(CFG.NOSE_OFFSET_DEG), 0):VectorToWorldSpace(seat.CFrame.LookVector)
                     local f = flatten(nose)
                     if f then
@@ -2388,13 +2379,13 @@ do
                 end
             end
 
-            -- ความสูง: ค่อยๆ ขึ้น/ลงไปหาค่าที่ตั้งจากสไลด์
+            -- ความสูง: ค่อยๆ ขึ้น/ลงไปหาค่าที่ตั้งจากสไลด์หรือปุ่ม Y/T
             if targetY then
                 local dy = math.clamp(targetY - P.Position.Y, -CFG.VSPEED * dt, CFG.VSPEED * dt)
                 if math.abs(dy) > 1e-4 then move += Vector3.new(0, dy, 0) end
             end
 
-            -- ย้ายทั้งคัน แล้วตัดความเร็วทิ้ง (ลอยนิ่งเมื่อปล่อยจอย)
+            -- ย้ายทั้งคัน แล้วตัดความเร็วทิ้ง (ลอยนิ่งเมื่อปล่อยจอย/ปุ่ม)
             car:PivotTo(newP + move)
             local root = seat.AssemblyRootPart or seat
             root.AssemblyLinearVelocity = Vector3.zero
@@ -2410,7 +2401,7 @@ do
     local function setEnabled(on)
         enabled = on and true or false
         if not enabled then setUiVisible(false) end
-        notify(enabled and "เปิดรถบิน: ขึ้นรถของตัวเองแล้วลากจอย" or "ปิดรถบิน")
+        notify(enabled and "เปิดรถบิน: ขึ้นรถของตัวเองแล้วลากจอย (คอม: WASD/Y/T/G/H)" or "ปิดรถบิน")
     end
     _G.FlyCar = setEnabled
 
@@ -2426,6 +2417,7 @@ do
         if not okUI then warn("[FlyCar] สร้าง Toggle ไม่ได้: " .. tostring(uiErr)) end
     end
 end
+
 
 -- วางต่อจาก farmingTab:Toggle "Auto ฝากเงิน ATM"
 -- (ไม่บังคับ) ใน maybeBank ใต้บรรทัด  BANK.total += total  เพิ่ม:  _G.XXBankBalance = tonumber(bal) or _G.XXBankBalance
