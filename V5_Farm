@@ -185,7 +185,7 @@ infoTab:Button({
     end,
 })
 
--- LOCK 1/2: วางก่อน แล้ววาง Lock 2/2 ต่อท้ายทันที (ห้ามมีอะไรคั่น) | วางหลังประกาศ LocalTab
+-- LOCK 1/2: วางก่อน แล้ววาง LOCK 2/2 ต่อท้ายทันที (ห้ามมีอะไรคั่น) | วางหลังประกาศ CombatTab
 do
     local Players = game:GetService("Players")
     local RS = game:GetService("ReplicatedStorage")
@@ -222,11 +222,17 @@ do
         PickInterval = 0.01,
         Stale = 0.1,
         Lead = true,
-        PredictionFactor = 0.06,
-        CarMultiplier = 1.2,
-        PredictY = false,
-        MinSpeed = 2,
-        MaxLead = 8,
+        DebugShot = false,   -- true = ยิงแล้วพิมพ์โครงสร้างข้อมูลช็อต + ก๊อปลงคลิปบอร์ด (ไว้ไล่บั๊ก)
+        VelSource = "auto",  -- "auto" = ใช้ velocity ของเกมก่อน ถ้าอ่านได้ ~0 ค่อยใช้ค่าที่วัดเอง | "engine" = velocity อย่างเดียว | "measured" = วัดเองอย่างเดียว
+        BulletSpeed = 900,   -- studs/วินาที ของกระสุน: ยิ่งต่ำยิ่งนำหน้ามาก (0 = ไม่คิดเวลากระสุนบิน)
+        LeadBase = 0.05,     -- ชดเชยคงที่ (วินาที) เผื่อความหน่วงการแสดงผลของเป้า
+        PingScale = 1.0,     -- เท่าตัวของ ping ที่ชดเชย (0 = ไม่ชดเชย ping)
+        VelRate = 12,        -- ความไวของการวัดความเร็วเอง: สูง = ตามการเลี้ยวไวแต่สั่น / ต่ำ = นิ่งแต่ช้า
+        MaxTrackSpeed = 600, -- ความเร็วเกินนี้ถือว่าวาร์ป/เกิดใหม่ ทิ้งค่าวัด
+        MaxLeadTime = 0.6,   -- เวลานำหน้าสูงสุด (วินาที) กันเดาไกลเกินจริง
+        PredictY = false,    -- true = นำหน้าแนวตั้งด้วย (เช่น เป้ากระโดด/บินอยู่)
+        MinSpeed = 2,        -- ช้ากว่านี้ถือว่ายืนอยู่ ไม่นำหน้า
+        MaxLead = 80,        -- ระยะนำหน้าสูงสุด (studs) เดิม 8 สั้นไปสำหรับรถ
         TracerEnabled = true,
         TracerLife = 1,
         TracerRainbowAt = 0.4,
@@ -312,21 +318,68 @@ do
         if part and not part:IsDescendantOf(model) then return part end
         return nil
     end
+    -- วัดความเร็วเป้าเองจากตำแหน่งที่เปลี่ยนจริง (ไว้สำรองตอน velocity ของเกมอ่านได้เป็น 0)
+    local track = setmetatable({}, { __mode = "k" }) -- [root] = { pos, t, vel }
+    conns[#conns + 1] = RunService.Heartbeat:Connect(function()
+        if not alive() then return end
+        local now = os.clock()
+        for _, t in ipairs(targets) do
+            local root = t.root
+            if root and root.Parent then
+                local p = root.Position
+                local s = track[root]
+                if not s then
+                    track[root] = { pos = p, t = now, vel = Vector3.zero }
+                else
+                    local dt = now - s.t
+                    if dt > 1e-3 then
+                        local inst = (p - s.pos) / dt
+                        if inst.Magnitude > CFG.MaxTrackSpeed then
+                            s.vel = Vector3.zero -- วาร์ป/รีสปอน
+                        else
+                            s.vel = s.vel:Lerp(inst, 1 - math.exp(-dt * CFG.VelRate))
+                        end
+                        s.pos, s.t = p, now
+                    end
+                end
+            end
+        end
+    end)
     local function predictPosition(basePos, root)
         if not (root and CFG.Lead) then return basePos end
+
+        -- velocity ของเกม (คนขับรถ = ใช้ของรถ) เหมือนเดิม
         local model = root.Parent
         local velocity = root.AssemblyLinearVelocity
-        local factor = CFG.PredictionFactor
         local seat = model and findVehiclePart(model, root)
-        if seat then
-            velocity = seat.AssemblyLinearVelocity
-            factor = factor * CFG.CarMultiplier
+        if seat then velocity = seat.AssemblyLinearVelocity end
+
+        local tr = track[root]
+        local measured = tr and tr.vel or Vector3.zero
+        if CFG.VelSource == "measured" then
+            velocity = measured
+        elseif CFG.VelSource == "auto" and velocity.Magnitude < CFG.MinSpeed then
+            velocity = measured -- ค่าของเกมเป็น ~0 แต่ตำแหน่งขยับจริง
         end
-        if not CFG.PredictY then
-            velocity = Vector3.new(velocity.X, 0, velocity.Z)
-        end
+        if not CFG.PredictY then velocity = Vector3.new(velocity.X, 0, velocity.Z) end
         if velocity.Magnitude < CFG.MinSpeed then return basePos end
-        local offset = velocity * factor
+
+        local cam = workspace.CurrentCamera
+        local origin = cam and cam.CFrame.Position or basePos
+        local okP, ping = pcall(function() return LP:GetNetworkPing() end)
+        local fixed = CFG.LeadBase + ((okP and ping or 0) * CFG.PingScale)
+
+        -- เวลาที่กระสุนบิน = ระยะ / ความเร็วกระสุน (วนแก้ 3 รอบ เพราะจุดที่นำหน้าไกลกว่าเดิม ใช้เวลาบินนานขึ้น)
+        local t = fixed
+        if CFG.BulletSpeed > 0 then
+            for _ = 1, 3 do
+                local d = (basePos + velocity * t - origin).Magnitude
+                t = math.min(fixed + d / CFG.BulletSpeed, CFG.MaxLeadTime)
+            end
+        end
+        t = math.min(t, CFG.MaxLeadTime)
+
+        local offset = velocity * t
         if offset.Magnitude > CFG.MaxLead then offset = offset.Unit * CFG.MaxLead end
         return basePos + offset
     end
@@ -394,8 +447,34 @@ do
     end
 
 -- LOCK 2/2: วางต่อจาก Lock 1/2 ทันที
+    local lastDump = 0
+-- LOCK 2/2: วางต่อจาก LOCK 1/2 ทันที
+    local function dumpShot(a)
+        if os.clock() - lastDump < 1 then return end
+        lastDump = os.clock()
+        local parts = {}
+        for i = 1, a.n do
+            local v = a[i]
+            local d
+            if type(v) == "table" then
+                local c = 0
+                for _ in pairs(v) do c += 1 end
+                local _, first = next(v)
+                d = ("table(%d) ตัวแรก=%s"):format(c, first ~= nil and typeof(first) or "-")
+            elseif typeof(v) == "Instance" then
+                d = "Instance " .. v.ClassName .. " " .. v.Name
+            else
+                d = typeof(v) .. ":" .. tostring(v)
+            end
+            parts[#parts + 1] = ("[%d]=%s"):format(i, d)
+        end
+        local text = table.concat(parts, " | ")
+        print("[Shot] " .. text)
+        if typeof(setclipboard) == "function" then pcall(setclipboard, text) end
+    end
     local function rewrite(a)
         if a[2] ~= "shoot" or typeof(a[4]) ~= "Vector3" then return false end
+        if CFG.DebugShot then pcall(dumpShot, a) end
         local tgt = cache.target
         if not (tgt and tgt.head.Parent and os.clock() - cache.t < CFG.Stale) then return false end
         if tgt.hum.Health <= CFG.MinHealthSkip then return false end
@@ -405,7 +484,9 @@ do
         local aimPos = predicted + Vector3.new(
             (math.random() - 0.5) * 2 * j, (math.random() - 0.5) * 2 * j, (math.random() - 0.5) * 2 * j)
         a[4] = aimPos
-        a[8] = { tgt.head }
+        -- ลูกซองยิงทีเดียวหลายเม็ด: a[8] มีหนึ่งช่องต่อเม็ด เก็บจำนวนช่องเดิมไว้แล้วใส่หัวเป้าให้ครบทุกช่อง
+        local pellets = (type(a[8]) == "table" and #a[8] > 0) and #a[8] or 1
+        a[8] = table.create(pellets, tgt.head)
         if CFG.TracerEnabled then spawnTracer(aimPos) end
         return true
     end
