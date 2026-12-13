@@ -1071,7 +1071,7 @@ do
     if CheaterTab then
         CheaterTab:Slider({
             Title = "Speed Multiplier",
-            Desc = "เร็วกว่าเดิมกี่เท่า (1.0 = ไม่เพิ่ม, 1.4 = เร็วสุด) ปรับได้ตอนเปิดอยู่",
+            Desc = "เร็วกว่าเดิมกี่เท่า ปรับได้ตอนเปิดอยู่",
             Flag = "DashMult",
             Step = 0.05,
             Value = { Min = DASH.MIN, Max = DASH.MAX, Default = DASH.Mult },
@@ -1089,114 +1089,6 @@ do
     else
         startDash()
     end
-end
-
-
--- Jump (กันพัง) | วางหลังประกาศ CheaterTab
-do
-    local Players = game:GetService("Players")
-    local RunService = game:GetService("RunService")
-    local LocalPlayer = Players.LocalPlayer
-
-    if not CheaterTab then
-        warn("[Jump] ไม่พบ CheaterTab (วางสคริปต์หลังประกาศแท็บ)")
-        return
-    end
-
-    -- รันซ้ำแล้วไม่ซ้อนกัน: เลิกการเชื่อมต่อของรอบก่อน
-    local env = (typeof(getgenv) == "function" and getgenv()) or _G
-    for _, c in ipairs(env.JumpConns or {}) do pcall(function() c:Disconnect() end) end
-    local conns = {}
-    env.JumpConns = conns
-
-    local JumpEnabled = false
-    local JumpValue = 20
-    local JUMP_MIN, JUMP_MAX = 10, 200
-
-    -- เก็บค่าเดิมของแต่ละ Humanoid ไว้คืนตอนปิด (ของเดิมฮาร์ดโค้ด 50 / 7.2 ซึ่งอาจไม่ตรงกับเกม)
-    local originals = setmetatable({}, { __mode = "k" })
-
-    local function getHumanoid()
-        local char = LocalPlayer and LocalPlayer.Character
-        local hum = char and char:FindFirstChildOfClass("Humanoid")
-        if hum and hum.Parent then return hum end
-        return nil
-    end
-
-    local function ApplyJump(value)
-        local v = tonumber(value) or JumpValue
-        JumpValue = math.clamp(v, JUMP_MIN, JUMP_MAX)
-        local hum = getHumanoid()
-        if not hum then return end
-        if not originals[hum] then
-            originals[hum] = { power = hum.JumpPower, height = hum.JumpHeight }
-        end
-        -- เขียนเฉพาะตอนค่าเปลี่ยน ไม่เขียนซ้ำทุกเฟรม
-        if hum.JumpPower ~= JumpValue then hum.JumpPower = JumpValue end
-        local h = JumpValue / 2
-        if hum.JumpHeight ~= h then hum.JumpHeight = h end
-    end
-
-    local function RemoveJump()
-        local hum = getHumanoid()
-        if not hum then return end
-        local o = originals[hum]
-        hum.JumpPower = o and o.power or 50
-        hum.JumpHeight = o and o.height or 7.2
-    end
-
-    local function safe(fn, ...)
-        local ok, err = pcall(fn, ...)
-        if not ok then warn("[Jump] error: " .. tostring(err)) end
-        return ok
-    end
-
-    pcall(function()
-        CheaterTab:Slider({
-            Title = "Jump Height",
-            Step = 1,
-            Value = { Min = JUMP_MIN, Max = JUMP_MAX, Default = JumpValue },
-            Callback = function(value)
-                JumpValue = math.clamp(tonumber(value) or JumpValue, JUMP_MIN, JUMP_MAX)
-                if JumpEnabled then safe(ApplyJump, JumpValue) end
-            end,
-        })
-    end)
-
-    pcall(function()
-        CheaterTab:Toggle({
-            Title = "Jump",
-            Flag = "JumpEnabled",
-            Value = JumpEnabled,
-            Callback = function(state)
-                JumpEnabled = state and true or false
-                if not JumpEnabled then safe(RemoveJump) end
-            end,
-        })
-    end)
-
-    -- อัปเดตทุกเฟรม (พังซ้ำเกิน 30 ครั้งปิดระบบเอง ไม่ให้ error รัวทุกเฟรม)
-    local fails = 0
-    conns[#conns + 1] = RunService.RenderStepped:Connect(function()
-        if not JumpEnabled then return end
-        local ok, err = pcall(ApplyJump, JumpValue)
-        if ok then
-            fails = 0
-        else
-            fails += 1
-            if fails == 1 then warn("[Jump] error: " .. tostring(err)) end
-            if fails >= 30 then
-                JumpEnabled = false
-                warn("[Jump] พังซ้ำ 30 ครั้ง ปิดระบบกระโดด")
-            end
-        end
-    end)
-
-    -- เกิดใหม่: รอ Humanoid แบบมีเวลาจำกัด แทน task.wait(1) ที่อาจเร็ว/ช้าเกินไป
-    conns[#conns + 1] = LocalPlayer.CharacterAdded:Connect(function(char)
-        local hum = char:WaitForChild("Humanoid", 10)
-        if hum and JumpEnabled then safe(ApplyJump, JumpValue) end
-    end)
 end
 
 CheaterTab:Divider()
@@ -1394,6 +1286,7 @@ do
     if CheaterTab then
         CheaterTab:Toggle({
             Title = "Hide Name",
+            Desc = "ซ่อนชื่อตัวละครของคุณ",
             Flag = "HideOwnTag",
             Value = false,
             Callback = setHidden,
@@ -1492,6 +1385,7 @@ do
 
    CheaterTab:Toggle({
         Title = "Infinite Stamina",
+        Desc = "Staminaไม่จำกัด เปิดแล้วใช้ได้เรื่อยๆ",
         Flag = "InfStamina",
         Value = false,
         Callback = function(s)
