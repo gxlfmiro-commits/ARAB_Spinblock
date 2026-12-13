@@ -731,301 +731,205 @@ CombatTab:Space()
     end)
 end
 
+-- ===== แต่งปืน (XXSpin) =====
+-- วิธีวาง: ในฮับ ลบตั้งแต่บรรทัด  local applyWeaponBtn = applyTab:Button({  (บรรทัด 634)
+--          ถึงบรรทัด  })  ท้ายปุ่ม "No Muzzle Flash" (บรรทัด 926 ก่อน "do" ตัวถัดไปที่บรรทัด 928) แล้ววางไฟล์นี้แทน
+do
+    local Players = game:GetService("Players")
+    local RunService = game:GetService("RunService")
+    local LocalPlayer = Players.LocalPlayer
 
+    -- ค่าที่ปรับ (ตั้งค่าเริ่มต้นไว้ตรงนี้) ชื่อ stat = ชื่อที่เกมใช้บนปืน
+    local STATS = {
+        { name = "accuracy",           min = 0,   max = 1,    step = 0.01, value = 1,    title = "Accuracy",
+          desc = "Set Accuracy for all weapons (0 - 1)" },
+        { name = "Base_DisplayRecoil", min = 0,   max = 1,    step = 0.01, value = 0,    title = "Display Recoil",
+          desc = "Set Base_DisplayRecoil for all weapons (0 - 1)" },
+        { name = "Recoil",             min = 0,   max = 1,    step = 0.01, value = 0,    title = "Recoil",
+          desc = "Set Recoil for all weapons (0 - 1)" },
+        { name = "fire_rate",          min = 500, max = 1500, step = 10,   value = 1000, title = "Fire Rate",
+          desc = "Set Fire Rate for all weapons (500 - 1500)" },
+        { name = "XXSpreadMul",        min = 0,   max = 1,    step = 0.01, value = 0,    title = "Spread Multiplier",
+          desc = "Set XXSpreadMul for all weapons (0 - 1)" },
+    }
 
-local applyWeaponBtn = applyTab:Button({
-    Title = "apply weapon :",
-    Desc = "None",
-    Locked = false,
-    Callback = function()
+    -- รันซ้ำแล้วไม่ซ้อนกัน
+    local env = (typeof(getgenv) == "function" and getgenv()) or _G
+    env.GunModGen = (env.GunModGen or 0) + 1
+    local GEN = env.GunModGen
+    if env.GunModConn then pcall(function() env.GunModConn:Disconnect() end) end
+    local function alive() return env.GunModGen == GEN end
+
+    local function notify(title, text)
+        print(("[%s] %s"):format(title, text))
+        pcall(function() WindUI:Notify({ Title = title, Content = text, Duration = 3 }) end)
     end
-})
 
-RunService.RenderStepped:Connect(function()
-    if applyWeaponBtn and applyWeaponBtn.SetDesc then
+    local enabled = false
+    local originals = setmetatable({}, { __mode = "k" }) -- [tool] = { [stat] = ค่าเดิม }
+
+    -- ---------- อ่าน/เขียน stat ของปืน ----------
+    -- เกมอาจเก็บค่าเป็น Attribute บนปืน หรือเป็น NumberValue/IntValue ในปืน/โฟลเดอร์ Configuration
+    -- แตะเฉพาะ stat ที่ "มีอยู่จริง" บนปืนนั้น ไม่สร้างของใหม่
+    local function containers(tool)
+        local list = { tool }
+        local cfg = tool:FindFirstChild("Configuration")
+        if cfg then list[#list + 1] = cfg end
+        return list
+    end
+
+    local function findStat(tool, name)
+        for _, c in ipairs(containers(tool)) do
+            if c:GetAttribute(name) ~= nil then return c, "attr" end
+            local v = c:FindFirstChild(name)
+            if v and v:IsA("ValueBase") then return v, "value" end
+        end
+        return nil
+    end
+
+    local function readStat(holder, kind, name)
+        if kind == "attr" then return holder:GetAttribute(name) end
+        return holder.Value
+    end
+
+    local function writeStat(holder, kind, name, value)
+        if kind == "attr" then
+            if holder:GetAttribute(name) ~= value then holder:SetAttribute(name, value) end
+        elseif holder.Value ~= value then
+            holder.Value = value
+        end
+    end
+
+    local function applyTool(tool)
+        local saved = originals[tool]
+        if not saved then saved = {} originals[tool] = saved end
+        for _, st in ipairs(STATS) do
+            local holder, kind = findStat(tool, st.name)
+            if holder then
+                if saved[st.name] == nil then saved[st.name] = readStat(holder, kind, st.name) end
+                writeStat(holder, kind, st.name, st.value)
+            end
+        end
+    end
+
+    local function restoreTool(tool)
+        local saved = originals[tool]
+        if not saved then return end
+        for _, st in ipairs(STATS) do
+            local old = saved[st.name]
+            if old ~= nil then
+                local holder, kind = findStat(tool, st.name)
+                if holder then writeStat(holder, kind, st.name, old) end
+            end
+        end
+        originals[tool] = nil
+    end
+
+    local function eachTool(fn)
+        local backpack = LocalPlayer:FindFirstChildOfClass("Backpack") or LocalPlayer:FindFirstChild("Backpack")
+        if backpack then
+            for _, t in ipairs(backpack:GetChildren()) do
+                if t:IsA("Tool") then fn(t) end
+            end
+        end
         local char = LocalPlayer.Character
-        local tool = char and char:FindFirstChildOfClass("Tool")
-        local name = tool and tool.Name or "None"
-        applyWeaponBtn:SetDesc(name)
+        local held = char and char:FindFirstChildOfClass("Tool")
+        if held then fn(held) end
     end
-end)
 
-local godGunEnabled = false
-local godGunConnection = nil
+    -- ---------- UI ----------
+    local applyWeaponBtn = applyTab:Button({
+        Title = "apply weapon :",
+        Desc = "None",
+        Locked = false,
+        Callback = function() end,
+    })
 
-applyTab:Toggle({
-    Title = "God Gun",
-    Desc = "Shotguns will be supported in the Godgun version for all guns.",
-    Value = false,
-    Flag = "GodGun",
-    Callback = function(v)
-        godGunEnabled = v
-
-        if v then
-            godGunConnection = RunService.Heartbeat:Connect(function()
-                local backpack = LocalPlayer:FindFirstChild("Backpack")
-                if not backpack then return end
-
-                for _, tool in ipairs(backpack:GetChildren()) do
-                    local config = tool:FindFirstChild("Configuration")
-                    if config then
-                        -- FullDamageDistance = 9999
-                        local fullDmg = config:FindFirstChild("FullDamageDistance")
-                        if fullDmg and fullDmg:IsA("NumberValue") then
-                            fullDmg.Value = 9999
-                        end
-
-                        -- UpKick = 0
-                        local upKick = config:FindFirstChild("UpKick")
-                        if upKick and upKick:IsA("NumberValue") then
-                            upKick.Value = 0
-                        end
-
-                        -- SideKick = 0
-                        local sideKick = config:FindFirstChild("SideKick")
-                        if sideKick and sideKick:IsA("NumberValue") then
-                            sideKick.Value = 0
-                        end
-                    end
-                end
-
-                -- ปืนที่ถืออยู่ด้วย
-                local char = LocalPlayer.Character
-                if char then
-                    local tool = char:FindFirstChildOfClass("Tool")
-                    if tool then
-                        local config = tool:FindFirstChild("Configuration")
-                        if config then
-                            local fullDmg = config:FindFirstChild("FullDamageDistance")
-                            if fullDmg and fullDmg:IsA("NumberValue") then
-                                fullDmg.Value = 9999
-                            end
-                            local upKick = config:FindFirstChild("UpKick")
-                            if upKick and upKick:IsA("NumberValue") then
-                                upKick.Value = 0
-                            end
-                            local sideKick = config:FindFirstChild("SideKick")
-                            if sideKick and sideKick:IsA("NumberValue") then
-                                sideKick.Value = 0
-                            end
-                        end
-                    end
-                end
-            end)
-            SendNotify("God Gun", "God Gun ON", "zap")
-        else
-            if godGunConnection then
-                godGunConnection:Disconnect()
-                godGunConnection = nil
+    applyTab:Toggle({
+        Title = "Weapon Mods",
+        Desc = "Apply the values below to all weapons (OFF restores the original values)",
+        Value = false,
+        Flag = "WeaponMods",
+        Callback = function(v)
+            enabled = v and true or false
+            if enabled then
+                notify("Weapon", "Weapon Mods ON")
+            else
+                eachTool(restoreTool)
+                notify("Weapon", "Weapon Mods OFF")
             end
-            SendNotify("God Gun", "God Gun OFF", "zap")
-        end
+        end,
+    })
+
+    for _, st in ipairs(STATS) do
+        applyTab:Slider({
+            Title = st.title,
+            Desc = st.desc,
+            Flag = "WM_" .. st.name,
+            Step = st.step,
+            Value = { Min = st.min, Max = st.max, Default = st.value },
+            Callback = function(v)
+                st.value = math.clamp(tonumber(v) or st.value, st.min, st.max)
+            end,
+        })
     end
-})
 
-applyTab:Divider()
-applyTab:Space()
+    -- ปุ่มดูค่าปืนที่ถืออยู่ ไว้เช็กว่าเกมเก็บ stat ไว้ตรงไหน/ชื่อตรงไหม (ก๊อปลงคลิปบอร์ด)
+    applyTab:Button({
+        Title = "Weapon Info",
+        Desc = "Copy the stats of the weapon you are holding",
+        Callback = function()
+            local char = LocalPlayer.Character
+            local tool = char and char:FindFirstChildOfClass("Tool")
+            if not tool then return notify("Weapon", "ถือปืนก่อน") end
+            local lines = { "Tool: " .. tool.Name }
+            for _, c in ipairs(containers(tool)) do
+                for k, v in pairs(c:GetAttributes()) do
+                    lines[#lines + 1] = ("%s attr %s = %s"):format(c.Name, k, tostring(v))
+                end
+                for _, ch in ipairs(c:GetChildren()) do
+                    if ch:IsA("ValueBase") then
+                        lines[#lines + 1] = ("%s %s %s = %s"):format(c.Name, ch.ClassName, ch.Name, tostring(ch.Value))
+                    end
+                end
+            end
+            local text = table.concat(lines, "\n")
+            print(text)
+            if typeof(setclipboard) == "function" then pcall(setclipboard, text) end
+            notify("Weapon", "คัดลอกค่าปืนแล้ว")
+        end,
+    })
 
-local noRecoilEnabled = false
-local noRecoilConnection = nil
+    -- ---------- ลูปหลัก ----------
+    -- ชื่อปืนที่ถืออยู่ + เขียนค่าซ้ำเฉพาะตอนเกมรีเซ็ต/สลับปืน (writeStat เขียนเมื่อค่าต่างเท่านั้น) กันพังด้วย pcall
+    local acc, fails = 0, 0
+    env.GunModConn = RunService.Heartbeat:Connect(function(dt)
+        if not alive() then return end
+        acc += dt
+        if acc < 0.2 then return end
+        acc = 0
 
-local function setNoRecoil(tool)
-    local config = tool:FindFirstChild("Configuration")
-    if config then
-        local recoilMin = config:FindFirstChild("RecoilMin")
-        local recoilMax = config:FindFirstChild("RecoilMax")
-        local recoilDecay = config:FindFirstChild("RecoilDecay")
-
-        if recoilMin and recoilMin:IsA("NumberValue") then
-            recoilMin.Value = 0
+        local ok, err = pcall(function()
+            if applyWeaponBtn and applyWeaponBtn.SetDesc then
+                local char = LocalPlayer.Character
+                local tool = char and char:FindFirstChildOfClass("Tool")
+                applyWeaponBtn:SetDesc(tool and tool.Name or "None")
+            end
+            if enabled then eachTool(applyTool) end
+        end)
+        if ok then
+            fails = 0
+        else
+            fails += 1
+            if fails == 1 then warn("[Weapon] error: " .. tostring(err)) end
+            if fails >= 30 then
+                enabled = false
+                warn("[Weapon] พังซ้ำ 30 ครั้ง ปิด Weapon Mods")
+            end
         end
-        if recoilMax and recoilMax:IsA("NumberValue") then
-            recoilMax.Value = 0
-        end
-        if recoilDecay and recoilDecay:IsA("NumberValue") then
-            recoilDecay.Value = 0
-        end
-    end
+    end)
 end
 
-applyTab:Toggle({
-    Title = "No Recoil",
-    Desc = "Set Recoil to 0 for all weapons",
-    Value = false,
-    Flag = "NoRecoil",
-    Callback = function(v)
-        noRecoilEnabled = v
-
-        if v then
-            noRecoilConnection = RunService.Heartbeat:Connect(function()
-                local backpack = LocalPlayer:FindFirstChild("Backpack")
-                if backpack then
-                    for _, tool in ipairs(backpack:GetChildren()) do
-                        if tool:IsA("Tool") then
-                            setNoRecoil(tool)
-                        end
-                    end
-                end
-
-                local char = LocalPlayer.Character
-                if char then
-                    local tool = char:FindFirstChildOfClass("Tool")
-                    if tool then
-                        setNoRecoil(tool)
-                    end
-                end
-            end)
-            SendNotify("Weapon", "No Recoil ON", "zap")
-        else
-            if noRecoilConnection then
-                noRecoilConnection:Disconnect()
-                noRecoilConnection = nil
-            end
-            SendNotify("Weapon", "No Recoil OFF", "zap")
-        end
-    end
-})
-
-local noSpreadEnabled = false
-local noSpreadConnection = nil
-
-local function setMaxSpread(tool)
-    local config = tool:FindFirstChild("Configuration")
-    if config then
-        local maxSpread = config:FindFirstChild("MaxSpread")
-        if maxSpread and maxSpread:IsA("NumberValue") then
-            maxSpread.Value = 0
-        end
-    end
-end
-
-applyTab:Toggle({
-    Title = "No Spread",
-    Desc = "Set MaxSpread to 0 for all weapons",
-    Value = false,
-    Flag = "NoSpread",
-    Callback = function(v)
-        noSpreadEnabled = v
-
-        if v then
-            noSpreadConnection = RunService.Heartbeat:Connect(function()
-                local backpack = LocalPlayer:FindFirstChild("Backpack")
-                if backpack then
-                    for _, tool in ipairs(backpack:GetChildren()) do
-                        if tool:IsA("Tool") then
-                            setMaxSpread(tool)
-                        end
-                    end
-                end
-
-                local char = LocalPlayer.Character
-                if char then
-                    local tool = char:FindFirstChildOfClass("Tool")
-                    if tool then
-                        setMaxSpread(tool)
-                    end
-                end
-            end)
-            SendNotify("Weapon", "No Spread ON", "zap")
-        else
-            if noSpreadConnection then
-                noSpreadConnection:Disconnect()
-                noSpreadConnection = nil
-            end
-            SendNotify("Weapon", "No Spread OFF", "zap")
-        end
-    end
-})
-
-local fastFireEnabled = false
-local fastFireConnection = nil
-
-local function setFastFire(tool)
-    local config = tool:FindFirstChild("Configuration")
-    if config then
-        local shotCooldown = config:FindFirstChild("ShotCooldown")
-        if shotCooldown and shotCooldown:IsA("NumberValue") then
-            shotCooldown.Value = 0.10
-        end
-    end
-end
-
-applyTab:Toggle({
-    Title = "Automatic",
-    Desc = "Set Fast Fire for all weapons",
-    Value = false,
-    Flag = "FastFire",
-    Callback = function(v)
-        fastFireEnabled = v
-
-        if v then
-            fastFireConnection = RunService.Heartbeat:Connect(function()
-                local backpack = LocalPlayer:FindFirstChild("Backpack")
-                if backpack then
-                    for _, tool in ipairs(backpack:GetChildren()) do
-                        if tool:IsA("Tool") then
-                            setFastFire(tool)
-                        end
-                    end
-                end
-
-                local char = LocalPlayer.Character
-                if char then
-                    local tool = char:FindFirstChildOfClass("Tool")
-                    if tool then
-                        setFastFire(tool)
-                    end
-                end
-            end)
-            SendNotify("Weapon", "Fast Fire ON", "zap")
-        else
-            if fastFireConnection then
-                fastFireConnection:Disconnect()
-                fastFireConnection = nil
-            end
-            SendNotify("Weapon", "Fast Fire OFF", "zap")
-        end
-    end
-})
-
-local muzzleFlashEnabled = false
-local muzzleFlashConnection = nil
-
-applyTab:Toggle({
-    Title = "No Muzzle Flash",
-    Desc = "Remove Muzzle Flash to eliminate the weapon's effect.",
-    Value = false,
-    Flag = "MuzzleFlashDisable",
-    Callback = function(v)
-        muzzleFlashEnabled = v
-        local backpack = game:GetService("Players").LocalPlayer.Backpack
-
-        local function applyToWeapon(weapon)
-            local config = weapon:FindFirstChild("Configuration")
-            if not config then return end
-            local flash0 = config:FindFirstChild("MuzzleFlashSize0")
-            local flash1 = config:FindFirstChild("MuzzleFlashSize1")
-            if flash0 then flash0.Value = 0 end
-            if flash1 then flash1.Value = 0 end
-        end
-
-        if v then
-            for _, weapon in ipairs(backpack:GetChildren()) do
-                applyToWeapon(weapon)
-            end
-            muzzleFlashConnection = backpack.ChildAdded:Connect(function(weapon)
-                applyToWeapon(weapon)
-            end)
-            SendNotify("Weapon", "Muzzle Flash ปิดแล้ว", "zap")
-        else
-            if muzzleFlashConnection then
-                muzzleFlashConnection:Disconnect()
-                muzzleFlashConnection = nil
-            end
-            SendNotify("Weapon", "Muzzle Flash เปิดแล้ว", "zap")
-        end
-    end
-})
 
 do
     local lp = Players.LocalPlayer
