@@ -251,7 +251,7 @@ local knob = make("Frame", {
     AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(16, 16), BackgroundColor3 = C.text, BorderSizePixel = 0,
 }, track)
 corner(knob, 8)
-local SPD_MIN, SPD_MAX = 40, 220
+local SPD_MIN, SPD_MAX, SPD_STEP = 20, 400, 10
 local function paintSpeed()
     local a = (UI.speed - SPD_MIN) / (SPD_MAX - SPD_MIN)
     fill.Size = UDim2.fromScale(a, 1)
@@ -264,7 +264,7 @@ local function isPress(i) return i.UserInputType == Enum.UserInputType.Touch or 
 local sdrag
 local function setSpeed(x)
     local a = math.clamp((x - track.AbsolutePosition.X) / math.max(track.AbsoluteSize.X, 1), 0, 1)
-    UI.speed = math.floor((SPD_MIN + a * (SPD_MAX - SPD_MIN)) / 5 + 0.5) * 5
+    UI.speed = math.floor((SPD_MIN + a * (SPD_MAX - SPD_MIN)) / SPD_STEP + 0.5) * SPD_STEP
     paintSpeed()
 end
 bind(hit.InputBegan, function(i) if isPress(i) and not sdrag then sdrag = i setSpeed(i.Position.X) end end)
@@ -345,9 +345,10 @@ local CFG = {
     JOB_ATTR = "wacdonlas_delivery",
     DEPOSIT_EVERY = 5,   -- ครบกี่รอบส่งของไปฝากเงินอัตโนมัติ
     PROBE_EVERY = 3,     -- ทุกกี่รอบลองออเดอร์ที่ดีกว่า (ตรวจเลเวลใหม่)
-    ASCEND_SPEED = 90,   -- ความเร็วไต่ขึ้น/ลงจอด (studs/วิ)
-    CRUISE_UP = 70,      -- บินสูงกว่าจุดเริ่ม/ปลายทางกี่ studs (พ้นตึก)
-    NEAR_FLAT = 45,      -- ใกล้กว่านี้ (แนวราบ) บินต่ำ ไม่ต้องไต่สูง
+    ASCEND_SPEED = 70,   -- ความเร็วมุดลง/โผล่ขึ้น (studs/วิ) = VSPEED ของ FlyCar V5
+    UNDER_DEPTH = 25,    -- บินใต้พื้นที่ต่ำสุดตลอดเส้นทางกี่ studs
+    SAMPLE_STEP = 25,    -- ระยะห่างจุดสุ่มวัดความสูงพื้นตามเส้นทาง (studs)
+    MIN_Y_MARGIN = 30,   -- ห้ามบินต่ำกว่า FallenPartsDestroyHeight + ค่านี้ (กันตกเขตตาย)
     DELIVER_DIST = 5,    -- ลงยืนห่างจุดส่งกี่ studs
     ATM_DIST = 2.5,      -- ยืนห่างหน้าตู้กี่ studs
     DELIVER_WAIT = 6,
@@ -429,23 +430,44 @@ local function chars()
     if hrp and hum and hum.Health > 0 then return ch, hrp, hum end
     return nil
 end
+local groundRP = RaycastParams.new()
+groundRP.FilterType = Enum.RaycastFilterType.Exclude
+groundRP.IgnoreWater = true
+pcall(function() groundRP.RespectCanCollide = true end)
+local function groundY(x, z)
+    local hit = workspace:Raycast(Vector3.new(x, 3000, z), Vector3.new(0, -6000, 0), groundRP)
+    return hit and hit.Position.Y or nil
+end
+-- ความสูงเดินทางใต้ดิน: จุดต่ำสุดของพื้นตลอดเส้นทาง (รวมจุดเริ่ม/ปลายทาง) ลบด้วย UNDER_DEPTH
+local function undergroundY(from, to, ch)
+    groundRP.FilterDescendantsInstances = { ch }
+    local low = math.min(from.Y, to.Y)
+    local flat = Vector3.new(to.X - from.X, 0, to.Z - from.Z)
+    local steps = math.max(math.ceil(flat.Magnitude / CFG.SAMPLE_STEP), 1)
+    for i = 0, steps do
+        local x, z = from.X + flat.X * (i / steps), from.Z + flat.Z * (i / steps)
+        local y = groundY(x, z)
+        if y and y < low then low = y end
+    end
+    return math.max(low - CFG.UNDER_DEPTH, workspace.FallenPartsDestroyHeight + CFG.MIN_Y_MARGIN)
+end
 local function flyTo(dest)
     local goalCF = typeof(dest) == "CFrame" and dest or CFrame.new(dest)
     local goal = goalCF.Position
     local ch, hrp, hum = chars()
     if not ch then return false, "ไม่มีตัวละคร" end
     if hum.Sit then hum.Sit = false task.wait(0.12) end
-    local parts = {}
+    local parts, was = {}, {}
     for _, p in ipairs(ch:GetDescendants()) do
-        if p:IsA("BasePart") then parts[#parts + 1] = p end
+        if p:IsA("BasePart") then parts[#parts + 1] = p was[p] = p.CanCollide end
     end
-    local noclip = RunService.Stepped:Connect(function()
+    local noclip = RunService.Stepped:Connect(function() -- Noclip ตลอดทาง
         for _, p in ipairs(parts) do p.CanCollide = false end
     end)
     local ok, err = pcall(function()
         local pos = hrp.Position
-        local flat = Vector3.new(goal.X - pos.X, 0, goal.Z - pos.Z).Magnitude
-        local cruise = math.max(pos.Y, goal.Y) + (flat > CFG.NEAR_FLAT and CFG.CRUISE_UP or 6)
+        local cruise = undergroundY(pos, goal, ch)
+        -- มุดลง -> บินใต้ดินแนวราบ -> โผล่ขึ้นที่จุดหมาย
         local route = { Vector3.new(pos.X, cruise, pos.Z), Vector3.new(goal.X, cruise, goal.Z), goal }
         local face = hrp.CFrame.Rotation
         for i, wp in ipairs(route) do
@@ -456,7 +478,9 @@ local function flyTo(dest)
                 local dist = d.Magnitude
                 if dist < 0.5 then break end
                 pos = pos + d.Unit * math.min(speed * dt, dist)
-                if i == 2 then face = CFrame.lookAt(pos, pos + Vector3.new(d.X, 0, d.Z)).Rotation end
+                if i == 2 and Vector3.new(d.X, 0, d.Z).Magnitude > 0.01 then
+                    face = CFrame.lookAt(pos, pos + Vector3.new(d.X, 0, d.Z)).Rotation
+                end
                 hrp.CFrame = CFrame.new(pos) * face
                 hrp.AssemblyLinearVelocity = Vector3.zero
                 hrp.AssemblyAngularVelocity = Vector3.zero
@@ -467,6 +491,7 @@ local function flyTo(dest)
         hrp.AssemblyLinearVelocity = Vector3.zero
     end)
     noclip:Disconnect()
+    for p, c in pairs(was) do if p.Parent then p.CanCollide = c end end -- คืนค่าการชน
     if not ok then return false, tostring(err) end
     if not running then return true end
     task.wait(0.15)
@@ -564,7 +589,7 @@ local function tryOrder()
     return false
 end
 local function goBeacon()
-    status("📬 บินไปรับงาน...")
+    status("📬 มุดใต้ดินไปรับงาน...")
     local ok, why = flyTo(CFG.BEACON_POS)
     if not ok then return false, why end
     if lp:GetAttribute("Job") ~= CFG.JOB_ATTR then
@@ -710,7 +735,7 @@ local function cycle()
         if not (active and target) then failed("สั่งออเดอร์ไม่สำเร็จ") return end
     end
     local dest = target.pos
-    status("✈ บินไปส่งของ...")
+    status("🕳 มุดใต้ดินไปส่งของ...")
     local ok2, why2 = flyTo(landing(dest, CFG.DELIVER_DIST))
     if not running then return end
     if not ok2 then failed("บินไปจุดส่งไม่ได้: " .. tostring(why2)) return end
