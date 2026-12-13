@@ -1960,18 +1960,17 @@ else
     print("[ESP] เปิดแล้ว (ปิดด้วย getgenv().EspStop())")
 end
 
-
 do
     local Players = game:GetService("Players")
     local lp = Players.LocalPlayer
 
     local CFG = {
-        FOLDER = "Vehicles", -- workspace.Vehicles (มีอ้างถึงในสคริปต์ฟาร์มของนาย)
-        OWNER_FIELD = "OwnerUserId", -- Attribute เจ้าของรถของเกมนี้
-        SIT_FIRST = false,   -- false = ดึงรถมาหาเรา (ค่าเริ่มต้น) | true = วาร์ปตัวไปนั่งรถก่อนแล้วย้ายคัน
-        LIFT = 3,            -- ยกสูงกันจมพื้น
-        FRONT = 12,          -- วางรถไว้ข้างหน้าเรากี่ studs
-        SIT_WAIT = 1.5,      -- รอนั่งติดสูงสุดกี่วิ
+        FOLDER = "Vehicles",
+        OWNER_FIELD = "OwnerUserId",
+        SIT_FIRST = false,
+        LIFT = 3,
+        FRONT = 12,
+        SIT_WAIT = 1.5,
     }
 
     local busy = false
@@ -1985,7 +1984,6 @@ do
         return workspace:FindFirstChild(CFG.FOLDER)
     end
 
-    -- ---------- เช็กว่ารถคันนี้เป็นของเรา ----------
     local myId, myName = lp.UserId, lp.Name
 
     local function matchesMe(v)
@@ -2004,27 +2002,27 @@ do
             if matchesMe(v) then return true end
         end
         for _, c in ipairs(model:GetChildren()) do
-            if c:IsA("") and matchesMe(c.Value) then return true end
+            if c:IsA("ValueBase") and matchesMe(c.Value) then return true end
         end
         return model.Name:lower():find(myName:lower(), 1, true) ~= nil
     end
 
     local function findMyCar()
         local f = folder()
-        if not f then return nil, "" .. CFG.FOLDER end
+        if not f then return nil, "ไม่เจอโฟลเดอร์ workspace." .. CFG.FOLDER end
         for _, m in ipairs(f:GetChildren()) do
-            if m:IsA("") and ownedByMe(m) then return m end
+            if m:IsA("Model") and ownedByMe(m) then return m end
         end
-        return nil, ""
+        return nil, "ไม่เจอรถของเรา (ต้องเรียกรถออกมาในแมพก่อน)"
     end
 
     local function findSeat(model)
-        return model:FindFirstChildWhichIsA("", true) or model:FindFirstChildWhichIsA("", true)
+        return model:FindFirstChildWhichIsA("VehicleSeat", true) or model:FindFirstChildWhichIsA("Seat", true)
     end
 
     local function zeroVelocity(model)
         for _, p in ipairs(model:GetDescendants()) do
-            if p:IsA("") then
+            if p:IsA("BasePart") then
                 p.AssemblyLinearVelocity = Vector3.zero
                 p.AssemblyAngularVelocity = Vector3.zero
             end
@@ -2040,13 +2038,13 @@ do
     end
 
     local function bringCar(sitDriver)
-        if busy then return notify("") end
+        if busy then return notify("กำลังดึงอยู่ รอแป๊บ") end
         busy = true
         local ok, err = pcall(function()
             local ch = lp.Character
-            local hrp = ch and ch:FindFirstChild("")
-            local hum = ch and ch:FindFirstChildOfClass("")
-            if not (hrp and hum and hum.Health > 0) then return notify("") end
+            local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+            local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+            if not (hrp and hum and hum.Health > 0) then return notify("ไม่มีตัวละคร") end
 
             local car, why = findMyCar()
             if not car then return notify(why) end
@@ -2070,37 +2068,37 @@ do
             zeroVelocity(car)
 
             if sitDriver then
-                if not seat then return notify("") end
+                if not seat then return notify("ไม่เจอเบาะคนขับ") end
                 if hum.SeatPart ~= seat then
-                    if seat.Occupant then return notify("") end
-                    if not sitIn(seat, hum, hrp) then return notify("") end
+                    if seat.Occupant then return notify("มีคนนั่งที่คนขับอยู่แล้ว") end
+                    if not sitIn(seat, hum, hrp) then return notify("นั่งไม่ติด ลองกดอีกที") end
                 end
-                return notify("" .. car.Name .. "")
+                return notify("ดึงรถ " .. car.Name .. " แล้วนั่งคนขับแล้ว")
             end
-            notify("" .. car.Name .. "")
+            notify("ดึงรถ " .. car.Name .. " แล้ว")
         end)
         busy = false
-        if not ok then warn("" .. tostring(err)) end
+        if not ok then warn("[BringCar] error: " .. tostring(err)) end
     end
 
     _G.BringCar = function() bringCar(false) end
     _G.BringCarSit = function() bringCar(true) end
 
     if CarTab then
-        pcall(function() CarTab:Button({ Title = "", Callback = function() bringCar(false) end }) end)
-        pcall(function() CarTab:Button({ Title = "", Callback = function() bringCar(true) end }) end)
+        pcall(function() CarTab:Button({ Title = "🚗 Bring Car", Callback = function() bringCar(false) end }) end)
+        pcall(function() CarTab:Button({ Title = "🚗 Bring Car + Sit (นั่งคนขับ)", Callback = function() bringCar(true) end }) end)
     end
 end
 
 do
-    local Players = game:GetService("")
-    local RunService = game:GetService("")
-    local UIS = game:GetService("")
+    local Players = game:GetService("Players")
+    local RunService = game:GetService("RunService")
+    local UIS = game:GetService("UserInputService")
     local lp = Players.LocalPlayer
 
     local CFG = {
-        FOLDER = "",
-        OWNER_FIELD = "",
+        FOLDER = "Vehicles",
+        OWNER_FIELD = "OwnerUserId",
         OWN_ONLY = true,
         SPEED = 120,
         SPEED_MIN = 20, SPEED_MAX = 400, SPEED_STEP = 10,
@@ -2118,7 +2116,7 @@ do
         PANEL_W = 190,
     }
 
-    local env = (typeof(getgenv) == "" and getgenv()) or _G
+    local env = (typeof(getgenv) == "function" and getgenv()) or _G
     env.FlyCarGen = (env.FlyCarGen or 0) + 1
     local GEN = env.FlyCarGen
     if env.FlyCarConn then pcall(function() env.FlyCarConn:Disconnect() end) end
@@ -2126,15 +2124,15 @@ do
     local inputConns = {}
     env.FlyCarInputConns = inputConns
 
-    local HttpService = game:GetService("")
-    local SAVE_FILE = ""
+    local HttpService = game:GetService("HttpService")
+    local SAVE_FILE = "FlyCarUI.json"
     local function loadSaved()
         local ok, data = pcall(function()
             if isfile and readfile and isfile(SAVE_FILE) then
                 return HttpService:JSONDecode(readfile(SAVE_FILE))
             end
         end)
-        return (ok and type(data) == "") and data or nil
+        return (ok and type(data) == "table") and data or nil
     end
     local saved = env.FlyCarPos or loadSaved() or {}
     saved.joy = nil
@@ -2153,23 +2151,23 @@ do
     local WHITE = Color3.new(1, 1, 1)
 
     local function notify(text)
-        print("" .. text)
-        pcall(function() WindUI:Notify({ Title = "", Content = text, Duration = 3 }) end)
+        print("[FlyCar] " .. text)
+        pcall(function() WindUI:Notify({ Title = "Flying Car", Content = text, Duration = 3 }) end)
     end
 
-    local parent = (typeof(gethui) == "" and gethui()) or game:GetService("")
-    local old = parent:FindFirstChild("")
+    local parent = (typeof(gethui) == "function" and gethui()) or game:GetService("CoreGui")
+    local old = parent:FindFirstChild("FlyCarGui")
     if old then old:Destroy() end
 
-    local gui = Instance.new("")
-    gui.Name = ""
+    local gui = Instance.new("ScreenGui")
+    gui.Name = "FlyCarGui"
     gui.ResetOnSpawn = false
     gui.IgnoreGuiInset = true
     gui.Enabled = false
     gui.Parent = parent
 
     local R = CFG.JOY_RADIUS
-    local base = Instance.new("")
+    local base = Instance.new("Frame")
     base.AnchorPoint = Vector2.new(0.5, 0.5)
     base.Size = UDim2.fromOffset(R * 2, R * 2)
     base.BackgroundColor3 = WHITE
@@ -2177,17 +2175,16 @@ do
     base.BorderSizePixel = 0
     base.Active = true
     base.Parent = gui
-    Instance.new("", base).CornerRadius = UDim.new(1, 0)
-    local baseStroke = Instance.new("", base)
+    Instance.new("UICorner", base).CornerRadius = UDim.new(1, 0)
+    local baseStroke = Instance.new("UIStroke", base)
     baseStroke.Color = WHITE
     baseStroke.Thickness = 2
     baseStroke.Transparency = 0.15
 
-    local knob = Instance.new("")
+    local knob = Instance.new("Frame")
     knob.Size = UDim2.fromOffset(CFG.KNOB, CFG.KNOB)
     knob.AnchorPoint = Vector2.new(0.5, 0.5)
     knob.Position = UDim2.fromScale(0.5, 0.5)
-
     knob.BackgroundColor3 = WHITE
     knob.BackgroundTransparency = 0.05
     knob.BorderSizePixel = 0
@@ -2197,7 +2194,6 @@ do
     knobStroke.Color = GREY
     knobStroke.Thickness = 1.5
 
-    -- แผงสไลด์ (สีขาว) อยู่ข้างจอย
     local PW = CFG.PANEL_W
     local PH = 122
     local panel = Instance.new("Frame")
@@ -2214,7 +2210,6 @@ do
     panelStroke.Thickness = 1.5
     panelStroke.Transparency = 0.2
 
-    -- แถบจับสำหรับลากย้ายแผง + ปุ่มรีเซ็ตตำแหน่ง
     local panelHandle = Instance.new("TextLabel")
     panelHandle.Position = UDim2.fromOffset(4, 4)
     panelHandle.Size = UDim2.new(1, -40, 0, 20)
@@ -2247,7 +2242,6 @@ do
         return i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1
     end
 
-    -- สไลด์ลากได้ (สีขาว/เทา) คืน { refresh, setRange }
     local function makeSlider(title, y, minV, maxV, step, getV, setV, fmt)
         local lab = Instance.new("TextLabel")
         lab.BackgroundTransparency = 1
@@ -2259,7 +2253,7 @@ do
         lab.TextXAlignment = Enum.TextXAlignment.Left
         lab.Parent = panel
 
-        local hit = Instance.new("Frame") -- พื้นที่แตะ ใหญ่กว่าเส้น จับง่ายขึ้น
+        local hit = Instance.new("Frame")
         hit.BackgroundTransparency = 1
         hit.Position = UDim2.fromOffset(12, y + 16)
         hit.Size = UDim2.fromOffset(PW - 24, 26)
@@ -2340,7 +2334,7 @@ do
         function() return targetY or 0 end,
         function(v) targetY = v end,
         function(v) return tostring(math.floor(v)) end)
-    -- ---------- วางตำแหน่ง: จอยให้ตรงกับปุ่มเดินของเกม (จอยตายตัว) ----------
+
     local function gameThumbCenter()
         local pg = lp:FindFirstChildOfClass("PlayerGui")
         local tg = pg and pg:FindFirstChild("TouchGui")
@@ -2363,7 +2357,7 @@ do
             local ok, c = pcall(gameThumbCenter)
             if ok and c then cx, cy = c.X, c.Y end
         end
-        local px, py = cx + R + 14, cy + R -- ก้นแผงเสมอกับก้นจอย (ถ้ายังไม่ได้ย้ายแผงเอง)
+        local px, py = cx + R + 14, cy + R
         if saved.panel then px, py = saved.panel[1] * vp.X, saved.panel[2] * vp.Y end
         cx = math.clamp(cx, R, vp.X - R)
         cy = math.clamp(cy, R, vp.Y - R)
@@ -2373,7 +2367,6 @@ do
         panel.Position = UDim2.fromOffset(px, py)
     end
 
-    -- ลากตัวจับเพื่อย้าย: getPos/setPos เป็นพิกัดพิกเซล onDone เรียกตอนปล่อยนิ้ว
     local function makeDraggable(handle, getPos, setPos, onDone)
         local drag, startMouse, startPos
         inputConns[#inputConns + 1] = handle.InputBegan:Connect(function(i)
@@ -2399,7 +2392,6 @@ do
         end)
     end
 
-    -- ย้ายได้เฉพาะแผงสไลด์ (จอยตายตัว)
     makeDraggable(panelHandle,
         function() return Vector2.new(panel.Position.X.Offset, panel.Position.Y.Offset) end,
         function(p)
@@ -2422,8 +2414,7 @@ do
     inputConns[#inputConns + 1] = resetBtn.Activated:Connect(resetLayout)
     _G.FlyCarResetUI = resetLayout
 
-    -- ---------- อินพุตจอย (ลาก) ----------
-    local active -- input ที่กำลังลากจอย
+    local active
 
     local function updateJoy(pos)
         local center = base.AbsolutePosition + base.AbsoluteSize / 2
@@ -2454,7 +2445,6 @@ do
         if active and (i == active or (isPress(i) and i.UserInputType == active.UserInputType)) then resetJoy() end
     end)
 
-    -- ---------- หารถที่นั่งอยู่ ----------
     local function matchesMe(v)
         return v == lp.UserId or v == tostring(lp.UserId) or v == lp.Name
     end
@@ -2477,7 +2467,6 @@ do
         if not v then resetJoy() end
     end
 
-    -- ขึ้นรถคันใหม่: ตั้งช่วงสไลด์ความสูงจากความสูงตอนนั้น
     local function onEnterCar(car)
         local y = car:GetPivot().Position.Y
         targetY = y
@@ -2485,7 +2474,6 @@ do
         heightSlider.setRange(hLo, hHi)
     end
 
-    -- ---------- ลูปบิน ----------
     local function flatten(v)
         local f = Vector3.new(v.X, 0, v.Z)
         return f.Magnitude > 1e-3 and f.Unit or nil
@@ -2512,25 +2500,21 @@ do
             local newP = P
             local move = Vector3.zero
 
-            -- ---------- คีย์บอร์ด (คอม): โพลปุ่มทุกเฟรม ไม่ทำงานตอนพิมพ์แชท ----------
             local typing = UIS:GetFocusedTextBox() ~= nil
             local function key(k) return (not typing) and UIS:IsKeyDown(k) end
 
-            -- G / H = เพิ่ม / ลดความเร็ว (กดค้างได้)
             local dv = (key(Enum.KeyCode.G) and 1 or 0) - (key(Enum.KeyCode.H) and 1 or 0)
             if dv ~= 0 then
                 CFG.SPEED = math.clamp(CFG.SPEED + dv * CFG.KEY_SPEED_RATE * dt, CFG.SPEED_MIN, CFG.SPEED_MAX)
                 speedSlider.refresh()
             end
 
-            -- Y = ขึ้น / T = ลง (เลื่อนความสูงเป้าหมาย รถค่อยๆ ตามไป)
             local dh = (key(Enum.KeyCode.Y) and 1 or 0) - (key(Enum.KeyCode.T) and 1 or 0)
             if dh ~= 0 then
                 targetY = math.clamp((targetY or P.Position.Y) + dh * CFG.VSPEED * dt, hLo, hHi)
                 heightSlider.refresh()
             end
 
-            -- W A S D = เคลื่อนที่ตามทิศกล้อง รวมกับจอยได้
             local kv = Vector2.new(
                 (key(Enum.KeyCode.D) and 1 or 0) - (key(Enum.KeyCode.A) and 1 or 0),
                 (key(Enum.KeyCode.S) and 1 or 0) - (key(Enum.KeyCode.W) and 1 or 0))
@@ -2547,7 +2531,6 @@ do
                     dir = dir.Unit
                     move += dir * CFG.SPEED * mag * dt
 
-                    -- หันหัวรถไปทางที่ลาก/กดปุ่ม (หมุนรอบแกน Y ตามอัตราที่จำกัดไว้)
                     local nose = CFrame.Angles(0, math.rad(CFG.NOSE_OFFSET_DEG), 0):VectorToWorldSpace(seat.CFrame.LookVector)
                     local f = flatten(nose)
                     if f then
@@ -2559,13 +2542,11 @@ do
                 end
             end
 
-            -- ความสูง: ค่อยๆ ขึ้น/ลงไปหาค่าที่ตั้งจากสไลด์หรือปุ่ม Y/T
             if targetY then
                 local dy = math.clamp(targetY - P.Position.Y, -CFG.VSPEED * dt, CFG.VSPEED * dt)
                 if math.abs(dy) > 1e-4 then move += Vector3.new(0, dy, 0) end
             end
 
-            -- ย้ายทั้งคัน แล้วตัดความเร็วทิ้ง (ลอยนิ่งเมื่อปล่อยจอย/ปุ่ม)
             car:PivotTo(newP + move)
             local root = seat.AssemblyRootPart or seat
             root.AssemblyLinearVelocity = Vector3.zero
@@ -2573,7 +2554,7 @@ do
         end)
         if not ok then
             warn("[FlyCar] error: " .. tostring(err))
-            enabled = false -- พังแล้วปิดเอง ไม่ให้ error ซ้ำทุกเฟรม
+            enabled = false
             setUiVisible(false)
         end
     end)
@@ -2599,8 +2580,7 @@ do
 end
 
 
--- วางต่อจาก farmingTab:Toggle "Auto ฝากเงิน ATM"
--- (ไม่บังคับ) ใน maybeBank ใต้บรรทัด  BANK.total += total  เพิ่ม:  _G.XXBankBalance = tonumber(bal) or _G.XXBankBalance
+
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local lp = Players.LocalPlayer
