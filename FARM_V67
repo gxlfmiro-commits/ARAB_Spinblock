@@ -51,7 +51,7 @@ local guiParent = (typeof(gethui) == "function" and gethui()) or game:GetService
 local oldGui = guiParent:FindFirstChild("DekoiFarm")
 if oldGui then oldGui:Destroy() end
 local gui = make("ScreenGui", { Name = "DekoiFarm", ResetOnSpawn = false, IgnoreGuiInset = true, DisplayOrder = 999 }, guiParent)
-local WIN_W, WIN_H = 340, 296
+local WIN_W, WIN_H = 340, 330
 local win = make("CanvasGroup", {
     Name = "Window", AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -14, 0, 14),
     Size = UDim2.fromOffset(WIN_W, WIN_H), BackgroundTransparency = 1, BorderSizePixel = 0,
@@ -123,12 +123,25 @@ local function card(y, h)
 end
 local infoCard = card(44, 54)
 infoCard.Active = true
+local AV = 40
+local avatar = make("ImageLabel", {
+    Position = UDim2.fromOffset(10, 7), Size = UDim2.fromOffset(AV, AV), BackgroundColor3 = C.card2,
+    BorderSizePixel = 0, Image = "", ScaleType = Enum.ScaleType.Crop,
+}, infoCard)
+corner(avatar, AV / 2) -- วงกลม
+stroke(avatar, C.accent, 2, 0) -- ขอบสีม่วง
+task.spawn(function() -- รูปโปรไฟล์ในเกม (หน้าตัวละคร)
+    local okI, img = pcall(function()
+        return Players:GetUserThumbnailAsync(lp.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size100x100)
+    end)
+    if okI and img and alive() then avatar.Image = img end
+end)
 local nameLbl = label(infoCard, lp.DisplayName, 15, C.text, true)
-nameLbl.Position = UDim2.fromOffset(14, 7)
-nameLbl.Size = UDim2.new(1, -28, 0, 20)
+nameLbl.Position = UDim2.fromOffset(58, 7)
+nameLbl.Size = UDim2.new(1, -66, 0, 20)
 local lvLbl = label(infoCard, "", 12, C.sub, false)
-lvLbl.Position = UDim2.fromOffset(14, 29)
-lvLbl.Size = UDim2.new(1, -28, 0, 18)
+lvLbl.Position = UDim2.fromOffset(58, 29)
+lvLbl.Size = UDim2.new(1, -66, 0, 18)
 local function charLevel()
     for _, k in ipairs({ "Level", "Lvl", "PlayerLevel", "XXLevel", "Rank" }) do
         local v = tonumber(lp:GetAttribute(k))
@@ -232,9 +245,31 @@ statsLbl.Position = UDim2.fromOffset(10, 42)
 statsLbl.Size = UDim2.new(1, -20, 0, 42)
 statsLbl.TextYAlignment = Enum.TextYAlignment.Top
 local pulse = TweenService:Create(dot, TweenInfo.new(0.7, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), { BackgroundTransparency = 0.7 })
+local moneyCard = card(234, 34)
+local function moneyChip(i)
+    local l = label(moneyCard, "", 13, C.text, true, Enum.TextXAlignment.Center)
+    l.Position = UDim2.new((i - 1) / 2, 0, 0, 0)
+    l.Size = UDim2.new(1 / 2, 0, 1, 0)
+    return l
+end
+local bankLbl, handLbl = moneyChip(1), moneyChip(2)
+local function commas(n)
+    local t = tostring(math.floor(tonumber(n) or 0))
+    local out = t:reverse():gsub("(%d%d%d)", "%1,"):reverse()
+    return (out:gsub("^,", ""))
+end
+local function getBankMoney() -- ยอดใน ATM: หาแอตทริบิวต์ที่ชื่อมี bank ก่อน ไม่งั้นใช้ยอดตอนฝากล่าสุด
+    for k, v in pairs(lp:GetAttributes()) do
+        if type(v) == "number" and tostring(k):lower():find("bank", 1, true) then return v end
+    end
+    return tonumber(_G.XXBankBalance) or 0
+end
+local function getHandMoney()
+    return tonumber(lp:GetAttribute("Money")) or tonumber(lp:GetAttribute("Cash")) or 0
+end
 local function isPress(i) return i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 end
 local startBtn = make("TextButton", {
-    Position = UDim2.fromOffset(10, 242), Size = UDim2.new(1, -20, 0, 44), BackgroundColor3 = Color3.new(1, 1, 1),
+    Position = UDim2.fromOffset(10, 276), Size = UDim2.new(1, -20, 0, 44), BackgroundColor3 = Color3.new(1, 1, 1),
     Text = "▶  START FARM", TextColor3 = Color3.new(1, 1, 1), Font = Enum.Font.GothamBlack, TextSize = 16, AutoButtonColor = false,
 }, win)
 corner(startBtn, 14)
@@ -284,6 +319,8 @@ task.spawn(function()
             plrLbl.Text = ("👥 %d/%d"):format(#Players:GetPlayers(), Players.MaxPlayers)
             pingLbl.Text = "📶 " .. ping .. "ms"
             pingLbl.TextColor3 = ping < 100 and C.good or (ping < 200 and C.warn or C.bad)
+            bankLbl.Text = ('🏦 <font color="rgb(0,255,255)">$%s</font>'):format(commas(getBankMoney()))
+            handLbl.Text = ('💵 <font color="rgb(0,255,0)">$%s</font>'):format(commas(getHandMoney()))
         end)
         task.wait(0.5)
     end
@@ -757,7 +794,7 @@ local function tryOrder()
     return false
 end
 local function goBeacon()
-    status("📬 นั่ง→มุดใต้ดินไปรับงาน...")
+    status("📦 กำลังไปส่งออเดอร์...")
     local ok, why = flyTo(CFG.BEACON_POS)
     if not ok then return false, why end
     if lp:GetAttribute("Job") ~= CFG.JOB_ATTR then
@@ -876,6 +913,7 @@ local function bankRound()
         if not (went and running) then return end
         ok, total, bal = depositAll()
     end
+    if ok and tonumber(bal) then _G.XXBankBalance = tonumber(bal) end
     if ok and total > 0 then
         BANK.total += total
         notify(("ฝาก $%d แล้ว (ยอดธนาคาร $%s)"):format(total, tostring(bal)), 3)
@@ -903,7 +941,7 @@ local function cycle()
         if not (active and target) then failed("สั่งออเดอร์ไม่สำเร็จ") return end
     end
     local dest = target.pos
-    status("🕳 นั่ง→มุดใต้ดินไปส่งของ...")
+    status("📦 กำลังไปส่งออเดอร์...")
     local ok2, why2 = flyTo(landing(dest, CFG.DELIVER_DIST))
     if not running then return end
     if not ok2 then failed("บินไปจุดส่งไม่ได้: " .. tostring(why2)) return end
