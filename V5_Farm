@@ -184,8 +184,7 @@ infoTab:Button({
     end,
 })
 
--- LOCK 1/2: วางก่อน แล้ววาง LOCK 2/2 ต่อท้ายทันที (ห้ามมีอะไรคั่น) | วางหลังประกาศ CombatTab
-do
+;(function()
     local Players = game:GetService("Players")
     local RS = game:GetService("ReplicatedStorage")
     local UIS = game:GetService("UserInputService")
@@ -204,7 +203,7 @@ do
             return
         end
     end
-    local Remote = RS:WaitForChild("SpawnAnacondaAction", 10)
+    local Remote = RS:WaitForChild("SpawnAnacondaAction", 5)
     if not Remote then
         warn("[Aim] ไม่เจอ SpawnAnacondaAction ในแมพนี้")
         return
@@ -213,32 +212,35 @@ do
         On = true,
         ShowFOV = true,
         FOV = 250,
-        LockRange = 500,     -- studs: ไกลกว่านี้ไม่ล็อค
-        HitPercent = 100,    -- 100=หัว, 80≈คอ, 50=ตัว (คำนวณสอดแทรกระหว่างหัวกับ root)
+        LockRange = 500,
+        HitPercent = 100,
         WallCheck = true,
-        MinHealthSkip = 0,   -- เลือดเท่านี้หรือต่ำกว่า = ไม่ล็อค
+        MinHealthSkip = 0,
         Jitter = 0.2,
         PickInterval = 0.01,
         Stale = 0.1,
         Lead = true,
-        VelSource = "auto",  -- "auto" = ใช้ velocity ของเกมก่อน ถ้าอ่านได้ ~0 ค่อยใช้ค่าที่วัดเอง | "engine" = velocity อย่างเดียว | "measured" = วัดเองอย่างเดียว
-        BulletSpeed = 0,     -- studs/วินาที ของกระสุน: ยิ่งต่ำยิ่งนำหน้ามาก (0 = ไม่คิดระยะ ใช้เวลานำคงที่ LeadBase)
-        LeadBase = 0.165,    -- เวลานำหน้า (วินาที): นำ = ความเร็ว x ค่านี้ (เท่ากับสคริปต์ที่ใช้ได้)
-        PingScale = 0,       -- เท่าตัวของ ping ที่ชดเชยเพิ่ม (0 = ไม่ชดเชย)
-        VelRate = 12,        -- ความไวของการวัดความเร็วเอง: สูง = ตามการเลี้ยวไวแต่สั่น / ต่ำ = นิ่งแต่ช้า
-        MaxTrackSpeed = 600, -- ความเร็วเกินนี้ถือว่าวาร์ป/เกิดใหม่ ทิ้งค่าวัด
-        MaxLeadTime = 1,       -- เวลานำหน้าสูงสุด (วินาที) กันเดาไกลเกินจริง
-        PredictY = false,    -- true = นำหน้าแนวตั้งด้วย (เช่น เป้ากระโดด/บินอยู่)
-        MinSpeed = 0,        -- ช้ากว่านี้ถือว่ายืนอยู่ ไม่นำหน้า (0 = นำหน้าเสมอ)
-        MaxLead = 9999,      -- ระยะนำหน้าสูงสุด (studs) ตั้งสูงเท่ากับไม่จำกัด
-        CarMultiplier = 1.2, -- เป้านั่งรถ: คูณความเร็วรถเพิ่มเท่านี้
+        VelSource = "auto",
+        BulletSpeed = 0,
+        LeadBase = 0.165,
+        PingScale = 0,
+        VelRate = 12,
+        MaxTrackSpeed = 600,
+        MaxLeadTime = 1,
+        PredictY = false,
+        MinSpeed = 0,
+        MaxLead = 9999,
+        CarMultiplier = 1.2,
+        TargetNPC = true,
+        Overshoot = 3,
+        FillHits = false,
         TracerEnabled = true,
         TracerLife = 1,
         TracerRainbowAt = 0.4,
-        HideLines = false,       -- true = ซ่อนเส้นทั้งหมด (เส้นล็อกขาวดำบนจอ + เส้นกระสุน)
-        LineToPredicted = true,  -- เส้นล็อกบนจอชี้ไปจุดที่นำหน้าแล้ว (เห็นว่ามันนำจริง) / false = ชี้ที่ตัวเป้า
+        HideLines = false,
+        LineToPredicted = true,
     }
-    local Excluded = {} -- [playerName] = true
+    local Excluded = {}
     local env = (typeof(getgenv) == "function" and getgenv()) or _G
     env.AimGen = (env.AimGen or 0) + 1
     local GEN = env.AimGen
@@ -284,6 +286,26 @@ do
         end)
     end
     local targets = {}
+    local npcSet = {}
+    local function addNpc(hum)
+        local m = hum.Parent
+        if m and m:IsA("Model") then npcSet[hum] = true end
+    end
+    task.spawn(function()
+        local n = 0
+        for _, d in ipairs(workspace:GetDescendants()) do
+            if not alive() then return end
+            if d:IsA("Humanoid") then addNpc(d) end
+            n += 1
+            if n % 3000 == 0 then task.wait() end
+        end
+    end)
+    conns[#conns + 1] = workspace.DescendantAdded:Connect(function(d)
+        if d:IsA("Humanoid") then addNpc(d) end
+    end)
+    local function rootOf(m)
+        return m:FindFirstChild("HumanoidRootPart") or m.PrimaryPart or m:FindFirstChild("Torso") or m:FindFirstChild("UpperTorso")
+    end
     local function rescan()
         local list = {}
         for _, p in ipairs(Players:GetPlayers()) do
@@ -297,17 +319,31 @@ do
                 end
             end
         end
+        if CFG.TargetNPC then
+            for h in pairs(npcSet) do
+                local m = h.Parent
+                if not m then
+                    npcSet[h] = nil
+                elseif m ~= LP.Character and not Players:GetPlayerFromCharacter(m) and not Excluded[m.Name] then
+                    local head = m:FindFirstChild("Head")
+                    local root = rootOf(m)
+                    if h.Health > CFG.MinHealthSkip and head and head:IsA("BasePart") and root then
+                        list[#list + 1] = { hum = h, head = head, root = root }
+                    end
+                end
+            end
+        end
         targets = list
     end
     task.spawn(function()
         while alive() do
             pcall(rescan)
-            task.wait(1.5)
+            task.wait(1)
         end
     end)
     local function aimSpotOf(t)
         local pct = math.clamp(CFG.HitPercent, 50, 100)
-        local a = (pct - 50) / 50 -- 0 ที่ตัว, 1 ที่หัว
+        local a = (pct - 50) / 50
         return t.root.Position:Lerp(t.head.Position, a)
     end
     local function findVehiclePart(model, root)
@@ -319,8 +355,8 @@ do
         if part and not part:IsDescendantOf(model) then return part end
         return nil
     end
-    -- วัดความเร็วเป้าเองจากตำแหน่งที่เปลี่ยนจริง (ไว้สำรองตอน velocity ของเกมอ่านได้เป็น 0)
-    local track = setmetatable({}, { __mode = "k" }) -- [root] = { pos, t, vel }
+
+    local track = setmetatable({}, { __mode = "k" })
     conns[#conns + 1] = RunService.Heartbeat:Connect(function()
         if not alive() then return end
         local now = os.clock()
@@ -336,7 +372,7 @@ do
                     if dt > 1e-3 then
                         local inst = (p - s.pos) / dt
                         if inst.Magnitude > CFG.MaxTrackSpeed then
-                            s.vel = Vector3.zero -- วาร์ป/รีสปอน
+                            s.vel = Vector3.zero
                         else
                             s.vel = s.vel:Lerp(inst, 1 - math.exp(-dt * CFG.VelRate))
                         end
@@ -349,7 +385,6 @@ do
     local function predictPosition(basePos, root)
         if not (root and CFG.Lead) then return basePos, "Lead ปิดอยู่" end
 
-        -- velocity ของเกม (คนขับรถ = ใช้ของรถ) เหมือนเดิม
         local model = root.Parent
         local engine = root.AssemblyLinearVelocity
         local seat = model and findVehiclePart(model, root)
@@ -361,7 +396,7 @@ do
         if CFG.VelSource == "measured" then
             velocity = measured
         elseif CFG.VelSource == "auto" and velocity.Magnitude < 0.5 then
-            velocity = measured -- ค่าของเกมเป็น ~0 แต่ตำแหน่งขยับจริง
+            velocity = measured
         end
         if seat then velocity = velocity * CFG.CarMultiplier end
         if not CFG.PredictY then velocity = Vector3.new(velocity.X, 0, velocity.Z) end
@@ -374,7 +409,6 @@ do
         local okP, ping = pcall(function() return LP:GetNetworkPing() end)
         local fixed = CFG.LeadBase + ((okP and ping or 0) * CFG.PingScale)
 
-        -- เวลาที่กระสุนบิน = ระยะ / ความเร็วกระสุน (วนแก้ 3 รอบ เพราะจุดที่นำหน้าไกลกว่าเดิม ใช้เวลาบินนานขึ้น)
         local t = fixed
         if CFG.BulletSpeed > 0 then
             for _ = 1, 3 do
@@ -427,12 +461,9 @@ do
         return best
     end
     local cache = { target = nil, t = 0 }
-    local function spawnTracer(aimPos)
-        local char = LP.Character
-        local head = char and char:FindFirstChild("Head")
-        if not head then return end
+    local function spawnTracer(from, aimPos)
         local ok, err = pcall(function()
-            local distance = (aimPos - head.Position).Magnitude
+            local distance = (aimPos - from).Magnitude
             if distance < 0.01 then return end
             local beam = Instance.new("Part")
             beam.Anchored = true
@@ -440,7 +471,7 @@ do
             beam.CanQuery = false
             beam.Material = Enum.Material.Neon
             beam.Size = Vector3.new(0.05, 0.05, distance)
-            beam.CFrame = CFrame.new(head.Position, aimPos) * CFrame.new(0, 0, -distance / 2)
+            beam.CFrame = CFrame.new(from, aimPos) * CFrame.new(0, 0, -distance / 2)
             beam.Color = Color3.new(1, 1, 1)
             beam.Parent = workspace
             Debris:AddItem(beam, CFG.TracerLife)
@@ -450,24 +481,34 @@ do
         end)
         if not ok then warn("[Aim] tracer error: " .. tostring(err)) end
     end
+    local function visibleFrom(from, pos, excludeModel)
+        local hit = workspace:Raycast(from, pos - from, rp)
+        return not hit or hit.Instance:IsDescendantOf(excludeModel)
+    end
 
--- LOCK 2/2: วางต่อจาก Lock 1/2 ทันที
--- LOCK 2/2: วางต่อจาก LOCK 1/2 ทันที
     local function rewrite(a)
         if a[2] ~= "shoot" or typeof(a[4]) ~= "Vector3" then return false end
         local tgt = cache.target
         if not (tgt and tgt.head.Parent and os.clock() - cache.t < CFG.Stale) then return false end
         if tgt.hum.Health <= CFG.MinHealthSkip then return false end
+        local cam = workspace.CurrentCamera
+        local from = (typeof(a[5]) == "Vector3" and a[5]) or (cam and cam.CFrame.Position)
+        if not from then return false end
         local spot = aimSpotOf(tgt)
         local predicted = (predictPosition(spot, tgt.root))
         local j = CFG.Jitter
         local aimPos = predicted + Vector3.new(
             (math.random() - 0.5) * 2 * j, (math.random() - 0.5) * 2 * j, (math.random() - 0.5) * 2 * j)
-        a[4] = aimPos
-        -- ลูกซองยิงทีเดียวหลายเม็ด: a[8] มีหนึ่งช่องต่อเม็ด เก็บจำนวนช่องเดิมไว้แล้วใส่หัวเป้าให้ครบทุกช่อง
-        local pellets = (type(a[8]) == "table" and #a[8] > 0) and #a[8] or 1
-        a[8] = table.create(pellets, tgt.head)
-        if CFG.TracerEnabled and not CFG.HideLines then spawnTracer(aimPos) end
+        if CFG.WallCheck and not visibleFrom(from, aimPos, tgt.head.Parent) then return false end
+        local dir = aimPos - from
+        local dist = dir.Magnitude
+        if dist < 0.5 then return false end
+        a[4] = from + dir.Unit * (dist + CFG.Overshoot)
+        if CFG.FillHits then
+            local pellets = (type(a[8]) == "table" and #a[8] > 0) and #a[8] or 1
+            a[8] = table.create(pellets, tgt.head)
+        end
+        if CFG.TracerEnabled and not CFG.HideLines then spawnTracer(from, a[4]) end
         return true
     end
     local old
@@ -628,6 +669,13 @@ CombatTab:Divider()
 CombatTab:Space()
 
     CombatTab:Toggle({
+        Title = "Target Bots (NPC)",
+        Desc = "ล็อกบอทหรือ NPC ด้วย (ปิด = ล็อกเฉพาะผู้เล่นจริง)",
+        Flag = "AimTargetNPC",
+        Value = CFG.TargetNPC,
+        Callback = function(s) CFG.TargetNPC = s end,
+    })
+    CombatTab:Toggle({
         Title = "Show FOV",
         Desc = "แสดงวงกลม FOV บนจอ ไว้ดูขอบเขตที่ล็อกเป้า",
         Flag = "AimShowFOV",
@@ -729,8 +777,7 @@ CombatTab:Space()
         task.wait(0.5)
         tryRefreshDropdown()
     end)
-end
-
+end)()
 -- ===== แต่งปืน (XXSpin) : สไลด์แยก 5 ตัว ขยับปุ๊บค่าเข้าปืนทันที =====
 -- วางในฮับ: ลบตั้งแต่  local applyWeaponBtn = applyTab:Button({  (บรรทัด 634)  ถึงท้ายปุ่ม "No Muzzle Flash" (บรรทัด 926)
 --           แล้ววางไฟล์นี้แทน | รันเดี่ยวๆ ก็ได้ (ถ้าไม่มี applyTab จะสร้างหน้าต่าง WindUI เอง)
