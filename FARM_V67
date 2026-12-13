@@ -46,12 +46,12 @@ local function label(parent, text, size, color, bold, xalign)
         TextXAlignment = xalign or Enum.TextXAlignment.Left, RichText = true,
     }, parent)
 end
-local UI = { speed = 120, jobLevel = nil, jobExact = false, onToggle = nil }
+local UI = { jobLevel = nil, jobExact = false, onToggle = nil }
 local guiParent = (typeof(gethui) == "function" and gethui()) or game:GetService("CoreGui")
 local oldGui = guiParent:FindFirstChild("DekoiFarm")
 if oldGui then oldGui:Destroy() end
 local gui = make("ScreenGui", { Name = "DekoiFarm", ResetOnSpawn = false, IgnoreGuiInset = true, DisplayOrder = 999 }, guiParent)
-local WIN_W, WIN_H = 340, 330
+local WIN_W, WIN_H = 340, 296
 local win = make("CanvasGroup", {
     Name = "Window", AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -14, 0, 14),
     Size = UDim2.fromOffset(WIN_W, WIN_H), BackgroundTransparency = 1, BorderSizePixel = 0,
@@ -232,52 +232,9 @@ statsLbl.Position = UDim2.fromOffset(10, 42)
 statsLbl.Size = UDim2.new(1, -20, 0, 42)
 statsLbl.TextYAlignment = Enum.TextYAlignment.Top
 local pulse = TweenService:Create(dot, TweenInfo.new(0.7, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), { BackgroundTransparency = 0.7 })
-local spdCard = card(234, 34)
-local spdTitle = label(spdCard, "Fly Speed", 12, C.text, true)
-spdTitle.Position = UDim2.fromOffset(12, 0)
-spdTitle.Size = UDim2.fromOffset(70, 34)
-local spdVal = label(spdCard, "", 12, C.accent, true, Enum.TextXAlignment.Right)
-spdVal.AnchorPoint = Vector2.new(1, 0)
-spdVal.Position = UDim2.new(1, -12, 0, 0)
-spdVal.Size = UDim2.fromOffset(40, 34)
-local track = make("Frame", {
-    AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 84, 0.5, 0), Size = UDim2.new(1, -140, 0, 6),
-    BackgroundColor3 = C.card2, BorderSizePixel = 0,
-}, spdCard)
-corner(track, 3)
-local fill = make("Frame", { BackgroundColor3 = C.accent2, BorderSizePixel = 0 }, track)
-corner(fill, 3)
-local knob = make("Frame", {
-    AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(16, 16), BackgroundColor3 = C.text, BorderSizePixel = 0,
-}, track)
-corner(knob, 8)
-local SPD_MIN, SPD_MAX, SPD_STEP = 20, 400, 10
-local function paintSpeed()
-    local a = (UI.speed - SPD_MIN) / (SPD_MAX - SPD_MIN)
-    fill.Size = UDim2.fromScale(a, 1)
-    knob.Position = UDim2.new(a, 0, 0.5, 0)
-    spdVal.Text = tostring(UI.speed)
-end
-paintSpeed()
-local hit = make("Frame", { BackgroundTransparency = 1, Position = UDim2.new(0, 78, 0, 0), Size = UDim2.new(1, -128, 1, 0), Active = true }, spdCard)
 local function isPress(i) return i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 end
-local sdrag
-local function setSpeed(x)
-    local a = math.clamp((x - track.AbsolutePosition.X) / math.max(track.AbsoluteSize.X, 1), 0, 1)
-    UI.speed = math.floor((SPD_MIN + a * (SPD_MAX - SPD_MIN)) / SPD_STEP + 0.5) * SPD_STEP
-    paintSpeed()
-end
-bind(hit.InputBegan, function(i) if isPress(i) and not sdrag then sdrag = i setSpeed(i.Position.X) end end)
-bind(UIS.InputChanged, function(i)
-    if sdrag and (i == sdrag or (sdrag.UserInputType == Enum.UserInputType.MouseButton1 and i.UserInputType == Enum.UserInputType.MouseMovement)) then
-        setSpeed(i.Position.X)
-    end
-end)
-bind(UIS.InputEnded, function(i)
-    if sdrag and (i == sdrag or (isPress(i) and i.UserInputType == sdrag.UserInputType)) then sdrag = nil end
-end)
 local startBtn = make("TextButton", {
-    Position = UDim2.fromOffset(10, 276), Size = UDim2.new(1, -20, 0, 44), BackgroundColor3 = Color3.new(1, 1, 1),
+    Position = UDim2.fromOffset(10, 242), Size = UDim2.new(1, -20, 0, 44), BackgroundColor3 = Color3.new(1, 1, 1),
     Text = "▶  START FARM", TextColor3 = Color3.new(1, 1, 1), Font = Enum.Font.GothamBlack, TextSize = 16, AutoButtonColor = false,
 }, win)
 corner(startBtn, 14)
@@ -345,7 +302,13 @@ local CFG = {
     JOB_ATTR = "wacdonlas_delivery",
     DEPOSIT_EVERY = 5,   -- ครบกี่รอบส่งของไปฝากเงินอัตโนมัติ
     PROBE_EVERY = 3,     -- ทุกกี่รอบลองออเดอร์ที่ดีกว่า (ตรวจเลเวลใหม่)
+    FLY_SPEED = 120,     -- ความเร็วบินใต้ดิน (ล็อกตายตัว ไม่มีสไลด์)
     ASCEND_SPEED = 70,   -- ความเร็วมุดลง/โผล่ขึ้น (studs/วิ) = VSPEED ของ FlyCar V5
+    SEAT_TRIES = 3,      -- ลองเก้าอี้ได้สูงสุดกี่ตัวต่อครั้ง (ค่าจาก V5)
+    SEAT_RESCAN = 30,    -- สแกนหาเก้าอี้ใหม่ทุกกี่วินาที
+    ANIM_WAIT = 1.0,     -- รอ SeatPart + อนิเมชั่นนั่งกี่วินาทีต่อครั้ง
+    REQUIRE_ANIM = true, -- ต้องเห็นอนิเมชั่นนั่งจริงถึงนับว่านั่งติด
+    SIT_SETTLE = 0.12,   -- พักหลังนั่งติดก่อนเริ่มบิน
     UNDER_DEPTH = 25,    -- บินใต้พื้นที่ต่ำสุดตลอดเส้นทางกี่ studs
     SAMPLE_STEP = 25,    -- ระยะห่างจุดสุ่มวัดความสูงพื้นตามเส้นทาง (studs)
     MIN_Y_MARGIN = 30,   -- ห้ามบินต่ำกว่า FallenPartsDestroyHeight + ค่านี้ (กันตกเขตตาย)
@@ -451,19 +414,214 @@ local function undergroundY(from, to, ch)
     end
     return math.max(low - CFG.UNDER_DEPTH, workspace.FallenPartsDestroyHeight + CFG.MIN_Y_MARGIN)
 end
+local busy = false
+local seatCache, seatScanAt = {}, 0
+local seatBad = setmetatable({}, { __mode = "k" })
+local colBackup = setmetatable({}, { __mode = "k" })
+local moved, lockedSeat, warnedNoSeat = {}, nil, false
+local BAD_WORDS = { "submarine", "boat", "ship", "yacht", "vehicle", "helicopter", "heli", "plane", "jet", "ferry", "train", "tank", "kayak", "jetski", "cart" }
+local function isVehicleSeat(s)
+    local p = s
+    while p and p ~= workspace do
+        local n = p.Name:lower()
+        for _, w in ipairs(BAD_WORDS) do if n:find(w, 1, true) then return true end end
+        p = p.Parent
+    end
+    return false
+end
+local function usable(s)
+    if not (s.Parent and s:IsA("Seat")) or s.Occupant or s.Disabled then return false end
+    local veh = workspace:FindFirstChild("Vehicles")
+    if veh and s:IsDescendantOf(veh) then return false end
+    if isVehicleSeat(s) then return false end
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p.Character and s:IsDescendantOf(p.Character) then return false end
+    end
+    return true
+end
+local function scanSeats()
+    local list, n = {}, 0
+    for _, d in ipairs(workspace:GetDescendants()) do
+        if d:IsA("Seat") then list[#list + 1] = d end
+        n += 1
+        if n % 4000 == 0 then task.wait() end
+    end
+    seatCache, seatScanAt = list, os.clock()
+end
+local function candidates(hrp)
+    if #seatCache == 0 or os.clock() - seatScanAt > CFG.SEAT_RESCAN then scanSeats() end
+    local function build()
+        local list, now = {}, os.clock()
+        for _, s in ipairs(seatCache) do
+            if usable(s) and (seatBad[s] or 0) < now then list[#list + 1] = s end
+        end
+        return list
+    end
+    local list = build()
+    if #list == 0 and os.clock() - seatScanAt > 3 then scanSeats() list = build() end
+    local furn = {}
+    for _, s2 in ipairs(list) do if s2.Name == "FurnitureSeat" then furn[#furn + 1] = s2 end end
+    if #furn > 0 then list = furn end
+    if lockedSeat and not (lockedSeat.Parent and usable(lockedSeat) and (seatBad[lockedSeat] or 0) < os.clock()) then
+        lockedSeat = nil
+    end
+    table.sort(list, function(x, y)
+        if x == y then return false end
+        if x == lockedSeat then return true end
+        if y == lockedSeat then return false end
+        return (x.Position - hrp.Position).Magnitude < (y.Position - hrp.Position).Magnitude
+    end)
+    return list
+end
+local function seatGhost(seat)
+    if colBackup[seat] == nil then colBackup[seat] = seat.CanCollide end
+    seat.CanCollide = false
+end
+local function seatUnghost(seat)
+    local c = colBackup[seat]
+    if c ~= nil and seat.Parent then seat.CanCollide = c end
+    colBackup[seat] = nil
+end
+local function calm(seat, hrp, n)
+    for _ = 1, n or 3 do
+        seat.AssemblyLinearVelocity = Vector3.zero
+        seat.AssemblyAngularVelocity = Vector3.zero
+        if hrp then
+            hrp.AssemblyLinearVelocity = Vector3.zero
+            hrp.AssemblyAngularVelocity = Vector3.zero
+        end
+        RunService.Heartbeat:Wait()
+    end
+end
+local function sitAnimId(ch)
+    local a = ch and ch:FindFirstChild("Animate")
+    local sf = a and a:FindFirstChild("sit")
+    local anim = sf and sf:FindFirstChildWhichIsA("Animation")
+    return anim and anim.AnimationId
+end
+local function animOk(hum)
+    if not CFG.REQUIRE_ANIM then return true end
+    local animator = hum:FindFirstChildOfClass("Animator")
+    local id = sitAnimId(hum.Parent)
+    if not (animator and id and id ~= "") then return hum:GetState() == Enum.HumanoidStateType.Seated end
+    for _, t in ipairs(animator:GetPlayingAnimationTracks()) do
+        if t.IsPlaying and t.Animation and t.Animation.AnimationId == id then return true end
+    end
+    return false
+end
+local function isSeated(hum, hrp, seat)
+    return hum.SeatPart == seat and hum.Sit and (hrp.Position - seat.Position).Magnitude < 8
+end
+local function pullSeat(seat, hrp)
+    seatGhost(seat)
+    local want = hrp.CFrame * CFrame.new(0, -2.5, 0)
+    seat.AssemblyLinearVelocity = Vector3.zero
+    seat.AssemblyAngularVelocity = Vector3.zero
+    seat.CFrame = want
+    for _ = 1, 4 do
+        if (seat.Position - want.Position).Magnitude < 3 then return true end
+        task.wait(0.03)
+        seat.CFrame = want
+    end
+    return (seat.Position - hrp.Position).Magnitude < 6
+end
+local function sitOn(seat, hum, hrp)
+    for _ = 1, 2 do
+        if hum.Health <= 0 then return false end
+        if hum.SeatPart and hum.SeatPart ~= seat then hum.Sit = false task.wait(0.15) end
+        hrp.AssemblyLinearVelocity = Vector3.zero
+        if not pullSeat(seat, hrp) then return false end
+        pcall(seat.Sit, seat, hum)
+        local t0 = os.clock()
+        while os.clock() - t0 < CFG.ANIM_WAIT do
+            if isSeated(hum, hrp, seat) and animOk(hum) then
+                task.wait(0.05)
+                if isSeated(hum, hrp, seat) and animOk(hum) then return true end
+            end
+            task.wait(0.03)
+        end
+    end
+    return false
+end
+local function dropSeat(seat)
+    if moved[seat] and seat.Parent then seat.CFrame = moved[seat] end
+    seatUnghost(seat)
+    moved[seat] = nil
+    seatBad[seat] = os.clock() + 90
+    if seat == lockedSeat then lockedSeat = nil end
+end
+local function restoreSeats() -- เรียกตอนหยุดฟาร์ม: คืนเก้าอี้ที่ดึงมาไปที่เดิม
+    local _, _, hum = chars()
+    if hum and hum.SeatPart and moved[hum.SeatPart] then hum.Sit = false task.wait(0.2) end
+    for seat, home in pairs(moved) do
+        if seat.Parent then seat.CFrame = home end
+        seatUnghost(seat)
+        moved[seat] = nil
+    end
+end
+local groundRP = RaycastParams.new()
+groundRP.FilterType = Enum.RaycastFilterType.Exclude
+groundRP.IgnoreWater = true
+pcall(function() groundRP.RespectCanCollide = true end)
+local function groundY(x, z)
+    local hit = workspace:Raycast(Vector3.new(x, 3000, z), Vector3.new(0, -6000, 0), groundRP)
+    return hit and hit.Position.Y or nil
+end
+-- ความสูงเดินทางใต้ดิน: จุดต่ำสุดของพื้นตลอดเส้นทาง (รวมจุดเริ่ม/ปลายทาง) ลบด้วย UNDER_DEPTH
+local function undergroundY(from, to, ch)
+    groundRP.FilterDescendantsInstances = { ch }
+    local low = math.min(from.Y, to.Y)
+    local flat = Vector3.new(to.X - from.X, 0, to.Z - from.Z)
+    local steps = math.max(math.ceil(flat.Magnitude / CFG.SAMPLE_STEP), 1)
+    for i = 0, steps do
+        local y = groundY(from.X + flat.X * (i / steps), from.Z + flat.Z * (i / steps))
+        if y and y < low then low = y end
+    end
+    return math.max(low - CFG.UNDER_DEPTH, workspace.FallenPartsDestroyHeight + CFG.MIN_Y_MARGIN)
+end
 local function flyTo(dest)
     local goalCF = typeof(dest) == "CFrame" and dest or CFrame.new(dest)
     local goal = goalCF.Position
     local ch, hrp, hum = chars()
     if not ch then return false, "ไม่มีตัวละคร" end
     if hum.Sit then hum.Sit = false task.wait(0.12) end
+    -- 1) นั่งเก้าอี้ก่อนเริ่มบิน
+    local seat
+    for i, s in ipairs(candidates(hrp)) do
+        if i > CFG.SEAT_TRIES then break end
+        if not (hrp.Parent and hum.Health > 0) then return false, "ตัวละครหาย/ตาย" end
+        moved[s] = moved[s] or s.CFrame
+        if sitOn(s, hum, hrp) then seat = s break end
+        hum.Sit = false
+        dropSeat(s)
+    end
+    if seat then
+        task.wait(CFG.SIT_SETTLE)
+        if not isSeated(hum, hrp, seat) then seat = nil end
+    elseif not warnedNoSeat then
+        warnedNoSeat = true
+        warn("[DEKOI] นั่งเก้าอี้ไม่ติด บินด้วยตัวละครตรงๆ แทน")
+    end
+    local off = seat and seat.CFrame:ToObjectSpace(hrp.CFrame)
     local parts, was = {}, {}
     for _, p in ipairs(ch:GetDescendants()) do
         if p:IsA("BasePart") then parts[#parts + 1] = p was[p] = p.CanCollide end
     end
+    if seat then parts[#parts + 1] = seat end
     local noclip = RunService.Stepped:Connect(function() -- Noclip ตลอดทาง
         for _, p in ipairs(parts) do p.CanCollide = false end
     end)
+    local function place(cf) -- ย้ายตัว (ผ่านเก้าอี้ถ้านั่งอยู่)
+        if seat then
+            seat.CFrame = cf * off:Inverse()
+            seat.AssemblyLinearVelocity = Vector3.zero
+            seat.AssemblyAngularVelocity = Vector3.zero
+        else
+            hrp.CFrame = cf
+        end
+        hrp.AssemblyLinearVelocity = Vector3.zero
+        hrp.AssemblyAngularVelocity = Vector3.zero
+    end
     local ok, err = pcall(function()
         local pos = hrp.Position
         local cruise = undergroundY(pos, goal, ch)
@@ -471,9 +629,10 @@ local function flyTo(dest)
         local route = { Vector3.new(pos.X, cruise, pos.Z), Vector3.new(goal.X, cruise, goal.Z), goal }
         local face = hrp.CFrame.Rotation
         for i, wp in ipairs(route) do
-            local speed = (i == 2) and UI.speed or CFG.ASCEND_SPEED
+            local speed = (i == 2) and CFG.FLY_SPEED or CFG.ASCEND_SPEED
             while running do
                 local dt = RunService.Heartbeat:Wait()
+                if seat and hum.SeatPart ~= seat then error("หลุดจากเก้าอี้ระหว่างบิน") end
                 local d = wp - pos
                 local dist = d.Magnitude
                 if dist < 0.5 then break end
@@ -481,17 +640,25 @@ local function flyTo(dest)
                 if i == 2 and Vector3.new(d.X, 0, d.Z).Magnitude > 0.01 then
                     face = CFrame.lookAt(pos, pos + Vector3.new(d.X, 0, d.Z)).Rotation
                 end
-                hrp.CFrame = CFrame.new(pos) * face
-                hrp.AssemblyLinearVelocity = Vector3.zero
-                hrp.AssemblyAngularVelocity = Vector3.zero
+                place(CFrame.new(pos) * face)
             end
             if not running then return end
         end
-        hrp.CFrame = goalCF
-        hrp.AssemblyLinearVelocity = Vector3.zero
+        place(goalCF)
     end)
+    -- ลุกจากเก้าอี้ที่จุดหมาย (หรือถ้าโดนหยุด/พลาดกลางทาง)
+    if seat then
+        calm(seat, hrp, 3)
+        hum.Sit = false
+        local t1 = os.clock()
+        while hum.SeatPart and os.clock() - t1 < 0.5 do task.wait(0.03) end
+        if ok and running then hrp.CFrame = goalCF end
+        hrp.AssemblyLinearVelocity = Vector3.zero
+        hrp.AssemblyAngularVelocity = Vector3.zero
+        if ok then lockedSeat = seat end
+    end
     noclip:Disconnect()
-    for p, c in pairs(was) do if p.Parent then p.CanCollide = c end end -- คืนค่าการชน
+    for p, c in pairs(was) do if p.Parent then p.CanCollide = c end end
     if not ok then return false, tostring(err) end
     if not running then return true end
     task.wait(0.15)
@@ -524,6 +691,7 @@ local function landing(pos, dist)
     local g = workspace:Raycast(pos + up, Vector3.new(0, -40, 0), rp)
     return (g and g.Position or pos) + Vector3.new(0, height, 0)
 end
+
 local function promptPos(p)
     local pp = p.Parent
     if pp and pp:IsA("Attachment") then return pp.WorldPosition end
@@ -589,7 +757,7 @@ local function tryOrder()
     return false
 end
 local function goBeacon()
-    status("📬 มุดใต้ดินไปรับงาน...")
+    status("📬 นั่ง→มุดใต้ดินไปรับงาน...")
     local ok, why = flyTo(CFG.BEACON_POS)
     if not ok then return false, why end
     if lp:GetAttribute("Job") ~= CFG.JOB_ATTR then
@@ -735,7 +903,7 @@ local function cycle()
         if not (active and target) then failed("สั่งออเดอร์ไม่สำเร็จ") return end
     end
     local dest = target.pos
-    status("🕳 มุดใต้ดินไปส่งของ...")
+    status("🕳 นั่ง→มุดใต้ดินไปส่งของ...")
     local ok2, why2 = flyTo(landing(dest, CFG.DELIVER_DIST))
     if not running then return end
     if not ok2 then failed("บินไปจุดส่งไม่ได้: " .. tostring(why2)) return end
@@ -785,7 +953,9 @@ local function startFarm()
     status("เริ่มทำงาน...", C.good)
     task.spawn(function()
         while running and alive() do
+            busy = true
             local ok, err = pcall(cycle)
+            busy = false
             if not ok then warn("[DEKOI] error: " .. tostring(err)) task.wait(1) end
             task.wait()
         end
@@ -795,6 +965,11 @@ local function stopFarm()
     running = false
     UI.setRunning(false)
     status("หยุดแล้ว", C.sub)
+    task.spawn(function()
+        local t0 = os.clock()
+        while busy and os.clock() - t0 < 12 do task.wait(0.1) end
+        if not running then pcall(restoreSeats) end
+    end)
 end
 UI.onToggle = function(want) if want then startFarm() else stopFarm() end end
 env.DekoiStop = function() running = false end
