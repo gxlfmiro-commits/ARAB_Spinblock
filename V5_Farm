@@ -879,6 +879,9 @@ do
         return tab:Button({ Title = "apply weapon :", Desc = "None", Locked = false, Callback = function() end })
     end)
 
+applyTab:Divider()
+applyTab:Space()
+
     -- สไลด์ 1: Accuracy 0 - 1 (สไลด์ 0-100 แล้วหาร 100)
     build("สไลด์ Accuracy", function()
         return tab:Slider({
@@ -953,6 +956,9 @@ do
             end,
         })
     end)
+
+applyTab:Divider()
+applyTab:Space()
 
     build("ปุ่ม Reset Weapons", function()
         return tab:Button({
@@ -4035,16 +4041,7 @@ do
     local HttpService = game:GetService("HttpService")
     local LocalPlayer = Players.LocalPlayer
 
-    -- แมพนี้ไม่มีแท็บ Server: สร้างใหม่ ถ้าสร้างไม่ได้ใช้แท็บ setting แทน
-    local okTab, ServerTab = pcall(function()
-        return MainSection:Tab({ Title = "Server :", Icon = "server" })
-    end)
-    if not (okTab and ServerTab) then ServerTab = ConfigTab end
-    if not ServerTab then
-        warn("[Server] ไม่พบแท็บ (วางหลังประกาศ MainSection/ConfigTab)")
-        return
-    end
-
+    
     -- รันซ้ำแล้วไม่ซ้อนกัน
     local env = (typeof(getgenv) == "function" and getgenv()) or _G
     env.ServerGen = (env.ServerGen or 0) + 1
@@ -4054,7 +4051,7 @@ do
 
     local placeId = game.PlaceId -- ใช้แมพปัจจุบันเสมอ (ของเดิมฮาร์ดโค้ด PlaceId ของแมพ BlockSpin)
     local jobInput = ""
-    local TargetPlayers = 22
+    local TargetPlayers = 15
 
     local function notify(title, text)
         print(("[Server] %s: %s"):format(title, text))
@@ -4064,7 +4061,7 @@ do
     -- ---------- Ping / FPS / Players ----------
     local statsButton
     pcall(function()
-        statsButton = ServerTab:Button({
+        statsButton = ConfigTab:Button({
             Title = '<font color="rgb(255,0,0)">Ping : 0ms</font> | <font color="rgb(0,255,0)">FPS : 0</font> | <font color="rgb(0,170,255)">Players : 0</font>',
             Callback = function() end,
         })
@@ -4089,6 +4086,9 @@ do
             end
         end
     end)
+
+ConfigTab:Divider()
+ConfigTab:Space()
 
     -- ---------- Server state ----------
     pcall(function() ConfigTab:Section({ Title = "💻Server state :" }) end)
@@ -4229,6 +4229,9 @@ do
 
     ConfigTab:Button({ Title = "Rejoin", Callback = Rejoin })
 end
+
+ConfigTab:Divider()
+ConfigTab:Space()
 
 
 ;(function()
@@ -4483,6 +4486,8 @@ _G.FpsBoostApply = function(name)
 end
 end)()
 
+ConfigTab:Divider()
+ConfigTab:Space()
 
 ConfigTab:Section({ Title = "Config Manager" })
 
