@@ -1028,6 +1028,12 @@ applyTab:Toggle({
 })
 
 do
+    local lp = Players.LocalPlayer
+    local env = (typeof(getgenv) == "function" and getgenv()) or _G
+    local function note(text)
+        print("[Speed] " .. text)
+        pcall(function() WindUI:Notify({ Title = "Speed", Content = text, Duration = 3 }) end)
+    end
     local DASH = {
         Mult = 1.4,       -- เร็วกว่าเดิมกี่เท่า (คิดจาก WalkSpeed ตอนนั้น รวมตอนกดสปรินต์) ปรับด้วยสไลด์ได้ 1.0 - 1.4
         MIN = 1.0,
