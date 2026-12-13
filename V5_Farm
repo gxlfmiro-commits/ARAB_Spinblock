@@ -1445,9 +1445,6 @@ do
     _G.StartAntiAFK, _G.StopAntiAFK = startAFK, stopAFK
 end
 
--- ESP (แยกออกจาก V4): ชื่อ / เลือด / ระยะ / โครงกระดูก / ไอเทมที่ถือ (แนวนอนใต้ระยะ)
--- รันเดี่ยว ๆ = เปิดทันที / รันในฮับ WindUI ที่มี MiscTab หรือ FarmTab = ได้ปุ่มเปิดปิดแทน
-
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local CoreGui = game:GetService("CoreGui")
@@ -1457,7 +1454,7 @@ local LP = Players.LocalPlayer
 
 local UITab = EspTab
 
-local SHRINK = 1.5 -- ลดความกว้างแถบเลือด + ขนาดตัวอักษรชื่อ/ระยะ ลงกี่เท่า (ตัวอักษรเล็กไปก็ลดเลขนี้)
+local SHRINK = 1.5
 local CFG = {
     On = (UITab == nil), Name = true, Health = true, Distance = true, Skeleton = true, Items = true,
     MaxDist = 2000,
@@ -1466,7 +1463,10 @@ local CFG = {
     HpTextSize = 8,
     MinBarHeight = 18,
     MaxBarHeight = 90,
-    BarWidth = 3 / SHRINK,
+    BarWidth = 1.5,
+    HpDrain = 4,
+    HpRise = 8,
+    TrailDrain = 1.6,
     MaxItems = 3,
     CardW = 14,
     CardH = 14,
@@ -1511,9 +1511,8 @@ local RARITY_COLORS = {
 }
 local UNKNOWN_BG = Color3.fromRGB(110, 110, 110)
 
--- ===== ฐานข้อมูลไอเทม =====
 local WeaponDB = {}
-local ImageOK = {} -- imageId -> true/false  (true = โหลดรูปสำเร็จจริง)
+local ImageOK = {}
 local PreloadedImages = {}
 
 local function generateUniqueKey(tool)
@@ -1546,7 +1545,6 @@ local function generateUniqueKey(tool)
     return "NAME_" .. displayName .. "_" .. tool.Name .. "_" .. rarity .. "_" .. imageId
 end
 
--- แคชคีย์ต่อ tool ไม่ต้องไล่ GetDescendants ทุกเฟรม
 local keyCache = setmetatable({}, { __mode = "k" })
 local function cachedKey(tool)
     local k = keyCache[tool]
@@ -1602,7 +1600,6 @@ local function getWeaponInfo(tool)
     return key and WeaponDB[key]
 end
 
--- เอาเฉพาะไอเทมที่รูปขึ้นจริง: ต้องรู้จักไอเทม + มี ImageId + โหลดรูปสำเร็จ
 local function getItems(char, player)
     local out = {}
     local function add(tool)
@@ -1632,7 +1629,6 @@ local function getItems(char, player)
     return out
 end
 
--- ===== ตัวช่วยวาด =====
 local objs = {}
 
 local function label(size)
@@ -1662,7 +1658,7 @@ end
 local function itemCard()
     local SIZE = CFG.CardW
     local card = Instance.new("Frame")
-    card.AnchorPoint = Vector2.new(0.5, 0.5) -- กลางการ์ด เพื่อจัดแถวแนวนอนให้อยู่กึ่งกลางตัว
+    card.AnchorPoint = Vector2.new(0.5, 0.5)
     card.Size = UDim2.fromOffset(SIZE, SIZE)
     card.BackgroundColor3 = Color3.new(1, 1, 1)
     card.BackgroundTransparency = 0.05
@@ -1692,11 +1688,15 @@ end
 local function newObj()
     local o = {
         name = label(CFG.NameSize), dist = label(CFG.DistSize), hpText = label(CFG.HpTextSize),
-        hpBack = frame(Color3.new(0, 0, 0)), hpFill = frame(Color3.fromRGB(0, 255, 90)),
+        hpBack = frame(Color3.new(0, 0, 0)), hpTrail = frame(Color3.fromRGB(255, 120, 110)), hpFill = frame(Color3.fromRGB(0, 255, 90)),
         lines = {}, items = {},
     }
-    o.hpBack.BackgroundTransparency = 0.35
+    o.hpBack.BackgroundTransparency = 0
+    o.hpTrail.BackgroundTransparency = 0
+    o.hpFill.BackgroundTransparency = 0
     o.hpText.Size = UDim2.fromOffset(40, 14)
+    o.hpText.AnchorPoint = Vector2.new(1, 0.5)
+    o.hpText.TextXAlignment = Enum.TextXAlignment.Right
     o.hpText.TextColor3 = Color3.fromRGB(140, 255, 170)
     for i = 1, 14 do
         local l = frame()
@@ -1712,7 +1712,8 @@ end
 
 local function hide(o)
     o.name.Visible, o.dist.Visible, o.hpText.Visible = false, false, false
-    o.hpBack.Visible, o.hpFill.Visible = false, false
+    o.hpBack.Visible, o.hpTrail.Visible, o.hpFill.Visible = false, false, false
+    o.shown, o.trail = nil, nil
     for _, l in ipairs(o.lines) do l.Visible = false end
     for _, it in ipairs(o.items) do it.card.Visible = false end
 end
@@ -1720,7 +1721,7 @@ end
 local function destroyObj(p)
     local o = objs[p]
     if not o then return end
-    for _, k in ipairs({ "name", "dist", "hpText", "hpBack", "hpFill" }) do pcall(function() o[k]:Destroy() end) end
+    for _, k in ipairs({ "name", "dist", "hpText", "hpBack", "hpTrail", "hpFill" }) do pcall(function() o[k]:Destroy() end) end
     for _, l in ipairs(o.lines) do pcall(function() l:Destroy() end) end
     for _, it in ipairs(o.items) do pcall(function() it.card:Destroy() end) end
     objs[p] = nil
@@ -1736,8 +1737,7 @@ local function setLine(f, a, b)
     f.Rotation = math.deg(math.atan2(v.Y, v.X))
 end
 
--- ===== อัปเดตทุกเฟรม =====
-local function update()
+local function update(dt)
     if GEN ~= env.EspGen then return end
     local cam = workspace.CurrentCamera
     if not cam then return end
@@ -1746,7 +1746,7 @@ local function update()
         if p ~= LP then
             local o = objs[p]
             if not o then
-                if not CFG.On then continue end -- ESP ปิดอยู่ ยังไม่ต้องสร้างของ
+                if not CFG.On then continue end
                 o = newObj()
                 objs[p] = o
             end
@@ -1782,22 +1782,43 @@ local function update()
                     end
 
                     local show = CFG.Health
-                    o.hpBack.Visible, o.hpFill.Visible, o.hpText.Visible = show, show, show
+                    o.hpBack.Visible, o.hpTrail.Visible, o.hpFill.Visible, o.hpText.Visible = show, show, show, show
                     local bx = cx - w / 2 - 8
                     if show then
-                        local ratio = math.clamp(hum.Health / math.max(hum.MaxHealth, 1), 0, 1)
+                        local maxH = hum.MaxHealth
+                        local target
+                        if maxH ~= maxH or maxH == math.huge or maxH <= 0 then
+                            target = o.shown or 1
+                        else
+                            target = math.clamp(hum.Health / maxH, 0, 1)
+                        end
+                        if o.shown == nil then
+                            o.shown = target
+                            o.trail = target
+                        end
+                        local step = math.min(dt or 0.016, 0.1)
+                        local speed = target < o.shown and CFG.HpDrain or CFG.HpRise
+                        o.shown = o.shown + (target - o.shown) * (1 - math.exp(-speed * step))
+                        if math.abs(target - o.shown) < 0.002 then o.shown = target end
+                        if o.shown > o.trail then
+                            o.trail = o.shown
+                        else
+                            o.trail = o.trail + (o.shown - o.trail) * (1 - math.exp(-CFG.TrailDrain * step))
+                        end
+                        local ratio = o.shown
                         o.hpBack.Position = UDim2.fromOffset(bx - 2, barTopY - 1)
                         o.hpBack.Size = UDim2.fromOffset(CFG.BarWidth + 2, barH + 2)
+                        o.hpTrail.AnchorPoint = Vector2.new(0, 1)
+                        o.hpTrail.Position = UDim2.fromOffset(bx - 1, barBotY)
+                        o.hpTrail.Size = UDim2.fromOffset(CFG.BarWidth, barH * o.trail)
                         o.hpFill.AnchorPoint = Vector2.new(0, 1)
                         o.hpFill.Position = UDim2.fromOffset(bx - 1, barBotY)
                         o.hpFill.Size = UDim2.fromOffset(CFG.BarWidth, barH * ratio)
-                        o.hpFill.BackgroundColor3 = Color3.fromHSV(ratio * 0.33, 0.55, 1)
+                        o.hpFill.BackgroundColor3 = Color3.fromHSV(ratio * 0.33, 0.85, 1)
                         o.hpText.Text = math.floor(ratio * 100 + 0.5) .. "%"
-                        o.hpText.TextColor3 = Color3.fromRGB(140, 255, 170)
-                        o.hpText.Position = UDim2.fromOffset(bx - 24, barTopY + barH / 2)
+                        o.hpText.Position = UDim2.fromOffset(bx - 5, barTopY + barH / 2)
                     end
 
-                    -- ไอเทม: แถวแนวนอน อยู่ใต้ตัวเลขระยะ จัดกึ่งกลางตัว
                     if CFG.Items then
                         local ok, items = pcall(getItems, char, p)
                         if not ok then items = {} end
@@ -1858,8 +1879,8 @@ local function update()
     end
 end
 
-env.EspConn = RunService.RenderStepped:Connect(function()
-    local ok, err = pcall(update)
+env.EspConn = RunService.RenderStepped:Connect(function(dt)
+    local ok, err = pcall(update, dt)
     if not ok and not env.EspWarned then
         env.EspWarned = true
         warn("[ESP] error: " .. tostring(err))
@@ -1874,19 +1895,63 @@ env.EspStop = function()
     pcall(function() gui:Destroy() end)
     env.EspStop = nil
 end
-_G.EspConfig = CFG -- ปรับค่าตอนรันได้ เช่น _G.EspConfig.Skeleton = false
+_G.EspConfig = CFG
 
--- ===== ปุ่มเปิดปิด (เมื่อรันในฮับ WindUI) =====
 if EspTab then
     EspTab:Section({ Title = "ESP :" })
-    EspTab:Toggle({ Title = "ESP", Flag = "EspOn", Value = CFG.On, Callback = function(s) CFG.On = s end })
-    EspTab:Toggle({ Title = "ESP ชื่อ", Flag = "EspName", Value = CFG.Name, Callback = function(s) CFG.Name = s end })
-    EspTab:Toggle({ Title = "ESP เลือด", Flag = "EspHealth", Value = CFG.Health, Callback = function(s) CFG.Health = s end })
-    EspTab:Toggle({ Title = "ESP ระยะ", Flag = "EspDistance", Value = CFG.Distance, Callback = function(s) CFG.Distance = s end })
-    EspTab:Toggle({ Title = "ESP โครงกระดูก", Flag = "EspSkeleton", Value = CFG.Skeleton, Callback = function(s) CFG.Skeleton = s end })
-    EspTab:Toggle({ Title = "ESP ของ (วงกลม)", Flag = "EspItems", Value = CFG.Items, Callback = function(s) CFG.Items = s end })
+    EspTab:Toggle({
+        Title = "open Esp",
+        Desc = "เปิด/ปิด ESP ทั้งหมด มองเห็นผู้เล่นคนอื่นผ่านกำแพงพร้อมข้อมูลที่เลือกไว้ด้านล่าง",
+        Flag = "EspOn",
+        Value = CFG.On,
+        Callback = function(s) CFG.On = s end,
+    })
+
+EspTab:Divider()
+EspTab:Space()
+
+    EspTab:Toggle({
+        Title = "ESP Name",
+        Desc = "แสดงชื่อที่แสดงของผู้เล่นไว้เหนือหัว",
+        Flag = "EspName",
+        Value = CFG.Name,
+        Callback = function(s) CFG.Name = s end,
+    })
+    EspTab:Toggle({
+        Title = "ESP Health",
+        Desc = "แถบเลือดสีเขียวไปแดงข้างตัว พร้อมเปอร์เซ็นต์ เลือดลดลงแบบไหลลงนุ่มๆ ไม่กระชากเวลาค่าเปลี่ยนเร็ว เช่นตอนขึ้นรถ มีแถบจางตามหลังเวลาโดนตี",
+        Flag = "EspHealth",
+        Value = CFG.Health,
+        Callback = function(s) CFG.Health = s end,
+    })
+    EspTab:Toggle({
+        Title = "ESP Distance",
+        Desc = "แสดงระยะห่างจากเราเป็น studs ไว้ใต้ตัวผู้เล่น",
+        Flag = "EspDistance",
+        Value = CFG.Distance,
+        Callback = function(s) CFG.Distance = s end,
+    })
+    EspTab:Toggle({
+        Title = "ESP Skeleton",
+        Desc = "วาดเส้นโครงกระดูกตามแขน ขา ลำตัว และหัวของผู้เล่น",
+        Flag = "EspSkeleton",
+        Value = CFG.Skeleton,
+        Callback = function(s) CFG.Skeleton = s end,
+    })
+    EspTab:Toggle({
+        Title = "ESP  items",
+        Desc = "แสดงไอเทมหรืออาวุธที่ผู้เล่นมี (สูงสุด 3 ชิ้น) เป็นวงกลมรูปไอเทมใต้ตัวเลขระยะ สีขอบตามความหายาก",
+        Flag = "EspItems",
+        Value = CFG.Items,
+        Callback = function(s) CFG.Items = s end,
+    })
+
+EspTab:Divider()
+EspTab:Space()
+
     EspTab:Slider({
-        Title = "ระยะสูงสุดที่แสดง (studs)",
+        Title = "Esp Max Dist (studs)",
+        Desc = "ผู้เล่นที่อยู่ไกลกว่าค่านี้จะไม่ถูกวาด ตั้งน้อยลงเพื่อให้เกมลื่นขึ้น",
         Flag = "EspMaxDist",
         Value = { Min = 100, Max = 5000, Default = CFG.MaxDist },
         Callback = function(v) CFG.MaxDist = v end,
@@ -1895,8 +1960,7 @@ else
     print("[ESP] เปิดแล้ว (ปิดด้วย getgenv().EspStop())")
 end
 
--- Bring Car (ดึงรถของตัวเองมาหาตัว) | วางหลังประกาศ CheaterTab
--- ปุ่ม: Bring Car (ดึงรถมาหาเรา) | Bring Car + Sit (ดึงรถมาแล้วนั่งที่คนขับเลย)
+
 do
     local Players = game:GetService("Players")
     local lp = Players.LocalPlayer
@@ -1936,202 +2000,7 @@ do
             local c = model:FindFirstChild(CFG.OWNER_FIELD)
             return c ~= nil and c:IsA("ValueBase") and matchesMe(c.Value)
         end
-        for _, v in pairs(model:GetAttributes()) do
-            if matchesMe(v) then return true end
-        end
-        for _, c in ipairs(model:GetChildren()) do
-            if c:IsA("ValueBase") and matchesMe(c.Value) then return true end
-        end
-        return model.Name:lower():find(myName:lower(), 1, true) ~= nil
-    end
-
-    local function findMyCar()
-        local f = folder()
-        if not f then return nil, "ไม่เจอโฟลเดอร์ workspace." .. CFG.FOLDER end
-        for _, m in ipairs(f:GetChildren()) do
-            if m:IsA("Model") and ownedByMe(m) then return m end
-        end
-        return nil, "ไม่เจอรถของเรา (ต้องเรียกรถออกมาในแมพก่อน)"
-    end
-
-    local function findSeat(model)
-        return model:FindFirstChildWhichIsA("VehicleSeat", true) or model:FindFirstChildWhichIsA("Seat", true)
-    end
-
-    local function zeroVelocity(model)
-        for _, p in ipairs(model:GetDescendants()) do
-            if p:IsA("BasePart") then
-                p.AssemblyLinearVelocity = Vector3.zero
-                p.AssemblyAngularVelocity = Vector3.zero
-            end
-        end
-    end
-
-    -- ---------- นั่งที่คนขับ ----------
-    local function sitIn(seat, hum, hrp)
-        hrp.CFrame = seat.CFrame * CFrame.new(0, 2.5, 0)
-        pcall(seat.Sit, seat, hum)
-        local t0 = os.clock()
-        while hum.SeatPart ~= seat and os.clock() - t0 < CFG.SIT_WAIT do task.wait(0.05) end
-        return hum.SeatPart == seat
-    end
-
-    -- ---------- ดึงรถ (sitDriver = true: ดึงมาแล้วนั่งคนขับเลย) ----------
-    local function bringCar(sitDriver)
-        if busy then return notify("กำลังดึงอยู่ รอแป๊บ") end
-        busy = true
-        local ok, err = pcall(function()
-            local ch = lp.Character
-            local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
-            local hum = ch and ch:FindFirstChildOfClass("Humanoid")
-            if not (hrp and hum and hum.Health > 0) then return notify("ไม่มีตัวละคร") end
-
-            local car, why = findMyCar()
-            if not car then return notify(why) end
-
-            local origin = hrp.CFrame
-            local seat = findSeat(car)
-
-            if CFG.SIT_FIRST and seat and not seat.Occupant then
-                -- วาร์ปตัวไปที่เบาะ นั่ง แล้วค่อยย้ายทั้งคัน (ตัวนั่งอยู่ รถไปพร้อมกัน)
-                sitIn(seat, hum, hrp)
-            end
-
-            zeroVelocity(car)
-            if seat and hum.SeatPart == seat then
-                -- วางให้เบาะอยู่ตรงที่เรายืนเดิม คงทิศรถตามตัวเรา
-                local want = origin * CFrame.new(0, CFG.LIFT, 0)
-                car:PivotTo(want * seat.CFrame:ToObjectSpace(car:GetPivot()))
-            else
-                car:PivotTo(origin * CFrame.new(0, CFG.LIFT, -CFG.FRONT))
-            end
-            zeroVelocity(car)
-
-            if sitDriver then
-                if not seat then return notify("ไม่เจอเบาะคนขับ") end
-                if hum.SeatPart ~= seat then
-                    if seat.Occupant then return notify("มีคนนั่งที่คนขับอยู่แล้ว") end
-                    if not sitIn(seat, hum, hrp) then return notify("นั่งไม่ติด ลองกดอีกที") end
-                end
-                return notify("ดึงรถ " .. car.Name .. " แล้วนั่งคนขับแล้ว")
-            end
-            notify("ดึงรถ " .. car.Name .. " แล้ว")
-        end)
-        busy = false
-        if not ok then warn("[BringCar] error: " .. tostring(err)) end
-    end
-
-    _G.BringCar = function() bringCar(false) end
-    _G.BringCarSit = function() bringCar(true) end
-
-    if CarTab then
-        pcall(function() CarTab:Button({ Title = "🚗 Bring Car", Callback = function() bringCar(false) end }) end)
-        pcall(function() CarTab:Button({ Title = "🚗 Bring Car + Sit (นั่งคนขับ)", Callback = function() bringCar(true) end }) end)
-    end
-end
-
--- Flying Car v4 (รถบิน) | วางหลังประกาศ CheaterTab  (Part 1/2 วางก่อน แล้ววาง Part 2/2 ต่อท้ายทันที)
--- มือถือ: ลากจอยเพื่อบิน (จอยตำแหน่งตายตัว ย้ายไม่ได้) | ลากแถบ "☰ ย้าย" ย้ายได้เฉพาะแผงสไลด์ Speed/Height (จำตำแหน่งไว้)
--- คอม: W A S D = เคลื่อนที่ | Y = ขึ้น | T = ลง | G = เพิ่มความเร็ว | H = ลดความเร็ว (กดค้างได้)
--- ออกจากรถแล้ว GUI หายเอง | ปุ่ม ↺ บนแผง = รีเซ็ตตำแหน่งแผง
-do
-    local Players = game:GetService("Players")
-    local RunService = game:GetService("RunService")
-    local UIS = game:GetService("UserInputService")
-    local lp = Players.LocalPlayer
-
-    local CFG = {
-        FOLDER = "Vehicles",
-        OWNER_FIELD = "OwnerUserId",
-        OWN_ONLY = true,           -- true = บินได้เฉพาะรถของตัวเอง
-        SPEED = 120,               -- studs/วินาที (ปรับสดด้วยสไลด์ Speed หรือปุ่ม G/H)
-        SPEED_MIN = 20, SPEED_MAX = 400, SPEED_STEP = 10,
-        KEY_SPEED_RATE = 120,      -- กด G/H ค้าง: ความเร็วเปลี่ยนกี่หน่วยต่อวินาที
-        VSPEED = 70,               -- ความเร็วขึ้น/ลง (ทั้งสไลด์ความสูง และปุ่ม Y/T)
-        H_BELOW = 20, H_ABOVE = 600, -- ช่วงสไลด์ความสูง เทียบกับความสูงตอนขึ้นรถ (studs)
-        TURN_RATE = math.rad(220), -- องศา/วินาที ที่รถหันหัว
-        NOSE_OFFSET_DEG = 0,       -- ถ้าหัวรถหันผิดทิศ ลอง 90 / 180 / -90 (วัดจากทิศที่เบาะคนขับหัน)
-        DEADZONE = 0.1,
-        JOY_RADIUS = 60,           -- ขนาดจอย (รัศมี)
-        KNOB = 38,                 -- ขนาดลูกกลมในจอย
-        AUTO_ALIGN = true,         -- พยายามจัดจอยให้ตรงกับปุ่มเดินของเกมเอง
-        JOY_FROM_LEFT = 90,        -- ถ้าจัดอัตโนมัติไม่ได้: กลางจอยห่างขอบซ้ายกี่ px (ขยับซ้าย/ขวาที่นี่)
-        JOY_FROM_BOTTOM = 90,      -- ห่างขอบล่างกี่ px (ขยับขึ้น/ลงที่นี่)
-        PANEL_W = 190,             -- ความกว้างแผงสไลด์
-    }
-
-    local env = (typeof(getgenv) == "function" and getgenv()) or _G
-    env.FlyCarGen = (env.FlyCarGen or 0) + 1
-    local GEN = env.FlyCarGen
-    if env.FlyCarConn then pcall(function() env.FlyCarConn:Disconnect() end) end
-    for _, c in ipairs(env.FlyCarInputConns or {}) do pcall(function() c:Disconnect() end) end
-    local inputConns = {}
-    env.FlyCarInputConns = inputConns
-
-    -- ตำแหน่งแผงที่ผู้ใช้ลากย้าย เก็บเป็นสัดส่วนหน้าจอ (จำข้ามการรันซ้ำ + บันทึกลงไฟล์ถ้า executor รองรับ)
-    local HttpService = game:GetService("HttpService")
-    local SAVE_FILE = "FlyCarUI.json"
-    local function loadSaved()
-        local ok, data = pcall(function()
-            if isfile and readfile and isfile(SAVE_FILE) then
-                return HttpService:JSONDecode(readfile(SAVE_FILE))
-            end
-        end)
-        return (ok and type(data) == "table") and data or nil
-    end
-    local saved = env.FlyCarPos or loadSaved() or {}
-    saved.joy = nil -- จอยไม่ให้ย้ายแล้ว ทิ้งตำแหน่งเก่าที่เคยบันทึกไว้
-    local function persist()
-        env.FlyCarPos = saved
-        pcall(function() if writefile then writefile(SAVE_FILE, HttpService:JSONEncode(saved)) end end)
-    end
-
-    local enabled = false
-    local joy = Vector2.zero -- x ขวา+, y ลง+ (จอ)
-    local targetY = nil      -- ความสูงที่ตั้ง (ค่า Y จริงของโลก)
-    local hLo, hHi = -math.huge, math.huge -- ช่วงความสูงที่อนุญาต (ตั้งตอนขึ้นรถ)
-
-    local DARK = Color3.fromRGB(35, 35, 45)
-    local GREY = Color3.fromRGB(150, 150, 160)
-    local WHITE = Color3.new(1, 1, 1)
-
-    local function notify(text)
-        print("[FlyCar] " .. text)
-        pcall(function() WindUI:Notify({ Title = "Flying Car", Content = text, Duration = 3 }) end)
-    end
-
-    -- ---------- GUI ----------
-    local parent = (typeof(gethui) == "function" and gethui()) or game:GetService("CoreGui")
-    local old = parent:FindFirstChild("FlyCarGui")
-    if old then old:Destroy() end
-
-    local gui = Instance.new("ScreenGui")
-    gui.Name = "FlyCarGui"
-    gui.ResetOnSpawn = false
-    gui.IgnoreGuiInset = true -- พิกัดจอยตรงกับพิกัดสัมผัสพอดี
-    gui.Enabled = false
-    gui.Parent = parent
-
-    -- จอย (สีขาว)
-    local R = CFG.JOY_RADIUS
-    local base = Instance.new("Frame")
-    base.AnchorPoint = Vector2.new(0.5, 0.5)
-    base.Size = UDim2.fromOffset(R * 2, R * 2)
-    base.BackgroundColor3 = WHITE
-    base.BackgroundTransparency = 0.55
-    base.BorderSizePixel = 0
-    base.Active = true -- กินสัมผัส ไม่ให้ไปหมุนกล้อง
-    base.Parent = gui
-    Instance.new("UICorner", base).CornerRadius = UDim.new(1, 0)
-    local baseStroke = Instance.new("UIStroke", base)
-    baseStroke.Color = WHITE
-    baseStroke.Thickness = 2
-    baseStroke.Transparency = 0.15
-
-    local knob = Instance.new("Frame")
-    knob.Size = UDim2.fromOffset(CFG.KNOB, CFG.KNOB)
-    knob.AnchorPoint = Vector2.new(0.5, 0.5)
-    knob.Position = UDim2.fromScale(0.5, 0.5)
+        for _, v in pa  knob.Position = UDim2.fromScale(0.5, 0.5)
     knob.BackgroundColor3 = WHITE
     knob.BackgroundTransparency = 0.05
     knob.BorderSizePixel = 0
