@@ -1,0 +1,579 @@
+-- PART 1/2: วางก่อน แล้ววางส่วน 2/2 ต่อท้ายทันที (ห้ามมีอะไรคั่น) | ทั้งสองส่วนเป็นสคริปต์เดียวกัน
+-- Universal Hub (UI ทำเอง ไม่พึ่ง WindUI/Drawing) : Aimlock + ESP | ใช้ได้ทุกแมพ
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UIS = game:GetService("UserInputService")
+local Workspace = game:GetService("Workspace")
+local LP = Players.LocalPlayer
+
+-- รันซ้ำแล้วไม่ซ้อนกัน
+local env = (typeof(getgenv) == "function" and getgenv()) or _G
+env.UHGen = (env.UHGen or 0) + 1
+local GEN = env.UHGen
+local function alive() return env.UHGen == GEN end
+for _, c in ipairs(env.UHConns or {}) do pcall(function() c:Disconnect() end) end
+local conns = {}
+env.UHConns = conns
+pcall(function() RunService:UnbindFromRenderStep("UH_Aim") end)
+local function bind(signal, fn)
+    local c = signal:Connect(fn)
+    conns[#conns + 1] = c
+    return c
+end
+
+-- ===================== ค่าตั้ง (ปรับจริงในเมนู ไม่ต้องแก้ตรงนี้) =====================
+local CFG = {
+    AimOn = false, AimMode = "Button", AimPart = "Head",
+    FOV = 150, ShowFOV = true, Smooth = 30, Predict = 0, MaxDist = 1000,
+    TeamCheck = true, WallCheck = false,
+    EspOn = false, EspBox = true, EspName = true, EspInfo = true, EspTeam = true, EspMax = 1500,
+}
+local hooks = {} -- hooks[key] = ฟังก์ชันที่เรียกเมื่อค่าเปลี่ยนจากเมนู
+
+-- ===================== GUI พื้นฐาน =====================
+local guiParent = (typeof(gethui) == "function" and gethui()) or game:GetService("CoreGui")
+for _, n in ipairs({ "UniversalHub", "UHEsp" }) do
+    local o = guiParent:FindFirstChild(n)
+    if o then o:Destroy() end
+end
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "UniversalHub"
+gui.ResetOnSpawn = false
+gui.IgnoreGuiInset = true -- พิกัดจอตรงกับพิกัดสัมผัสพอดี
+gui.DisplayOrder = 999
+gui.Parent = guiParent
+
+local espFolder = Instance.new("Folder") -- ESP แยกโฟลเดอร์ (BillboardGui/Highlight ต้องไม่อยู่ใต้ ScreenGui)
+espFolder.Name = "UHEsp"
+espFolder.Parent = guiParent
+
+local THEME = {
+    bg = Color3.fromRGB(22, 22, 30), panel = Color3.fromRGB(34, 34, 46), accent = Color3.fromRGB(120, 80, 220),
+    text = Color3.new(1, 1, 1), sub = Color3.fromRGB(160, 160, 175), on = Color3.fromRGB(70, 190, 110),
+    off = Color3.fromRGB(70, 70, 85),
+}
+
+local function corner(o, r)
+    local c = Instance.new("UICorner")
+    c.CornerRadius = UDim.new(0, r or 8)
+    c.Parent = o
+end
+
+local function makeLabel(parent, text, size, color, bold)
+    local l = Instance.new("TextLabel")
+    l.BackgroundTransparency = 1
+    l.Text = text
+    l.TextSize = size
+    l.TextColor3 = color
+    l.Font = bold and Enum.Font.GothamBold or Enum.Font.Gotham
+    l.TextXAlignment = Enum.TextXAlignment.Left
+    l.Parent = parent
+    return l
+end
+
+local function isPress(i)
+    return i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1
+end
+local function sameInput(drag, i)
+    return i == drag or (drag.UserInputType == Enum.UserInputType.MouseButton1 and i.UserInputType == Enum.UserInputType.MouseMovement)
+end
+
+-- ลากย้าย target ด้วย handle | onTap = เรียกเมื่อแตะเฉยๆ (ไม่ได้ลาก)
+local function makeDraggable(handle, target, onTap)
+    local drag, startPos, startMouse, moved
+    bind(handle.InputBegan, function(i)
+        if isPress(i) and not drag then
+            drag, moved = i, false
+            startMouse = Vector2.new(i.Position.X, i.Position.Y)
+            startPos = target.Position
+        end
+    end)
+    bind(UIS.InputChanged, function(i)
+        if drag and sameInput(drag, i) then
+            local d = Vector2.new(i.Position.X, i.Position.Y) - startMouse
+            if d.Magnitude > 6 then moved = true end
+            if moved then
+                target.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
+            end
+        end
+    end)
+    bind(UIS.InputEnded, function(i)
+        if drag and (i == drag or (isPress(i) and i.UserInputType == drag.UserInputType)) then
+            local wasMoved = moved
+            drag = nil
+            if not wasMoved and onTap then onTap() end
+        end
+    end)
+end
+
+-- ปุ่มลอยเปิด/ปิดเมนู
+local fab = Instance.new("TextButton")
+fab.Size = UDim2.fromOffset(44, 44)
+fab.Position = UDim2.new(0, 12, 0, 80)
+fab.BackgroundColor3 = THEME.accent
+fab.BorderSizePixel = 0
+fab.Text = "☰"
+fab.TextColor3 = THEME.text
+fab.TextSize = 22
+fab.Font = Enum.Font.GothamBold
+fab.AutoButtonColor = false
+fab.Parent = gui
+corner(fab, 22)
+
+-- แผงเมนู
+local panel = Instance.new("Frame")
+panel.Size = UDim2.fromOffset(320, 300)
+panel.Position = UDim2.new(0, 64, 0, 60)
+panel.BackgroundColor3 = THEME.bg
+panel.BorderSizePixel = 0
+panel.Active = true
+panel.Visible = true
+panel.Parent = gui
+corner(panel, 12)
+
+local titleBar = Instance.new("Frame")
+titleBar.Size = UDim2.new(1, 0, 0, 32)
+titleBar.BackgroundTransparency = 1
+titleBar.Active = true
+titleBar.Parent = panel
+local titleText = makeLabel(titleBar, "Universal Hub  (ลากแถบนี้เพื่อย้าย)", 13, THEME.text, true)
+titleText.Position = UDim2.fromOffset(12, 0)
+titleText.Size = UDim2.new(1, -24, 1, 0)
+
+local tabBar = Instance.new("Frame")
+tabBar.Size = UDim2.new(1, -12, 0, 28)
+tabBar.Position = UDim2.fromOffset(6, 34)
+tabBar.BackgroundTransparency = 1
+tabBar.Parent = panel
+local tabLayout = Instance.new("UIListLayout")
+tabLayout.FillDirection = Enum.FillDirection.Horizontal
+tabLayout.Padding = UDim.new(0, 6)
+tabLayout.Parent = tabBar
+
+local pages, tabButtons = {}, {}
+local function showPage(name)
+    for n, p in pairs(pages) do p.Visible = (n == name) end
+    for n, b in pairs(tabButtons) do b.BackgroundColor3 = (n == name) and THEME.accent or THEME.panel end
+end
+
+local function newPage(name)
+    local b = Instance.new("TextButton")
+    b.Size = UDim2.new(0.5, -3, 1, 0)
+    b.BackgroundColor3 = THEME.panel
+    b.BorderSizePixel = 0
+    b.Text = name
+    b.TextColor3 = THEME.text
+    b.TextSize = 13
+    b.Font = Enum.Font.GothamBold
+    b.Parent = tabBar
+    corner(b, 8)
+    tabButtons[name] = b
+
+    local sf = Instance.new("ScrollingFrame")
+    sf.Size = UDim2.new(1, -12, 1, -70)
+    sf.Position = UDim2.fromOffset(6, 66)
+    sf.BackgroundTransparency = 1
+    sf.BorderSizePixel = 0
+    sf.ScrollBarThickness = 3
+    sf.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    sf.CanvasSize = UDim2.new()
+    sf.Visible = false
+    sf.Parent = panel
+    local l = Instance.new("UIListLayout")
+    l.Padding = UDim.new(0, 6)
+    l.SortOrder = Enum.SortOrder.LayoutOrder
+    l.Parent = sf
+    pages[name] = sf
+    bind(b.Activated, function() showPage(name) end)
+    return sf
+end
+
+-- แถวพื้นฐาน: ชื่อ (อังกฤษ) + คำอธิบายใต้ชื่อ
+local function newRow(page, title, desc, height)
+    local f = Instance.new("Frame")
+    f.Size = UDim2.new(1, -4, 0, height)
+    f.BackgroundColor3 = THEME.panel
+    f.BorderSizePixel = 0
+    f.Parent = page
+    corner(f, 8)
+    local t = makeLabel(f, title, 13, THEME.text, true)
+    t.Position = UDim2.fromOffset(10, 4)
+    t.Size = UDim2.new(1, -80, 0, 18)
+    local d = makeLabel(f, desc, 11, THEME.sub, false)
+    d.Position = UDim2.fromOffset(10, 22)
+    d.Size = UDim2.new(1, -80, 0, 16)
+    return f
+end
+
+local function addToggle(page, title, desc, key)
+    local f = newRow(page, title, desc, 44)
+    local b = Instance.new("TextButton")
+    b.Size = UDim2.fromOffset(46, 24)
+    b.AnchorPoint = Vector2.new(1, 0.5)
+    b.Position = UDim2.new(1, -10, 0.5, 0)
+    b.Text = ""
+    b.BorderSizePixel = 0
+    b.AutoButtonColor = false
+    b.Parent = f
+    corner(b, 12)
+    local k = Instance.new("Frame")
+    k.Size = UDim2.fromOffset(18, 18)
+    k.BackgroundColor3 = THEME.text
+    k.BorderSizePixel = 0
+    k.Parent = b
+    corner(k, 9)
+    local function paint()
+        local on = CFG[key]
+        b.BackgroundColor3 = on and THEME.on or THEME.off
+        k.Position = on and UDim2.new(1, -21, 0.5, -9) or UDim2.new(0, 3, 0.5, -9)
+    end
+    paint()
+    bind(b.Activated, function()
+        CFG[key] = not CFG[key]
+        paint()
+        if hooks[key] then pcall(hooks[key], CFG[key]) end
+    end)
+end
+
+local function addCycle(page, title, desc, key, options)
+    local f = newRow(page, title, desc, 44)
+    local b = Instance.new("TextButton")
+    b.Size = UDim2.fromOffset(74, 26)
+    b.AnchorPoint = Vector2.new(1, 0.5)
+    b.Position = UDim2.new(1, -10, 0.5, 0)
+    b.BackgroundColor3 = THEME.accent
+    b.BorderSizePixel = 0
+    b.TextColor3 = THEME.text
+    b.TextSize = 12
+    b.Font = Enum.Font.GothamBold
+    b.Text = tostring(CFG[key])
+    b.Parent = f
+    corner(b, 8)
+    bind(b.Activated, function()
+        local idx = table.find(options, CFG[key]) or 0
+        CFG[key] = options[idx % #options + 1]
+        b.Text = tostring(CFG[key])
+        if hooks[key] then pcall(hooks[key], CFG[key]) end
+    end)
+end
+
+local function addSlider(page, title, desc, key, minV, maxV, fmt)
+    local f = newRow(page, title, desc, 64)
+    local val = makeLabel(f, "", 12, THEME.text, true)
+    val.TextXAlignment = Enum.TextXAlignment.Right
+    val.Position = UDim2.new(1, -70, 0, 4)
+    val.Size = UDim2.fromOffset(60, 18)
+
+    local track = Instance.new("Frame")
+    track.Position = UDim2.fromOffset(10, 48)
+    track.Size = UDim2.new(1, -20, 0, 6)
+    track.BackgroundColor3 = THEME.off
+    track.BorderSizePixel = 0
+    track.Parent = f
+    corner(track, 3)
+    local fill = Instance.new("Frame")
+    fill.BackgroundColor3 = THEME.accent
+    fill.BorderSizePixel = 0
+    fill.Parent = track
+    corner(fill, 3)
+    local k = Instance.new("Frame")
+    k.Size = UDim2.fromOffset(16, 16)
+    k.AnchorPoint = Vector2.new(0.5, 0.5)
+    k.BackgroundColor3 = THEME.text
+    k.BorderSizePixel = 0
+    k.Parent = track
+    corner(k, 8)
+
+    local hit = Instance.new("Frame") -- พื้นที่แตะใหญ่กว่าเส้น จับง่ายบนมือถือ
+    hit.BackgroundTransparency = 1
+    hit.Position = UDim2.fromOffset(6, 38)
+    hit.Size = UDim2.new(1, -12, 0, 24)
+    hit.Active = true
+    hit.Parent = f
+
+    local function refresh()
+        local a = (CFG[key] - minV) / (maxV - minV)
+        fill.Size = UDim2.fromScale(a, 1)
+        k.Position = UDim2.new(a, 0, 0.5, 0)
+        val.Text = fmt and fmt(CFG[key]) or tostring(CFG[key])
+    end
+    refresh()
+
+    local function setFromX(x)
+        local a = math.clamp((x - track.AbsolutePosition.X) / math.max(track.AbsoluteSize.X, 1), 0, 1)
+        CFG[key] = math.floor(minV + a * (maxV - minV) + 0.5)
+        refresh()
+        if hooks[key] then pcall(hooks[key], CFG[key]) end
+    end
+
+    local drag
+    bind(hit.InputBegan, function(i)
+        if isPress(i) and not drag then drag = i setFromX(i.Position.X) end
+    end)
+    bind(UIS.InputChanged, function(i)
+        if drag and sameInput(drag, i) then setFromX(i.Position.X) end
+    end)
+    bind(UIS.InputEnded, function(i)
+        if drag and (i == drag or (isPress(i) and i.UserInputType == drag.UserInputType)) then drag = nil end
+    end)
+end
+
+makeDraggable(titleBar, panel)
+makeDraggable(fab, fab, function() panel.Visible = not panel.Visible end)
+-- PART 2/2: วางต่อจากส่วน 1/2 ทันที
+-- ===================== Aimlock =====================
+local target, locking, rmbHeld = nil, false, false
+
+local fovRing = Instance.new("Frame")
+fovRing.AnchorPoint = Vector2.new(0.5, 0.5)
+fovRing.Position = UDim2.fromScale(0.5, 0.5)
+fovRing.BackgroundTransparency = 1
+fovRing.Visible = false
+fovRing.Parent = gui
+corner(fovRing, 1000)
+local ringStroke = Instance.new("UIStroke")
+ringStroke.Color = THEME.text
+ringStroke.Thickness = 1.5
+ringStroke.Transparency = 0.3
+ringStroke.Parent = fovRing
+
+local lockBtn = Instance.new("TextButton") -- ปุ่ม LOCK สำหรับมือถือ (แตะ = ล็อก/ปล่อย, ลากได้)
+lockBtn.Size = UDim2.fromOffset(62, 62)
+lockBtn.Position = UDim2.new(1, -150, 0.5, -31)
+lockBtn.BackgroundColor3 = THEME.off
+lockBtn.BackgroundTransparency = 0.2
+lockBtn.BorderSizePixel = 0
+lockBtn.Text = "LOCK"
+lockBtn.TextColor3 = THEME.text
+lockBtn.TextSize = 14
+lockBtn.Font = Enum.Font.GothamBold
+lockBtn.AutoButtonColor = false
+lockBtn.Visible = false
+lockBtn.Parent = gui
+corner(lockBtn, 31)
+
+local function refreshLockBtn()
+    lockBtn.Visible = CFG.AimOn and CFG.AimMode == "Button"
+    lockBtn.BackgroundColor3 = locking and THEME.on or THEME.off
+    if not lockBtn.Visible then locking = false end
+end
+makeDraggable(lockBtn, lockBtn, function()
+    locking = not locking
+    refreshLockBtn()
+end)
+hooks.AimOn = function() refreshLockBtn() end
+hooks.AimMode = function() refreshLockBtn() end
+
+bind(UIS.InputBegan, function(i)
+    if i.UserInputType == Enum.UserInputType.MouseButton2 then rmbHeld = true end
+end)
+bind(UIS.InputEnded, function(i)
+    if i.UserInputType == Enum.UserInputType.MouseButton2 then rmbHeld = false end
+end)
+
+local function charParts(plr)
+    local ch = plr.Character
+    local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+    local root = ch and (ch:FindFirstChild("HumanoidRootPart") or ch.PrimaryPart)
+    if not (hum and root) or hum.Health <= 0 then return nil end
+    return ch, hum, root
+end
+
+local function isEnemy(plr, check)
+    if check and plr.Team ~= nil and plr.Team == LP.Team then return false end
+    return true
+end
+
+local function visible(part, ch)
+    local cam = Workspace.CurrentCamera
+    local ignore = { ch }
+    if LP.Character then ignore[#ignore + 1] = LP.Character end
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances = ignore
+    local origin = cam.CFrame.Position
+    return Workspace:Raycast(origin, part.Position - origin, params) == nil
+end
+
+local function pickTarget(cam, center)
+    local best, bestD
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LP and isEnemy(plr, CFG.TeamCheck) then
+            local ch, hum, root = charParts(plr)
+            if ch then
+                local part = (CFG.AimPart == "Torso" and (ch:FindFirstChild("UpperTorso") or ch:FindFirstChild("Torso")))
+                    or ch:FindFirstChild("Head") or root
+                if (part.Position - cam.CFrame.Position).Magnitude <= CFG.MaxDist then
+                    local sp, on = cam:WorldToViewportPoint(part.Position)
+                    if on then
+                        local d = (Vector2.new(sp.X, sp.Y) - center).Magnitude
+                        if d <= CFG.FOV and (not bestD or d < bestD) and (not CFG.WallCheck or visible(part, ch)) then
+                            best, bestD = { part = part, root = root, hum = hum, ch = ch }, d
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return best
+end
+
+local function targetValid(t, cam, center)
+    if not (t and t.part.Parent and t.hum.Health > 0) then return false end
+    local sp, on = cam:WorldToViewportPoint(t.part.Position)
+    if not on or (Vector2.new(sp.X, sp.Y) - center).Magnitude > CFG.FOV * 1.4 then return false end
+    if (t.part.Position - cam.CFrame.Position).Magnitude > CFG.MaxDist then return false end
+    return not CFG.WallCheck or visible(t.part, t.ch)
+end
+
+local lastFov
+local function aimStep(dt)
+    local cam = Workspace.CurrentCamera
+    if not cam then return end
+    local vp = cam.ViewportSize
+    local center = Vector2.new(vp.X / 2, vp.Y / 2)
+
+    fovRing.Visible = CFG.AimOn and CFG.ShowFOV
+    if lastFov ~= CFG.FOV then
+        lastFov = CFG.FOV
+        fovRing.Size = UDim2.fromOffset(CFG.FOV * 2, CFG.FOV * 2)
+    end
+
+    local engaged = CFG.AimOn and (CFG.AimMode == "Always" or locking or rmbHeld)
+    if not engaged then target = nil return end
+    if not targetValid(target, cam, center) then target = pickTarget(cam, center) end
+    if not target then return end
+
+    local pos = target.part.Position + target.root.AssemblyLinearVelocity * (CFG.Predict / 100)
+    local goal = CFrame.lookAt(cam.CFrame.Position, pos)
+    local a = 1
+    if CFG.Smooth < 100 then
+        a = 1 - (1 - math.clamp(CFG.Smooth / 100, 0.02, 1)) ^ (dt * 60) -- ไม่ขึ้นกับ FPS
+    end
+    cam.CFrame = cam.CFrame:Lerp(goal, a)
+end
+
+local aimFails = 0
+RunService:BindToRenderStep("UH_Aim", Enum.RenderPriority.Camera.Value + 1, function(dt)
+    if not alive() then return end
+    local ok, err = pcall(aimStep, dt)
+    if not ok then
+        aimFails += 1
+        if aimFails == 1 then warn("[Aimlock] error: " .. tostring(err)) end
+        if aimFails >= 30 then CFG.AimOn = false warn("[Aimlock] พังซ้ำ 30 ครั้ง ปิดระบบ") end
+    else
+        aimFails = 0
+    end
+end)
+
+-- ===================== ESP =====================
+local esp = {} -- [player] = { ch, hl, bb, name, info }
+
+local function clearEsp(plr)
+    local e = esp[plr]
+    if not e then return end
+    pcall(function() e.hl:Destroy() end)
+    pcall(function() e.bb:Destroy() end)
+    esp[plr] = nil
+end
+
+local function createEsp(plr, ch, root)
+    local hl = Instance.new("Highlight")
+    hl.Adornee = ch
+    hl.FillTransparency = 0.7
+    hl.OutlineTransparency = 0
+    hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+    hl.Parent = espFolder
+
+    local bb = Instance.new("BillboardGui")
+    bb.Adornee = ch:FindFirstChild("Head") or root
+    bb.AlwaysOnTop = true
+    bb.Size = UDim2.fromOffset(150, 34)
+    bb.StudsOffset = Vector3.new(0, 2.4, 0)
+    bb.Parent = espFolder
+
+    local function lbl(y, size)
+        local l = Instance.new("TextLabel")
+        l.BackgroundTransparency = 1
+        l.Position = UDim2.new(0, 0, 0, y)
+        l.Size = UDim2.new(1, 0, 0, size)
+        l.Font = Enum.Font.GothamBold
+        l.TextSize = size - 2
+        l.TextColor3 = THEME.text
+        l.TextStrokeTransparency = 0.4
+        l.Parent = bb
+        return l
+    end
+    return { ch = ch, hl = hl, bb = bb, name = lbl(0, 17), info = lbl(17, 16) }
+end
+
+local function updateEsp()
+    local cam = Workspace.CurrentCamera
+    if not cam then return end
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LP then
+            local ch, hum, root = charParts(plr)
+            local dist = root and (root.Position - cam.CFrame.Position).Magnitude
+            if CFG.EspOn and ch and dist <= CFG.EspMax and isEnemy(plr, CFG.EspTeam) then
+                local e = esp[plr]
+                if not e or e.ch ~= ch or not e.hl.Parent then
+                    clearEsp(plr)
+                    e = createEsp(plr, ch, root)
+                    esp[plr] = e
+                end
+                local color = plr.Team and plr.TeamColor.Color or Color3.fromRGB(255, 70, 70)
+                e.hl.Enabled = CFG.EspBox
+                e.hl.FillColor, e.hl.OutlineColor = color, color
+                e.name.Visible, e.info.Visible = CFG.EspName, CFG.EspInfo
+                e.name.Text, e.name.TextColor3 = plr.DisplayName, color
+                e.info.Text = ("HP %d | %dm"):format(math.floor(hum.Health), math.floor(dist))
+            else
+                clearEsp(plr)
+            end
+        end
+    end
+    for plr in pairs(esp) do
+        if not plr.Parent then clearEsp(plr) end
+    end
+end
+
+task.spawn(function()
+    local fails = 0
+    while alive() do
+        local ok, err = pcall(updateEsp)
+        if ok then
+            fails = 0
+        else
+            fails += 1
+            if fails == 1 then warn("[ESP] error: " .. tostring(err)) end
+            if fails >= 30 then CFG.EspOn = false warn("[ESP] พังซ้ำ 30 ครั้ง ปิดระบบ") end
+        end
+        task.wait(0.1)
+    end
+    for plr in pairs(esp) do clearEsp(plr) end
+end)
+
+-- ===================== สร้างเมนู =====================
+local aimPage = newPage("Aimlock")
+addToggle(aimPage, "Aimlock", "เปิดระบบล็อกกล้องไปหาเป้า", "AimOn")
+addCycle(aimPage, "Mode", "Button = กดปุ่ม LOCK / Always = ล็อกตลอด", "AimMode", { "Button", "Always" })
+addCycle(aimPage, "Target Part", "จุดที่ล็อก: Head หรือ Torso", "AimPart", { "Head", "Torso" })
+addToggle(aimPage, "Show FOV", "แสดงวงกลมขอบเขตล็อก", "ShowFOV")
+addSlider(aimPage, "FOV Size", "ขนาดวงกลมล็อก (พิกเซล)", "FOV", 30, 600)
+addSlider(aimPage, "Smoothness", "100 = ล็อกทันที ยิ่งต่ำยิ่งนุ่ม", "Smooth", 1, 100)
+addSlider(aimPage, "Prediction", "นำหน้าเป้าที่วิ่ง (หน่วย 0.01 วิ)", "Predict", 0, 30)
+addSlider(aimPage, "Max Distance", "ระยะไกลสุดที่ล็อก (studs)", "MaxDist", 50, 3000)
+addToggle(aimPage, "Team Check", "ไม่ล็อกคนทีมเดียวกัน", "TeamCheck")
+addToggle(aimPage, "Wall Check", "ล็อกเฉพาะเป้าที่ไม่มีกำแพงบัง", "WallCheck")
+
+local espPage = newPage("ESP")
+addToggle(espPage, "ESP", "เปิดระบบมองทะลุ", "EspOn")
+addToggle(espPage, "Highlight", "เรืองแสงรอบตัวผู้เล่น", "EspBox")
+addToggle(espPage, "Name", "แสดงชื่อเหนือหัว", "EspName")
+addToggle(espPage, "Info", "แสดงเลือดและระยะ", "EspInfo")
+addToggle(espPage, "Team Check", "ไม่แสดงคนทีมเดียวกัน", "EspTeam")
+addSlider(espPage, "ESP Distance", "ระยะไกลสุดที่แสดง (studs)", "EspMax", 100, 5000)
+
+showPage("Aimlock")
+print("[UniversalHub] โหลดแล้ว | กด ☰ เปิด/ปิดเมนู | PC: กดคลิกขวาค้างเพื่อล็อก")
