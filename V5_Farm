@@ -888,7 +888,7 @@ applyTab:Space()
             Title = "Accuracy",
             Desc = "Set Accuracy for all weapons (0 - 1)",
             Flag = "WM_accuracy",
-            Value = { Min = 0, Max = 100, Default = 100 },
+            Value = { Min = 0, Max = 1, Default = 0 },
             Callback = function(v)
                 if not ready then return end
                 local n = tonumber(v)
