@@ -1,0 +1,792 @@
+-- DEKOI Hub Farm 1/2: วางก่อน แล้ววางส่วน 2/2 ต่อท้ายทันที (สคริปต์เดียวกัน)
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+local UIS = game:GetService("UserInputService")
+local RS = game:GetService("ReplicatedStorage")
+local lp = Players.LocalPlayer
+local env = (typeof(getgenv) == "function" and getgenv()) or _G
+env.DekoiGen = (env.DekoiGen or 0) + 1
+local GEN = env.DekoiGen
+local function alive() return env.DekoiGen == GEN end
+if env.DekoiStop then pcall(env.DekoiStop) end
+for _, c in ipairs(env.DekoiConns or {}) do pcall(function() c:Disconnect() end) end
+local conns = {}
+env.DekoiConns = conns
+local function bind(sig, fn)
+    local c = sig:Connect(fn)
+    conns[#conns + 1] = c
+    return c
+end
+local C = {
+    bg = Color3.fromRGB(20, 16, 32), card = Color3.fromRGB(33, 27, 52), card2 = Color3.fromRGB(46, 38, 72),
+    accent = Color3.fromRGB(184, 144, 255), accent2 = Color3.fromRGB(124, 92, 224),
+    text = Color3.fromRGB(242, 236, 255), sub = Color3.fromRGB(168, 158, 198),
+    good = Color3.fromRGB(126, 232, 174), bad = Color3.fromRGB(255, 122, 150), warn = Color3.fromRGB(255, 214, 120),
+}
+local function make(class, props, parent)
+    local o = Instance.new(class)
+    for k, v in pairs(props) do o[k] = v end
+    if parent then o.Parent = parent end
+    return o
+end
+local function corner(o, r) return make("UICorner", { CornerRadius = UDim.new(0, r) }, o) end
+local function stroke(o, color, th, tr)
+    return make("UIStroke", { Color = color, Thickness = th, Transparency = tr or 0, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, o)
+end
+local function tween(o, t, props, style, dir)
+    local tw = TweenService:Create(o, TweenInfo.new(t, style or Enum.EasingStyle.Quad, dir or Enum.EasingDirection.Out), props)
+    tw:Play()
+    return tw
+end
+local function label(parent, text, size, color, bold, xalign)
+    return make("TextLabel", {
+        BackgroundTransparency = 1, Text = text, TextSize = size, TextColor3 = color,
+        Font = bold and Enum.Font.GothamBold or Enum.Font.Gotham,
+        TextXAlignment = xalign or Enum.TextXAlignment.Left, RichText = true,
+    }, parent)
+end
+local UI = { speed = 120, jobLevel = nil, jobExact = false, onToggle = nil }
+local guiParent = (typeof(gethui) == "function" and gethui()) or game:GetService("CoreGui")
+local oldGui = guiParent:FindFirstChild("DekoiFarm")
+if oldGui then oldGui:Destroy() end
+local gui = make("ScreenGui", { Name = "DekoiFarm", ResetOnSpawn = false, IgnoreGuiInset = true, DisplayOrder = 999 }, guiParent)
+local WIN_W, WIN_H = 340, 330
+local win = make("CanvasGroup", {
+    Name = "Window", AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -14, 0, 14),
+    Size = UDim2.fromOffset(WIN_W, WIN_H), BackgroundTransparency = 1, BorderSizePixel = 0,
+    GroupTransparency = 1, Visible = false,
+}, gui)
+local winBg = make("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0 }, win)
+corner(winBg, 16)
+make("UIGradient", {
+    Color = ColorSequence.new(Color3.fromRGB(34, 26, 58), Color3.fromRGB(14, 11, 24)), Rotation = 90,
+}, winBg)
+stroke(winBg, C.accent2, 1.5, 0.3)
+local scaler = make("UIScale", { Scale = 0.8 }, win)
+local fab = make("TextButton", {
+    Name = "Fab", AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -14, 0, 14), Size = UDim2.fromOffset(46, 46),
+    BackgroundColor3 = C.accent2, Text = "D", TextColor3 = C.text, Font = Enum.Font.GothamBlack, TextSize = 22,
+    AutoButtonColor = false, Visible = false,
+}, gui)
+corner(fab, 23)
+stroke(fab, C.accent, 2, 0.15)
+local fabScale = make("UIScale", { Scale = 0 }, fab)
+local baseScale, isOpen = 1, false
+local function updateBase()
+    local cam = workspace.CurrentCamera
+    local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
+    baseScale = math.clamp(math.min(vp.Y / (WIN_H + 36), vp.X / (WIN_W + 28)), 0.6, 1)
+end
+updateBase()
+local function setOpen(open)
+    if isOpen == open then return end
+    isOpen = open
+    updateBase()
+    if open then
+        win.Visible = true
+        scaler.Scale = baseScale * 0.82
+        tween(win, 0.28, { GroupTransparency = 0 })
+        tween(scaler, 0.38, { Scale = baseScale }, Enum.EasingStyle.Back)
+        tween(fabScale, 0.15, { Scale = 0 })
+        task.delay(0.16, function() if isOpen then fab.Visible = false end end)
+    else
+        fab.Visible = true
+        fabScale.Scale = 0
+        tween(win, 0.2, { GroupTransparency = 1 })
+        tween(scaler, 0.22, { Scale = baseScale * 0.86 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+        tween(fabScale, 0.34, { Scale = 1 }, Enum.EasingStyle.Back)
+        task.delay(0.22, function() if not isOpen then win.Visible = false end end)
+    end
+end
+local header = make("Frame", { Size = UDim2.new(1, 0, 0, 42), BackgroundTransparency = 1 }, win)
+local title = label(header, "DEKOI Hub  Farm", 18, Color3.new(1, 1, 1), true)
+title.Font = Enum.Font.GothamBlack
+title.Position = UDim2.fromOffset(14, 0)
+title.Size = UDim2.new(1, -60, 1, 0)
+local titleGrad = make("UIGradient", {
+    Color = ColorSequence.new({
+        ColorSequenceKeypoint.new(0, C.accent), ColorSequenceKeypoint.new(0.5, Color3.new(1, 1, 1)), ColorSequenceKeypoint.new(1, C.accent),
+    }),
+    Offset = Vector2.new(-0.6, 0),
+}, title)
+TweenService:Create(titleGrad, TweenInfo.new(2.6, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), { Offset = Vector2.new(0.6, 0) }):Play()
+local minBtn = make("TextButton", {
+    AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -12, 0.5, 0), Size = UDim2.fromOffset(28, 28),
+    BackgroundColor3 = C.card2, Text = "–", TextColor3 = C.text, Font = Enum.Font.GothamBold, TextSize = 20, AutoButtonColor = false,
+}, header)
+corner(minBtn, 9)
+local function card(y, h)
+    local f = make("Frame", { Position = UDim2.fromOffset(10, y), Size = UDim2.new(1, -20, 0, h), BackgroundColor3 = C.card, BorderSizePixel = 0 }, win)
+    corner(f, 12)
+    return f
+end
+local infoCard = card(44, 54)
+infoCard.Active = true
+local nameLbl = label(infoCard, lp.DisplayName, 15, C.text, true)
+nameLbl.Position = UDim2.fromOffset(14, 7)
+nameLbl.Size = UDim2.new(1, -28, 0, 20)
+local lvLbl = label(infoCard, "", 12, C.sub, false)
+lvLbl.Position = UDim2.fromOffset(14, 29)
+lvLbl.Size = UDim2.new(1, -28, 0, 18)
+local function charLevel()
+    for _, k in ipairs({ "Level", "Lvl", "PlayerLevel", "XXLevel", "Rank" }) do
+        local v = tonumber(lp:GetAttribute(k))
+        if v then return v end
+    end
+    local ls = lp:FindFirstChild("leaderstats")
+    if ls then
+        for _, c in ipairs(ls:GetChildren()) do
+            if c:IsA("ValueBase") and tostring(c.Name):lower():find("level", 1, true) and tonumber(c.Value) then return tonumber(c.Value) end
+        end
+    end
+    for k, v in pairs(lp:GetAttributes()) do
+        local n = tostring(k):lower()
+        if tonumber(v) and n:find("level", 1, true) and not n:find("deliver", 1, true) and not n:find("job", 1, true) then return tonumber(v) end
+    end
+    return nil
+end
+bind(infoCard.InputBegan, function(i)
+    if i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 then
+        local out = {}
+        for k, v in pairs(lp:GetAttributes()) do
+            if tonumber(v) then out[#out + 1] = k .. "=" .. tostring(v) end
+        end
+        table.sort(out)
+        local text = table.concat(out, ", ")
+        print("[DEKOI] " .. text)
+        if typeof(setclipboard) == "function" then pcall(setclipboard, text) end
+        tween(infoCard, 0.12, { BackgroundColor3 = C.card2 })
+        task.delay(0.15, function() tween(infoCard, 0.3, { BackgroundColor3 = C.card }) end)
+    end
+end)
+local srvCard = card(104, 30)
+local function chip(i)
+    local l = label(srvCard, "", 12, C.text, true, Enum.TextXAlignment.Center)
+    l.Position = UDim2.new((i - 1) / 3, 0, 0, 0)
+    l.Size = UDim2.new(1 / 3, 0, 1, 0)
+    return l
+end
+local srvLbl, plrLbl, pingLbl = chip(1), chip(2), chip(3)
+local JOBS = { { id = "delivery", name = "Delivery", emoji = "📬" } }
+local selectedJob = JOBS[1]
+local jobBtn = make("TextButton", {
+    Position = UDim2.fromOffset(10, 140), Size = UDim2.fromOffset(142, 36), BackgroundColor3 = C.card,
+    Text = "", AutoButtonColor = false, ZIndex = 3,
+}, win)
+corner(jobBtn, 12)
+stroke(jobBtn, C.accent2, 1, 0.5)
+local jobText = label(jobBtn, selectedJob.emoji .. "  " .. selectedJob.name, 14, C.text, true)
+jobText.Position = UDim2.fromOffset(12, 0)
+jobText.Size = UDim2.new(1, -36, 1, 0)
+jobText.ZIndex = 4
+local jobArrow = label(jobBtn, "▾", 16, C.accent, true, Enum.TextXAlignment.Center)
+jobArrow.AnchorPoint = Vector2.new(1, 0)
+jobArrow.Position = UDim2.new(1, -4, 0, 0)
+jobArrow.Size = UDim2.fromOffset(26, 36)
+jobArrow.ZIndex = 4
+local autoBadge = label(win, "⚡ Auto  ปรับงานตามเลเวล", 11, C.accent, false)
+autoBadge.Position = UDim2.fromOffset(14, 182)
+autoBadge.Size = UDim2.fromOffset(140, 16)
+local jobList = make("Frame", {
+    Position = UDim2.fromOffset(10, 180), Size = UDim2.fromOffset(142, 0), BackgroundColor3 = C.card2,
+    BorderSizePixel = 0, ClipsDescendants = true, Visible = false, ZIndex = 6,
+}, win)
+corner(jobList, 12)
+make("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder }, jobList)
+for _, j in ipairs(JOBS) do
+    local b = make("TextButton", {
+        Size = UDim2.new(1, 0, 0, 34), BackgroundTransparency = 1, AutoButtonColor = false, ZIndex = 7,
+        Text = ("%s  %s   ✓"):format(j.emoji, j.name), TextColor3 = C.text, Font = Enum.Font.GothamBold, TextSize = 13,
+    }, jobList)
+    bind(b.Activated, function() selectedJob = j end)
+end
+local listOpen = false
+local function setList(open)
+    listOpen = open
+    if open then
+        jobList.Visible = true
+        tween(jobList, 0.22, { Size = UDim2.fromOffset(142, #JOBS * 34) }, Enum.EasingStyle.Back)
+        tween(jobArrow, 0.2, { Rotation = 180 })
+    else
+        tween(jobArrow, 0.2, { Rotation = 0 })
+        local tw = tween(jobList, 0.16, { Size = UDim2.fromOffset(142, 0) })
+        tw.Completed:Connect(function() if not listOpen then jobList.Visible = false end end)
+    end
+end
+bind(jobBtn.Activated, function() setList(not listOpen) end)
+local stCard = card(140, 88)
+stCard.Position = UDim2.fromOffset(162, 140)
+stCard.Size = UDim2.fromOffset(WIN_W - 172, 88)
+local dot = make("Frame", {
+    Position = UDim2.fromOffset(10, 11), Size = UDim2.fromOffset(8, 8), BackgroundColor3 = C.sub, BorderSizePixel = 0,
+}, stCard)
+corner(dot, 4)
+local statusLbl = label(stCard, "พร้อมทำงาน", 12, C.text, true)
+statusLbl.Position = UDim2.fromOffset(24, 5)
+statusLbl.Size = UDim2.new(1, -30, 0, 34)
+statusLbl.TextWrapped = true
+statusLbl.TextYAlignment = Enum.TextYAlignment.Top
+local statsLbl = label(stCard, "", 12, C.sub, false)
+statsLbl.Position = UDim2.fromOffset(10, 42)
+statsLbl.Size = UDim2.new(1, -20, 0, 42)
+statsLbl.TextYAlignment = Enum.TextYAlignment.Top
+local pulse = TweenService:Create(dot, TweenInfo.new(0.7, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), { BackgroundTransparency = 0.7 })
+local spdCard = card(234, 34)
+local spdTitle = label(spdCard, "Fly Speed", 12, C.text, true)
+spdTitle.Position = UDim2.fromOffset(12, 0)
+spdTitle.Size = UDim2.fromOffset(70, 34)
+local spdVal = label(spdCard, "", 12, C.accent, true, Enum.TextXAlignment.Right)
+spdVal.AnchorPoint = Vector2.new(1, 0)
+spdVal.Position = UDim2.new(1, -12, 0, 0)
+spdVal.Size = UDim2.fromOffset(40, 34)
+local track = make("Frame", {
+    AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 84, 0.5, 0), Size = UDim2.new(1, -140, 0, 6),
+    BackgroundColor3 = C.card2, BorderSizePixel = 0,
+}, spdCard)
+corner(track, 3)
+local fill = make("Frame", { BackgroundColor3 = C.accent2, BorderSizePixel = 0 }, track)
+corner(fill, 3)
+local knob = make("Frame", {
+    AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(16, 16), BackgroundColor3 = C.text, BorderSizePixel = 0,
+}, track)
+corner(knob, 8)
+local SPD_MIN, SPD_MAX = 40, 220
+local function paintSpeed()
+    local a = (UI.speed - SPD_MIN) / (SPD_MAX - SPD_MIN)
+    fill.Size = UDim2.fromScale(a, 1)
+    knob.Position = UDim2.new(a, 0, 0.5, 0)
+    spdVal.Text = tostring(UI.speed)
+end
+paintSpeed()
+local hit = make("Frame", { BackgroundTransparency = 1, Position = UDim2.new(0, 78, 0, 0), Size = UDim2.new(1, -128, 1, 0), Active = true }, spdCard)
+local function isPress(i) return i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 end
+local sdrag
+local function setSpeed(x)
+    local a = math.clamp((x - track.AbsolutePosition.X) / math.max(track.AbsoluteSize.X, 1), 0, 1)
+    UI.speed = math.floor((SPD_MIN + a * (SPD_MAX - SPD_MIN)) / 5 + 0.5) * 5
+    paintSpeed()
+end
+bind(hit.InputBegan, function(i) if isPress(i) and not sdrag then sdrag = i setSpeed(i.Position.X) end end)
+bind(UIS.InputChanged, function(i)
+    if sdrag and (i == sdrag or (sdrag.UserInputType == Enum.UserInputType.MouseButton1 and i.UserInputType == Enum.UserInputType.MouseMovement)) then
+        setSpeed(i.Position.X)
+    end
+end)
+bind(UIS.InputEnded, function(i)
+    if sdrag and (i == sdrag or (isPress(i) and i.UserInputType == sdrag.UserInputType)) then sdrag = nil end
+end)
+local startBtn = make("TextButton", {
+    Position = UDim2.fromOffset(10, 276), Size = UDim2.new(1, -20, 0, 44), BackgroundColor3 = Color3.new(1, 1, 1),
+    Text = "▶  START FARM", TextColor3 = Color3.new(1, 1, 1), Font = Enum.Font.GothamBlack, TextSize = 16, AutoButtonColor = false,
+}, win)
+corner(startBtn, 14)
+local startStroke = stroke(startBtn, C.accent, 2, 0.35)
+local GRAD_IDLE = ColorSequence.new(Color3.fromRGB(184, 144, 255), Color3.fromRGB(128, 96, 232))
+local GRAD_RUN = ColorSequence.new(Color3.fromRGB(236, 132, 190), Color3.fromRGB(176, 88, 160))
+local startGrad = make("UIGradient", { Color = GRAD_IDLE, Rotation = 90 }, startBtn)
+local btnScale = make("UIScale", { Scale = 1 }, startBtn)
+local isRunning = false
+bind(startBtn.InputBegan, function(i) if isPress(i) then tween(btnScale, 0.1, { Scale = 0.95 }) end end)
+bind(startBtn.InputEnded, function(i) if isPress(i) then tween(btnScale, 0.2, { Scale = 1 }, Enum.EasingStyle.Back) end end)
+bind(startBtn.Activated, function()
+    if UI.onToggle then UI.onToggle(not isRunning) end
+end)
+function UI.setStatus(text, color)
+    statusLbl.Text = text
+    statusLbl.TextColor3 = color or C.text
+end
+function UI.setRunning(on)
+    isRunning = on
+    startBtn.Text = on and "■  STOP FARM" or "▶  START FARM"
+    startGrad.Color = on and GRAD_RUN or GRAD_IDLE
+    btnScale.Scale = 1.07
+    tween(btnScale, 0.35, { Scale = 1 }, Enum.EasingStyle.Back)
+    tween(startStroke, 0.25, { Color = on and C.bad or C.accent })
+    tween(dot, 0.25, { BackgroundColor3 = on and C.good or C.sub })
+    if on then pulse:Play() else pulse:Cancel() dot.BackgroundTransparency = 0 end
+end
+function UI.setStats(trips, earned, round, rounds)
+    statsLbl.Text = ("Round <font color=\"rgb(184,144,255)\">%d/%d</font>  •  Trips <font color=\"rgb(184,144,255)\">%d</font>\nEarned <font color=\"rgb(126,232,174)\">$%s</font>\n🛡 Anti-AFK ON"):format(
+        round, rounds, trips, tostring(earned):reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^,", ""))
+end
+UI.setStats(0, 0, 0, 5)
+bind(minBtn.Activated, function() setOpen(false) end)
+bind(fab.Activated, function() setOpen(true) end)
+task.spawn(function()
+    local jid = tostring(game.JobId)
+    local srvText = jid ~= "" and jid:sub(1, 6) or "Studio"
+    while alive() do
+        pcall(function()
+            local lv = charLevel()
+            local jl = UI.jobLevel and ((UI.jobExact and "" or "≥") .. tostring(UI.jobLevel)) or "--"
+            lvLbl.Text = ("Level <font color=\"rgb(184,144,255)\">%s</font>   •   Job Lv <font color=\"rgb(184,144,255)\">%s</font>"):format(lv and tostring(lv) or "--", jl)
+            nameLbl.Text = ("%s  <font color=\"rgb(168,158,198)\">@%s</font>"):format(lp.DisplayName, lp.Name)
+            local ping = math.floor(lp:GetNetworkPing() * 1000)
+            srvLbl.Text = "🌐 " .. srvText
+            plrLbl.Text = ("👥 %d/%d"):format(#Players:GetPlayers(), Players.MaxPlayers)
+            pingLbl.Text = "📶 " .. ping .. "ms"
+            pingLbl.TextColor3 = ping < 100 and C.good or (ping < 200 and C.warn or C.bad)
+        end)
+        task.wait(0.5)
+    end
+end)
+setOpen(true)
+local XX = RS:WaitForChild("XXSpin", 10)
+local BA = XX and XX:FindFirstChild("BaysideJobAction")
+local BE = XX and XX:FindFirstChild("BaysideJobEvent")
+local JE = XX and XX:FindFirstChild("JobEvent")
+local BK = XX and XX:FindFirstChild("BankAction")
+local netMod = XX and XX:FindFirstChild("XXNet")
+local okNet, XXNet = pcall(function() return netMod and require(netMod) end)
+local FARM_READY = BA and BE and JE and okNet and XXNet
+local CFG = {
+    BEACON_POS = Vector3.new(1544.5, 255.5, -527.8), -- จุดรับงาน (บีคอน)
+    JOB_ATTR = "wacdonlas_delivery",
+    DEPOSIT_EVERY = 5,   -- ครบกี่รอบส่งของไปฝากเงินอัตโนมัติ
+    PROBE_EVERY = 3,     -- ทุกกี่รอบลองออเดอร์ที่ดีกว่า (ตรวจเลเวลใหม่)
+    ASCEND_SPEED = 90,   -- ความเร็วไต่ขึ้น/ลงจอด (studs/วิ)
+    CRUISE_UP = 70,      -- บินสูงกว่าจุดเริ่ม/ปลายทางกี่ studs (พ้นตึก)
+    NEAR_FLAT = 45,      -- ใกล้กว่านี้ (แนวราบ) บินต่ำ ไม่ต้องไต่สูง
+    DELIVER_DIST = 5,    -- ลงยืนห่างจุดส่งกี่ studs
+    ATM_DIST = 2.5,      -- ยืนห่างหน้าตู้กี่ studs
+    DELIVER_WAIT = 6,
+}
+local ORDERS = {
+    { id = "family", level = 45, name = "Family Meal" },
+    { id = "combo",  level = 25, name = "Combo Meal" },
+    { id = "burger", level = 10, name = "Burger Meal" },
+    { id = "drink",  level = 1,  name = "Drink" },
+}
+local running, target, active, delivered, clearedAt, gain = false, nil, false, false, nil, 0
+local fails, stuck, trips, earned, rounds = 0, 0, 0, 0, 0
+local playerLevel, curOrder, needBeacon = nil, nil, false
+local function notify(text, d)
+    print("[DEKOI] " .. tostring(text))
+    pcall(function()
+        game:GetService("StarterGui"):SetCore("SendNotification", { Title = "DEKOI Farm", Text = tostring(text):sub(1, 200), Duration = d or 3 })
+    end)
+end
+local function status(text, color)
+    UI.setStatus(text, color)
+end
+local function refreshStats() UI.setStats(trips, earned, rounds, CFG.DEPOSIT_EVERY) end
+local function readLevel() -- อ่านจากเมนู "Your Delivery level: N" (มีอยู่หลังเปิดเมนูรับงานครั้งแรก)
+    local pg = lp:FindFirstChildOfClass("PlayerGui")
+    if not pg then return nil end
+    for _, g in ipairs(pg:GetChildren()) do
+        if g:IsA("ScreenGui") then
+            for _, d in ipairs(g:GetDescendants()) do
+                if d:IsA("TextLabel") then
+                    local n = d.Text:match("Your Delivery level:%s*(%d+)")
+                    if n then return tonumber(n) end
+                end
+            end
+        end
+    end
+    return nil
+end
+local function setLevel(lv, exact)
+    if not lv then return end
+    if exact then
+        if playerLevel and lv > playerLevel and UI.jobExact then
+            notify(("เลเวลส่งของขึ้นเป็น %d ไปรับงานที่ดีกว่าเดิม"):format(lv), 4)
+        end
+        playerLevel, UI.jobExact = lv, true
+    elseif not playerLevel or lv > playerLevel then
+        playerLevel, UI.jobExact = lv, false -- รู้แค่ว่า "อย่างน้อย" เท่านี้ (รับออเดอร์ระดับนี้ได้)
+    end
+    UI.jobLevel = playerLevel
+end
+-- DEKOI Hub Farm 2/2: วางต่อจากส่วน 1/2 ทันที
+if FARM_READY then
+    bind(BE.OnClientEvent, function(kind, a, b, c)
+        if kind == "target" and a == "delivery" and typeof(b) == "Vector3" then
+            target, active, clearedAt = { pos = b, label = c }, true, nil
+        elseif kind == "clear" and a == "delivery" then
+            active, clearedAt = false, os.clock()
+        elseif kind == "toast" and type(a) == "string" and a:find("^Delivered") then
+            delivered = true
+            gain = tonumber(((a:match("%$([%d,]+)") or "0"):gsub(",", ""))) or 0
+        elseif kind == "orderMenu" then
+            task.delay(0.3, function()
+                setLevel(readLevel(), true)
+                for _, g in ipairs(lp.PlayerGui:GetChildren()) do -- ปิดเมนูเลือกออเดอร์ของเกม (เราสั่งเองอัตโนมัติ)
+                    if g:IsA("ScreenGui") and g.Enabled then
+                        for _, d in ipairs(g:GetDescendants()) do
+                            if d:IsA("TextLabel") and d.Text == "Wacdonlas Orders" then g.Enabled = false break end
+                        end
+                    end
+                end
+            end)
+        end
+    end)
+end
+local function chars()
+    local ch = lp.Character
+    local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+    local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+    if hrp and hum and hum.Health > 0 then return ch, hrp, hum end
+    return nil
+end
+local function flyTo(dest)
+    local goalCF = typeof(dest) == "CFrame" and dest or CFrame.new(dest)
+    local goal = goalCF.Position
+    local ch, hrp, hum = chars()
+    if not ch then return false, "ไม่มีตัวละคร" end
+    if hum.Sit then hum.Sit = false task.wait(0.12) end
+    local parts = {}
+    for _, p in ipairs(ch:GetDescendants()) do
+        if p:IsA("BasePart") then parts[#parts + 1] = p end
+    end
+    local noclip = RunService.Stepped:Connect(function()
+        for _, p in ipairs(parts) do p.CanCollide = false end
+    end)
+    local ok, err = pcall(function()
+        local pos = hrp.Position
+        local flat = Vector3.new(goal.X - pos.X, 0, goal.Z - pos.Z).Magnitude
+        local cruise = math.max(pos.Y, goal.Y) + (flat > CFG.NEAR_FLAT and CFG.CRUISE_UP or 6)
+        local route = { Vector3.new(pos.X, cruise, pos.Z), Vector3.new(goal.X, cruise, goal.Z), goal }
+        local face = hrp.CFrame.Rotation
+        for i, wp in ipairs(route) do
+            local speed = (i == 2) and UI.speed or CFG.ASCEND_SPEED
+            while running do
+                local dt = RunService.Heartbeat:Wait()
+                local d = wp - pos
+                local dist = d.Magnitude
+                if dist < 0.5 then break end
+                pos = pos + d.Unit * math.min(speed * dt, dist)
+                if i == 2 then face = CFrame.lookAt(pos, pos + Vector3.new(d.X, 0, d.Z)).Rotation end
+                hrp.CFrame = CFrame.new(pos) * face
+                hrp.AssemblyLinearVelocity = Vector3.zero
+                hrp.AssemblyAngularVelocity = Vector3.zero
+            end
+            if not running then return end
+        end
+        hrp.CFrame = goalCF
+        hrp.AssemblyLinearVelocity = Vector3.zero
+    end)
+    noclip:Disconnect()
+    if not ok then return false, tostring(err) end
+    if not running then return true end
+    task.wait(0.15)
+    if (hrp.Position - goal).Magnitude > 15 then return false, "โดนดึงกลับ" end
+    return true
+end
+local function isPerson(inst)
+    local m = inst and inst:FindFirstAncestorOfClass("Model")
+    return m ~= nil and m:FindFirstChildOfClass("Humanoid") ~= nil
+end
+local function landing(pos, dist)
+    local ch, hrp, hum = chars()
+    if not ch then return pos end
+    local rp = RaycastParams.new()
+    rp.FilterType = Enum.RaycastFilterType.Exclude
+    rp.FilterDescendantsInstances = { ch }
+    local up = Vector3.new(0, 3, 0)
+    local height = (hum.RigType == Enum.HumanoidRigType.R6 and 3 or (hum.HipHeight + hrp.Size.Y / 2)) + 0.2
+    local toMe = Vector3.new(hrp.Position.X - pos.X, 0, hrp.Position.Z - pos.Z)
+    toMe = toMe.Magnitude > 1 and toMe.Unit or Vector3.new(0, 0, 1)
+    for _, ang in ipairs({ 0, 90, -90, 180, 45, -45, 135, -135 }) do
+        local dir = CFrame.Angles(0, math.rad(ang), 0):VectorToWorldSpace(toMe)
+        local spot = pos + dir * dist
+        local wall = workspace:Raycast(pos + up, dir * dist, rp)
+        if not (wall and (wall.Instance.CanCollide or isPerson(wall.Instance))) then
+            local g = workspace:Raycast(spot + up, Vector3.new(0, -40, 0), rp)
+            if g and not isPerson(g.Instance) then return g.Position + Vector3.new(0, height, 0) end
+        end
+    end
+    local g = workspace:Raycast(pos + up, Vector3.new(0, -40, 0), rp)
+    return (g and g.Position or pos) + Vector3.new(0, height, 0)
+end
+local function promptPos(p)
+    local pp = p.Parent
+    if pp and pp:IsA("Attachment") then return pp.WorldPosition end
+    if pp and pp:IsA("BasePart") then return pp.Position end
+end
+local function findPrompt(pos)
+    local best, bd = nil, math.huge
+    for _, part in ipairs(workspace:GetPartBoundsInRadius(pos, 60)) do
+        for _, d in ipairs(part:GetDescendants()) do
+            if d:IsA("ProximityPrompt") and (d.ActionText:find("Deliver") or d.ObjectText == "House") then
+                local pp = promptPos(d)
+                if pp and (pp - pos).Magnitude < bd then best, bd = d, (pp - pos).Magnitude end
+            end
+        end
+    end
+    return best
+end
+local function trigger(p, byHold)
+    p.RequiresLineOfSight = false
+    if not byHold and fireproximityprompt then
+        pcall(fireproximityprompt, p)
+    else
+        pcall(function()
+            p:InputHoldBegin()
+            task.wait((p.HoldDuration or 0) + 0.15)
+            p:InputHoldEnd()
+        end)
+    end
+end
+local function waitResult(sec)
+    local t0 = os.clock()
+    while running and os.clock() - t0 < sec do
+        if delivered then return "delivered" end
+        if not active and clearedAt and os.clock() - clearedAt > 0.7 then return "cancelled" end
+        task.wait(0.05)
+    end
+    return delivered and "delivered" or "timeout"
+end
+local function tryOrder()
+    local lv = readLevel()
+    if lv then setLevel(lv, true) end
+    local probe = trips % CFG.PROBE_EVERY == 0
+    local held = active and target or nil
+    for _, o in ipairs(ORDERS) do
+        if probe or not playerLevel or o.level <= playerLevel then
+            target = nil
+            local ok, s = pcall(BA.InvokeServer, BA, XXNet.token(), "order", o.id)
+            if ok and s == true then
+                local t0 = os.clock()
+                while running and not target and os.clock() - t0 < 3 do task.wait(0.05) end
+                if target then
+                    if not (UI.jobExact and playerLevel and playerLevel >= o.level) then setLevel(o.level, false) end
+                    if curOrder ~= o.id then
+                        curOrder = o.id
+                        notify(("ทำออเดอร์: %s (Lv%d)"):format(o.name, o.level), 4)
+                    end
+                    return true
+                end
+            end
+        end
+    end
+    target = held
+    return false
+end
+local function goBeacon()
+    status("📬 บินไปรับงาน...")
+    local ok, why = flyTo(CFG.BEACON_POS)
+    if not ok then return false, why end
+    if lp:GetAttribute("Job") ~= CFG.JOB_ATTR then
+        local beacon = workspace:FindFirstChild("WacdonlasBeacon", true)
+        if beacon then pcall(JE.FireServer, JE, XXNet.token(), "apply", beacon) end
+        task.wait(0.8)
+    end
+    return true
+end
+local function failed(msg)
+    fails += 1
+    status("⚠ " .. msg, C.warn)
+    if fails % 5 == 1 then warn("[DEKOI] " .. msg .. " (พลาดติดกัน " .. fails .. ")") end
+    task.wait(math.min(0.5 * fails, 5))
+end
+local BANK = { needATM = false, total = 0, atms = {}, scanned = 0 }
+local function cashNow() return tonumber(lp:GetAttribute("Money")) or tonumber(lp:GetAttribute("Cash")) or 0 end
+local function scanATMs()
+    if #BANK.atms > 0 and os.clock() - BANK.scanned < 60 then return end
+    local list, n = {}, 0
+    for _, d in ipairs(workspace:GetDescendants()) do
+        if d:IsA("ProximityPrompt") and d.ActionText == "Open ATM" and not d:GetFullName():find("MansionATM", 1, true) then
+            local part = d.Parent
+            if part and part:IsA("BasePart") then list[#list + 1] = { part = part, face = part:GetAttribute("XXATMFace") } end
+        end
+        n += 1
+        if n % 4000 == 0 then task.wait() end
+    end
+    BANK.atms, BANK.scanned = list, os.clock()
+end
+local function atmStand(entry) -- จุดยืนหน้าตู้ (หันเข้าหาตู้)
+    local part = entry.part
+    if not (part and part.Parent) then return nil end
+    local ch, hrp, hum = chars()
+    if not ch then return nil end
+    local rp = RaycastParams.new()
+    rp.FilterType = Enum.RaycastFilterType.Exclude
+    local ex = { ch }
+    if part.Parent ~= workspace then ex[#ex + 1] = part.Parent end
+    rp.FilterDescendantsInstances = ex
+    local height = (hum.RigType == Enum.HumanoidRigType.R6 and 3 or (hum.HipHeight + hrp.Size.Y / 2)) + 0.2
+    local cf = part.CFrame
+    local dirs = {}
+    local fname = entry.face and tostring(entry.face):match("(%a+)$")
+    local okN, normal = pcall(function() return fname and Enum.NormalId:FromName(fname) end)
+    if okN and normal then dirs[#dirs + 1] = cf:VectorToWorldSpace(Vector3.FromNormalId(normal)) end
+    for _, d in ipairs({ cf.LookVector, -cf.LookVector, cf.RightVector, -cf.RightVector }) do dirs[#dirs + 1] = d end
+    for _, d in ipairs(dirs) do
+        local flat = Vector3.new(d.X, 0, d.Z)
+        if flat.Magnitude > 0.3 then
+            flat = flat.Unit
+            local l = cf:VectorToObjectSpace(flat)
+            local half = (math.abs(l.X) * part.Size.X + math.abs(l.Y) * part.Size.Y + math.abs(l.Z) * part.Size.Z) / 2
+            local reach = half + CFG.ATM_DIST
+            local wall = workspace:Raycast(part.Position, flat * reach, rp)
+            if not (wall and wall.Instance.CanCollide) then
+                local xz = part.Position + flat * reach
+                local g = workspace:Raycast(Vector3.new(xz.X, part.Position.Y + 1, xz.Z), Vector3.new(0, -25, 0), rp)
+                if g and not isPerson(g.Instance) then
+                    local stand = Vector3.new(xz.X, g.Position.Y + height, xz.Z)
+                    return CFrame.lookAt(stand, Vector3.new(part.Position.X, stand.Y, part.Position.Z))
+                end
+            end
+        end
+    end
+    return nil
+end
+local function depositCall(amount)
+    local ok, s, a, b = pcall(BK.InvokeServer, BK, XXNet.token(), "deposit", amount)
+    return ok and s == true, s, a, b
+end
+local DEPOSIT_STEPS = { 50000000, 25000000, 10000000, 5000000, 1000000, 500000, 100000 }
+local function depositAll()
+    local amount = math.floor(cashNow())
+    if amount < 1 then return true, 0 end
+    local cands = { amount }
+    for _, c in ipairs(DEPOSIT_STEPS) do if c < amount then cands[#cands + 1] = c end end
+    for _, amt in ipairs(cands) do
+        local ok, _, _, bal = depositCall(amt)
+        if ok then
+            local total, guard = amt, 0
+            task.wait(0.4)
+            local left = math.floor(cashNow())
+            while left >= 1 and guard < 30 do -- ฝากส่วนที่เหลือต่อจนหมด
+                guard += 1
+                local part = math.min(left, amt)
+                local o2, _, _, b2 = depositCall(part)
+                if not o2 then break end
+                total, bal = total + part, b2
+                task.wait(0.4)
+                left = math.floor(cashNow())
+            end
+            return true, total, bal
+        end
+    end
+    return false, 0
+end
+local function bankRound()
+    if not BK then return end
+    status("🏦 ครบ " .. CFG.DEPOSIT_EVERY .. " รอบ กำลังฝากเงิน...", C.accent)
+    local ok, total, bal = false, 0, nil
+    if not BANK.needATM then
+        ok, total, bal = depositAll()
+        if not ok then BANK.needATM = true end
+    end
+    if not ok then
+        scanATMs()
+        local _, hrp = chars()
+        if not hrp or #BANK.atms == 0 then warn("[DEKOI] ไม่เจอตู้ ATM") return end
+        table.sort(BANK.atms, function(x, y) return (x.part.Position - hrp.Position).Magnitude < (y.part.Position - hrp.Position).Magnitude end)
+        local went = false
+        for i = 1, math.min(3, #BANK.atms) do
+            local cf = atmStand(BANK.atms[i])
+            if cf then went = flyTo(cf) break end
+        end
+        if not (went and running) then return end
+        ok, total, bal = depositAll()
+    end
+    if ok and total > 0 then
+        BANK.total += total
+        notify(("ฝาก $%d แล้ว (ยอดธนาคาร $%s)"):format(total, tostring(bal)), 3)
+    end
+end
+local function cycle()
+    delivered, clearedAt = false, nil
+    if not chars() then status("รอตัวละครเกิดใหม่...") task.wait(1) return end
+    if not (active and target) then
+        local ok
+        if lp:GetAttribute("Job") == CFG.JOB_ATTR and not needBeacon then
+            status("📋 สั่งออเดอร์...")
+            ok = tryOrder()
+            if not ok then needBeacon = true end
+        end
+        if not running then return end
+        if not ok then
+            local okB, whyB = goBeacon()
+            if not running then return end
+            if not okB then failed("บินไปรับงานไม่ได้: " .. tostring(whyB)) return end
+            needBeacon = false
+            tryOrder()
+        end
+        if not running then return end
+        if not (active and target) then failed("สั่งออเดอร์ไม่สำเร็จ") return end
+    end
+    local dest = target.pos
+    status("✈ บินไปส่งของ...")
+    local ok2, why2 = flyTo(landing(dest, CFG.DELIVER_DIST))
+    if not running then return end
+    if not ok2 then failed("บินไปจุดส่งไม่ได้: " .. tostring(why2)) return end
+    if active and not delivered then
+        status("📦 ส่งของ...")
+        local prompt = findPrompt(dest)
+        if prompt then
+            local _, hrp = chars()
+            local pp = promptPos(prompt)
+            if hrp and pp and (hrp.Position - pp).Magnitude > math.max(prompt.MaxActivationDistance - 2, 4) then
+                flyTo(landing(pp, 3))
+            end
+            trigger(prompt, false)
+            if waitResult(1.2) == "timeout" then trigger(prompt, true) end
+        end
+    end
+    local result = waitResult(CFG.DELIVER_WAIT)
+    if result ~= "delivered" and not running then return end
+    if result == "delivered" then
+        fails, stuck = 0, 0
+        trips += 1
+        rounds += 1
+        earned += gain
+        active, target = false, nil
+        notify(("ส่งแล้ว +$%d (รอบ %d/%d)"):format(gain, rounds, CFG.DEPOSIT_EVERY), 2)
+        if rounds >= CFG.DEPOSIT_EVERY then
+            rounds = 0
+            local okB, errB = pcall(bankRound)
+            if not okB then warn("[DEKOI] ฝากเงินพัง: " .. tostring(errB)) end
+        end
+        refreshStats()
+    elseif result == "cancelled" then
+        stuck = 0
+        active, target = false, nil
+        status("ออเดอร์ถูกปิด สั่งใหม่", C.warn)
+    else
+        stuck += 1
+        if stuck >= 2 then active, target, stuck = false, nil, 0 end
+        failed("ไม่ได้รับผลส่งสำเร็จ")
+    end
+end
+local function startFarm()
+    if running then return end
+    if not FARM_READY then status("ไม่พบ remote งานส่งของ (แมพนี้ใช่ XXSpin?)", C.bad) return end
+    running, fails, stuck = true, 0, 0
+    UI.setRunning(true)
+    status("เริ่มทำงาน...", C.good)
+    task.spawn(function()
+        while running and alive() do
+            local ok, err = pcall(cycle)
+            if not ok then warn("[DEKOI] error: " .. tostring(err)) task.wait(1) end
+            task.wait()
+        end
+    end)
+end
+local function stopFarm()
+    running = false
+    UI.setRunning(false)
+    status("หยุดแล้ว", C.sub)
+end
+UI.onToggle = function(want) if want then startFarm() else stopFarm() end end
+env.DekoiStop = function() running = false end
+_G.DekoiFarm = { start = startFarm, stop = stopFarm }
+local VirtualUser = game:GetService("VirtualUser")
+local function poke()
+    pcall(function()
+        VirtualUser:CaptureController()
+        VirtualUser:ClickButton2(Vector2.new())
+    end)
+end
+bind(lp.Idled, poke)
+task.spawn(function()
+    while alive() do
+        task.wait(60 + math.random() * 15) -- กระตุ้นสำรองทุก ~1 นาที
+        if alive() then poke() end
+    end
+end)
+if not FARM_READY then status("ไม่พบ remote งานส่งของ (แมพนี้ใช่ XXSpin?)", C.bad) end
+refreshStats()
