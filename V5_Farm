@@ -731,27 +731,15 @@ CombatTab:Space()
     end)
 end
 
--- ===== แต่งปืน (XXSpin) =====
--- วิธีวาง: ในฮับ ลบตั้งแต่บรรทัด  local applyWeaponBtn = applyTab:Button({  (บรรทัด 634)
---          ถึงบรรทัด  })  ท้ายปุ่ม "No Muzzle Flash" (บรรทัด 926 ก่อน "do" ตัวถัดไปที่บรรทัด 928) แล้ววางไฟล์นี้แทน
+-- ===== แต่งปืน (XXSpin) : สไลด์แยก 5 ตัว ขยับปุ๊บค่าเข้าปืนทันที =====
+-- วางในฮับ: ลบตั้งแต่  local applyWeaponBtn = applyTab:Button({  (บรรทัด 634)  ถึงท้ายปุ่ม "No Muzzle Flash" (บรรทัด 926)
+--           แล้ววางไฟล์นี้แทน | รันเดี่ยวๆ ก็ได้ (ถ้าไม่มี applyTab จะสร้างหน้าต่าง WindUI เอง)
 do
     local Players = game:GetService("Players")
     local RunService = game:GetService("RunService")
     local LocalPlayer = Players.LocalPlayer
-
-    -- ค่าที่ปรับ (ตั้งค่าเริ่มต้นไว้ตรงนี้) ชื่อ stat = ชื่อที่เกมใช้บนปืน
-    local STATS = {
-        { name = "accuracy",           min = 0,   max = 1,    step = 0.01, value = 1,    title = "Accuracy",
-          desc = "Set Accuracy for all weapons (0 - 1)" },
-        { name = "Base_DisplayRecoil", min = 0,   max = 1,    step = 0.01, value = 0,    title = "Display Recoil",
-          desc = "Set Base_DisplayRecoil for all weapons (0 - 1)" },
-        { name = "Recoil",             min = 0,   max = 1,    step = 0.01, value = 0,    title = "Recoil",
-          desc = "Set Recoil for all weapons (0 - 1)" },
-        { name = "fire_rate",          min = 500, max = 1500, step = 10,   value = 1000, title = "Fire Rate",
-          desc = "Set Fire Rate for all weapons (500 - 1500)" },
-        { name = "XXSpreadMul",        min = 0,   max = 1,    step = 0.01, value = 0,    title = "Spread Multiplier",
-          desc = "Set XXSpreadMul for all weapons (0 - 1)" },
-    }
+    local UI = WindUI -- ในฮับมีอยู่แล้ว ถ้ารันเดี่ยวจะโหลดเองด้านล่าง
+    local tab = applyTab
 
     -- รันซ้ำแล้วไม่ซ้อนกัน
     local env = (typeof(getgenv) == "function" and getgenv()) or _G
@@ -762,15 +750,15 @@ do
 
     local function notify(title, text)
         print(("[%s] %s"):format(title, text))
-        pcall(function() WindUI:Notify({ Title = title, Content = text, Duration = 3 }) end)
+        pcall(function() UI:Notify({ Title = title, Content = text, Duration = 3 }) end)
     end
 
-    local enabled = false
-    local originals = setmetatable({}, { __mode = "k" }) -- [tool] = { [stat] = ค่าเดิม }
-
-    -- ---------- อ่าน/เขียน stat ของปืน ----------
-    -- เกมอาจเก็บค่าเป็น Attribute บนปืน หรือเป็น NumberValue/IntValue ในปืน/โฟลเดอร์ Configuration
+    -- ---------- ตัวกลาง: อ่าน/เขียน stat ของปืน ----------
+    -- เกมเก็บค่าเป็น Attribute บนปืน หรือ NumberValue/IntValue ในปืน/โฟลเดอร์ Configuration
     -- แตะเฉพาะ stat ที่ "มีอยู่จริง" บนปืนนั้น ไม่สร้างของใหม่
+    local active = {}                                      -- [ชื่อ stat] = ค่าที่ผู้ใช้ตั้งไว้ (เฉพาะตัวที่ขยับสไลด์แล้ว)
+    local originals = setmetatable({}, { __mode = "k" })   -- [tool] = { [stat] = ค่าเดิม }
+
     local function containers(tool)
         local list = { tool }
         local cfg = tool:FindFirstChild("Configuration")
@@ -779,10 +767,19 @@ do
     end
 
     local function findStat(tool, name)
+        local lower = name:lower()
         for _, c in ipairs(containers(tool)) do
-            if c:GetAttribute(name) ~= nil then return c, "attr" end
+            if c:GetAttribute(name) ~= nil then return c, "attr", name end
             local v = c:FindFirstChild(name)
-            if v and v:IsA("ValueBase") then return v, "value" end
+            if v and v:IsA("ValueBase") then return v, "value", name end
+        end
+        for _, c in ipairs(containers(tool)) do -- ชื่อเพี้ยนแค่ตัวพิมพ์เล็กใหญ่ก็ยังเจอ
+            for k in pairs(c:GetAttributes()) do
+                if k:lower() == lower then return c, "attr", k end
+            end
+            for _, ch in ipairs(c:GetChildren()) do
+                if ch:IsA("ValueBase") and ch.Name:lower() == lower then return ch, "value", ch.Name end
+            end
         end
         return nil
     end
@@ -800,31 +797,6 @@ do
         end
     end
 
-    local function applyTool(tool)
-        local saved = originals[tool]
-        if not saved then saved = {} originals[tool] = saved end
-        for _, st in ipairs(STATS) do
-            local holder, kind = findStat(tool, st.name)
-            if holder then
-                if saved[st.name] == nil then saved[st.name] = readStat(holder, kind, st.name) end
-                writeStat(holder, kind, st.name, st.value)
-            end
-        end
-    end
-
-    local function restoreTool(tool)
-        local saved = originals[tool]
-        if not saved then return end
-        for _, st in ipairs(STATS) do
-            local old = saved[st.name]
-            if old ~= nil then
-                local holder, kind = findStat(tool, st.name)
-                if holder then writeStat(holder, kind, st.name, old) end
-            end
-        end
-        originals[tool] = nil
-    end
-
     local function eachTool(fn)
         local backpack = LocalPlayer:FindFirstChildOfClass("Backpack") or LocalPlayer:FindFirstChild("Backpack")
         if backpack then
@@ -837,76 +809,200 @@ do
         if held then fn(held) end
     end
 
-    -- ---------- UI ----------
-    local applyWeaponBtn = applyTab:Button({
-        Title = "apply weapon :",
-        Desc = "None",
-        Locked = false,
-        Callback = function() end,
-    })
-
-    applyTab:Toggle({
-        Title = "Weapon Mods",
-        Desc = "Apply the values below to all weapons (OFF restores the original values)",
-        Value = false,
-        Flag = "WeaponMods",
-        Callback = function(v)
-            enabled = v and true or false
-            if enabled then
-                notify("Weapon", "Weapon Mods ON")
-            else
-                eachTool(restoreTool)
-                notify("Weapon", "Weapon Mods OFF")
-            end
-        end,
-    })
-
-    for _, st in ipairs(STATS) do
-        applyTab:Slider({
-            Title = st.title,
-            Desc = st.desc,
-            Flag = "WM_" .. st.name,
-            Step = st.step,
-            Value = { Min = st.min, Max = st.max, Default = st.value },
-            Callback = function(v)
-                st.value = math.clamp(tonumber(v) or st.value, st.min, st.max)
-            end,
-        })
+    local function applyStatToTool(tool, name, value)
+        local holder, kind, real = findStat(tool, name)
+        if not holder then return end
+        local saved = originals[tool]
+        if not saved then saved = {} originals[tool] = saved end
+        if saved[name] == nil then saved[name] = readStat(holder, kind, real) end
+        writeStat(holder, kind, real, value)
     end
 
-    -- ปุ่มดูค่าปืนที่ถืออยู่ ไว้เช็กว่าเกมเก็บ stat ไว้ตรงไหน/ชื่อตรงไหม (ก๊อปลงคลิปบอร์ด)
-    applyTab:Button({
-        Title = "Weapon Info",
-        Desc = "Copy the stats of the weapon you are holding",
-        Callback = function()
-            local char = LocalPlayer.Character
-            local tool = char and char:FindFirstChildOfClass("Tool")
-            if not tool then return notify("Weapon", "ถือปืนก่อน") end
-            local lines = { "Tool: " .. tool.Name }
-            for _, c in ipairs(containers(tool)) do
-                for k, v in pairs(c:GetAttributes()) do
-                    lines[#lines + 1] = ("%s attr %s = %s"):format(c.Name, k, tostring(v))
-                end
-                for _, ch in ipairs(c:GetChildren()) do
-                    if ch:IsA("ValueBase") then
-                        lines[#lines + 1] = ("%s %s %s = %s"):format(c.Name, ch.ClassName, ch.Name, tostring(ch.Value))
-                    end
+    -- ใส่ค่า stat เดียวให้ปืนทุกกระบอกทันที และจำไว้ให้ลูปใส่ซ้ำ (ปืนใหม่/เกมรีเซ็ตค่า)
+    local function setStat(name, value)
+        active[name] = value
+        pcall(eachTool, function(tool) applyStatToTool(tool, name, value) end)
+    end
+
+    local function resetAll()
+        for tool, saved in pairs(originals) do
+            if tool.Parent then
+                for name, old in pairs(saved) do
+                    local holder, kind, real = findStat(tool, name)
+                    if holder then writeStat(holder, kind, real, old) end
                 end
             end
-            local text = table.concat(lines, "\n")
-            print(text)
-            if typeof(setclipboard) == "function" then pcall(setclipboard, text) end
-            notify("Weapon", "คัดลอกค่าปืนแล้ว")
-        end,
-    })
+        end
+        table.clear(originals)
+        table.clear(active)
+    end
+
+    -- ---------- UI ----------
+    if not tab then
+        -- รันเดี่ยวๆ (ไม่ได้วางในฮับ): โหลด WindUI และสร้างหน้าต่างของตัวเอง
+        local okL, lib = pcall(function()
+            return UI or loadstring(game:HttpGet("https://github.com/Footagesus/WindUI/releases/latest/download/main.lua"))()
+        end)
+        if not (okL and lib) then
+            warn("[Weapon] โหลด WindUI ไม่สำเร็จ: " .. tostring(lib))
+            return
+        end
+        UI = lib
+        local okW, win = pcall(function()
+            return lib:CreateWindow({
+                Title = "Weapon Mods",
+                Icon = "box",
+                Folder = "WeaponMods",
+                Size = UDim2.fromOffset(520, 420),
+                Theme = "Dark",
+                Resizable = true,
+                ToggleKey = Enum.KeyCode.RightShift,
+            })
+        end)
+        if not (okW and win) then
+            warn("[Weapon] สร้างหน้าต่างไม่สำเร็จ: " .. tostring(win))
+            return
+        end
+        tab = win:Tab({ Title = "apply gun :", Icon = "box" })
+    end
+
+    local function build(label, fn)
+        local ok, res = pcall(fn)
+        if not ok then warn(("[Weapon] สร้าง %s ไม่ได้: %s"):format(label, tostring(res))) return nil end
+        return res
+    end
+
+    -- WindUI เรียก Callback ตอนสร้างสไลด์ด้วยค่าเริ่มต้น: ข้ามช่วงนั้น จะได้ไม่ใส่ค่าเองโดยที่นายยังไม่ได้ขยับ
+    local ready = false
+
+    local applyWeaponBtn = build("ปุ่มชื่อปืน", function()
+        return tab:Button({ Title = "apply weapon :", Desc = "None", Locked = false, Callback = function() end })
+    end)
+
+    -- สไลด์ 1: Accuracy 0 - 1 (สไลด์ 0-100 แล้วหาร 100)
+    build("สไลด์ Accuracy", function()
+        return tab:Slider({
+            Title = "Accuracy",
+            Desc = "Set Accuracy for all weapons (0 - 1)",
+            Flag = "WM_accuracy",
+            Value = { Min = 0, Max = 100, Default = 100 },
+            Callback = function(v)
+                if not ready then return end
+                local n = tonumber(v)
+                if n then setStat("accuracy", math.clamp(n / 100, 0, 1)) end
+            end,
+        })
+    end)
+
+    -- สไลด์ 2: Base_DisplayRecoil 0 - 1
+    build("สไลด์ Display Recoil", function()
+        return tab:Slider({
+            Title = "Display Recoil",
+            Desc = "Set Base_DisplayRecoil for all weapons (0 - 1)",
+            Flag = "WM_Base_DisplayRecoil",
+            Value = { Min = 0, Max = 100, Default = 0 },
+            Callback = function(v)
+                if not ready then return end
+                local n = tonumber(v)
+                if n then setStat("Base_DisplayRecoil", math.clamp(n / 100, 0, 1)) end
+            end,
+        })
+    end)
+
+    -- สไลด์ 3: Recoil 0 - 1
+    build("สไลด์ Recoil", function()
+        return tab:Slider({
+            Title = "Recoil",
+            Desc = "Set Recoil for all weapons (0 - 1)",
+            Flag = "WM_Recoil",
+            Value = { Min = 0, Max = 100, Default = 0 },
+            Callback = function(v)
+                if not ready then return end
+                local n = tonumber(v)
+                if n then setStat("Recoil", math.clamp(n / 100, 0, 1)) end
+            end,
+        })
+    end)
+
+    -- สไลด์ 4: fire_rate 500 - 1500
+    build("สไลด์ Fire Rate", function()
+        return tab:Slider({
+            Title = "Fire Rate",
+            Desc = "Set Fire Rate for all weapons (500 - 1500)",
+            Flag = "WM_fire_rate",
+            Value = { Min = 500, Max = 1500, Default = 1000 },
+            Callback = function(v)
+                if not ready then return end
+                local n = tonumber(v)
+                if n then setStat("fire_rate", math.clamp(n, 500, 1500)) end
+            end,
+        })
+    end)
+
+    -- สไลด์ 5: XXSpreadMul 0 - 1
+    build("สไลด์ Spread Multiplier", function()
+        return tab:Slider({
+            Title = "Spread Multiplier",
+            Desc = "Set XXSpreadMul for all weapons (0 - 1)",
+            Flag = "WM_XXSpreadMul",
+            Value = { Min = 0, Max = 100, Default = 0 },
+            Callback = function(v)
+                if not ready then return end
+                local n = tonumber(v)
+                if n then setStat("XXSpreadMul", math.clamp(n / 100, 0, 1)) end
+            end,
+        })
+    end)
+
+    build("ปุ่ม Reset Weapons", function()
+        return tab:Button({
+            Title = "Reset Weapons",
+            Desc = "Restore all weapon stats to the original values",
+            Callback = function()
+                resetAll()
+                notify("Weapon", "คืนค่าปืนเดิมแล้ว (ขยับสไลด์เพื่อตั้งใหม่)")
+            end,
+        })
+    end)
+
+    -- ปุ่มดูค่าปืนที่ถืออยู่ ไว้เช็กว่าเกมเก็บ stat ไว้ตรงไหน/ชื่อตรงไหม (ก๊อปลงคลิปบอร์ด)
+    build("ปุ่ม Weapon Info", function()
+        return tab:Button({
+            Title = "Weapon Info",
+            Desc = "Copy the stats of the weapon you are holding",
+            Callback = function()
+                local char = LocalPlayer.Character
+                local tool = char and char:FindFirstChildOfClass("Tool")
+                if not tool then return notify("Weapon", "ถือปืนก่อน") end
+                local lines = { "Tool: " .. tool.Name }
+                for _, c in ipairs(containers(tool)) do
+                    for k, v in pairs(c:GetAttributes()) do
+                        lines[#lines + 1] = ("%s attr %s = %s"):format(c.Name, k, tostring(v))
+                    end
+                    for _, ch in ipairs(c:GetChildren()) do
+                        if ch:IsA("ValueBase") then
+                            lines[#lines + 1] = ("%s %s %s = %s"):format(c.Name, ch.ClassName, ch.Name, tostring(ch.Value))
+                        end
+                    end
+                end
+                local text = table.concat(lines, "\n")
+                print(text)
+                if typeof(setclipboard) == "function" then pcall(setclipboard, text) end
+                notify("Weapon", "คัดลอกค่าปืนแล้ว")
+            end,
+        })
+    end)
+
+    task.delay(1.5, function() ready = true end)
+    notify("Weapon", "โหลดระบบแต่งปืนแล้ว")
 
     -- ---------- ลูปหลัก ----------
-    -- ชื่อปืนที่ถืออยู่ + เขียนค่าซ้ำเฉพาะตอนเกมรีเซ็ต/สลับปืน (writeStat เขียนเมื่อค่าต่างเท่านั้น) กันพังด้วย pcall
+    -- ใส่ค่าซ้ำเฉพาะ stat ที่นายขยับสไลด์แล้ว (เขียนเมื่อค่าต่างเท่านั้น) + แสดงชื่อปืนที่ถืออยู่
     local acc, fails = 0, 0
     env.GunModConn = RunService.Heartbeat:Connect(function(dt)
         if not alive() then return end
         acc += dt
-        if acc < 0.2 then return end
+        if acc < 0.25 then return end
         acc = 0
 
         local ok, err = pcall(function()
@@ -915,7 +1011,11 @@ do
                 local tool = char and char:FindFirstChildOfClass("Tool")
                 applyWeaponBtn:SetDesc(tool and tool.Name or "None")
             end
-            if enabled then eachTool(applyTool) end
+            if next(active) ~= nil then
+                eachTool(function(tool)
+                    for name, value in pairs(active) do applyStatToTool(tool, name, value) end
+                end)
+            end
         end)
         if ok then
             fails = 0
@@ -923,8 +1023,8 @@ do
             fails += 1
             if fails == 1 then warn("[Weapon] error: " .. tostring(err)) end
             if fails >= 30 then
-                enabled = false
-                warn("[Weapon] พังซ้ำ 30 ครั้ง ปิด Weapon Mods")
+                table.clear(active)
+                warn("[Weapon] พังซ้ำ 30 ครั้ง หยุดใส่ค่าปืน")
             end
         end
     end)
