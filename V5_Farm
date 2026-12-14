@@ -237,8 +237,7 @@ infoTab:Button({
         HideLocalImpact = true,
         FillHits = false,
         HideLines = false,
-        MouseDot = true,
-        MouseDotRadius = 36,
+        FOVMode = "Mouse", -- "Mouse" = วง FOV ตามเมาส์ | "Center" = กลางจอ
     }
     local Excluded = {}
     local env = (typeof(getgenv) == "function" and getgenv()) or _G
@@ -422,14 +421,21 @@ infoTab:Button({
         local hit = workspace:Raycast(o, pos - o, rp)
         return not hit or hit.Instance:IsDescendantOf(excludeModel)
     end
+    local function aimCenter(cam) -- จุดศูนย์กลางของวง FOV (ใช้ทั้งเลือกเป้า วาดวง และเส้นชี้เป้า)
+        if CFG.FOVMode == "Mouse" then
+            local okM, m = pcall(function() return UIS:GetMouseLocation() end)
+            if okM and m then return m end
+        end
+        local vp = cam.ViewportSize
+        return Vector2.new(vp.X / 2, vp.Y / 2)
+    end
     local function pick()
         local cam = workspace.CurrentCamera
         if not cam then return nil end
         local filter = { cam }
         if LP.Character then filter[#filter + 1] = LP.Character end
         rp.FilterDescendantsInstances = filter
-        local vp = cam.ViewportSize
-        local c = Vector2.new(vp.X / 2, vp.Y / 2)
+        local c = aimCenter(cam)
         local myPos = LP.Character and LP.Character.PrimaryPart and LP.Character.PrimaryPart.Position
         local best, bestD = nil, math.huge
         for _, t in ipairs(targets) do
@@ -538,54 +544,31 @@ infoTab:Button({
     line.Visible = false
     line.Active = false
     line.Parent = gui
-    local HUE_SPEED = 0.015 -- รอบสี/วินาที (ช้ามาก ~ 67 วิ/รอบ)
+    local HUE_SPEED = 0.25 -- รอบสี/วินาที (0.25 = ครบรอบทุก ~4 วิ เห็นเป็นสีรุ้งชัด)
+    local LINE_THICK = 1 -- ความหนาเส้นชี้เป้า (เดิม 1.4)
+    local function rainbow()
+        return Color3.fromHSV((os.clock() * HUE_SPEED) % 1, 0.9, 1)
+    end
     local function setLine(a, b)
         local v = b - a
         local len = v.Magnitude
         if len < 1 then line.Visible = false return end
         line.Visible = true
-        line.Size = UDim2.fromOffset(math.ceil(len), 1.4)
+        line.Size = UDim2.fromOffset(math.ceil(len), LINE_THICK)
         line.Position = UDim2.fromOffset((a.X + b.X) / 2, (a.Y + b.Y) / 2)
         line.Rotation = math.deg(math.atan2(v.Y, v.X))
-        line.BackgroundColor3 = Color3.fromHSV((os.clock() * HUE_SPEED) % 1, 0.9, 1)
+        line.BackgroundColor3 = rainbow()
     end
     local function hideLine() line.Visible = false end
-    local mouseDot = Instance.new("Frame")
-    mouseDot.AnchorPoint = Vector2.new(0.5, 0.5)
-    mouseDot.Size = UDim2.fromOffset(6, 6)
-    mouseDot.BackgroundColor3 = Color3.new(1, 1, 1)
-    mouseDot.BorderSizePixel = 0
-    mouseDot.Visible = false
-    mouseDot.Active = false
-    mouseDot.Parent = gui
-    Instance.new("UICorner", mouseDot).CornerRadius = UDim.new(1, 0)
-    local mdStroke = Instance.new("UIStroke", mouseDot)
-    mdStroke.Color = Color3.new(0, 0, 0)
-    mdStroke.Thickness = 1
-    mdStroke.Transparency = 0.3
     local acc, warned = 0, false
     conns[#conns + 1] = RunService.RenderStepped:Connect(function(dt)
         if not alive() then return end
         ring.Visible = CFG.On and CFG.ShowFOV
         ring.Size = UDim2.fromOffset(CFG.FOV * 2, CFG.FOV * 2)
+        rs.Color = rainbow() -- วง FOV สีรุ้งตามเส้น
         local cam = workspace.CurrentCamera
-        if cam then
-            local vp = cam.ViewportSize
-            local center = Vector2.new(vp.X / 2, vp.Y / 2)
-            if CFG.MouseDot then
-                local okM, m = pcall(function() return UIS:GetMouseLocation() end)
-                if okM and m then
-                    local off = m - center
-                    if off.Magnitude > CFG.MouseDotRadius then off = off.Unit * CFG.MouseDotRadius end
-                    mouseDot.Visible = true
-                    mouseDot.Position = UDim2.fromOffset(center.X + off.X, center.Y + off.Y)
-                else
-                    mouseDot.Visible = false
-                end
-            else
-                mouseDot.Visible = false
-            end
-        end
+        local center = cam and aimCenter(cam)
+        if center then ring.Position = UDim2.fromOffset(center.X, center.Y) end
         if not CFG.On then
             hideLine()
             cache.target = nil
@@ -609,9 +592,8 @@ infoTab:Button({
             local spot = aimSpotOf(tgt) -- เส้นชี้เป้าจริง ไม่ตามค่านำหน้า
             local sp, on = cam:WorldToViewportPoint(spot)
             if on then
-                local vp = cam.ViewportSize
                 if CFG.HideLines then hideLine() else
-                    setLine(Vector2.new(vp.X / 2, vp.Y / 2), Vector2.new(sp.X, sp.Y))
+                    setLine(center, Vector2.new(sp.X, sp.Y))
                 end
                 return
             end
@@ -644,17 +626,24 @@ CombatTab:Space()
     })
     CombatTab:Toggle({
         Title = "Hide Lines",
-        Desc = "ซ่อนเส้นสีรุ้งที่ลากจากกลางจอไปหาเป้า",
+        Desc = "ซ่อนเส้นสีรุ้งที่ลากจากจุดศูนย์กลางวง FOV ไปหาเป้า",
         Flag = "AimHideLines",
         Value = CFG.HideLines,
         Callback = function(s) CFG.HideLines = s end,
     })
-    CombatTab:Toggle({
-        Title = "Mouse Dot",
-        Desc = "จุดอ้างอิงกลางจอที่ขยับตามเมาส์ (เครื่องหมายเฉยๆ)",
-        Flag = "AimMouseDot",
-        Value = CFG.MouseDot,
-        Callback = function(s) CFG.MouseDot = s end,
+    CombatTab:Dropdown({
+        Title = "FOV Mode",
+        Desc = "วง FOV อยู่ที่ไหน: ตามเมาส์ = วงและการเลือกเป้าขยับตามเมาส์ | กลางจอ = ตรึงไว้กลางจอ",
+        Values = { "ตามเมาส์", "กลางจอ" },
+        Multi = false,
+        AllowNone = false,
+        Flag = "AimFOVMode",
+        Value = "ตามเมาส์",
+        Callback = function(v)
+            local name = v
+            if type(v) == "table" then name = v.Title or v.Name or v[1] end
+            CFG.FOVMode = (name == "กลางจอ") and "Center" or "Mouse"
+        end,
     })
 CombatTab:Divider()
 CombatTab:Space()
@@ -1483,17 +1472,19 @@ do
     local CFG = {
         On = (UITab == nil), Name = true, Health = true, Distance = true, Highlight = true, Items = true,
         MaxDist = 2000,
-        NameSize = 10 / SHRINK,
-        DistSize = 10 / SHRINK,
+        NameSize = 9,
+        DistSize = 7,
         HpTextSize = 8,
-        BarW = 64,       -- แถบเลือดแนวนอน (กว้าง x สูง)
-        BarH = 5,
+        ItemNameSize = 7, -- ชื่อไอเทมใต้การ์ด
+        BarW = 72,       -- แถบเลือดแนวนอน (กว้าง x สูง)
+        BarH = 6,
+        Segments = 4,    -- แบ่งหลอดเลือดเป็นกี่ช่องเท่าๆ กัน (ขีดคั่น = Segments - 1 ขีด)
         HpDrain = 4,
         HpRise = 8,
         MaxItems = 3,
-        CardW = 16,      -- การ์ดไอเทม: สี่เหลี่ยมมุมมน พื้นหลังสีของไอเทมล้วน
-        CardH = 16,
-        CardGap = 3,
+        CardW = 22,      -- การ์ดไอเทม: สี่เหลี่ยมมุมมน พื้นหลังสีของไอเทมล้วน
+        CardH = 22,
+        ItemSlotW = 40,  -- ความกว้างต่อช่องไอเทม (การ์ด + ชื่อใต้การ์ด)
         CardCorner = 4,
         HiFillTr = 0.75, -- ไฮไลท์ปกติ: ขาว โปร่งใสมาก
         HiLockFillTr = 0.45, -- ไฮไลท์ตอนถูกล็อก: แดงอ่อน เข้มขึ้นหน่อยให้เห็นชัด
@@ -1516,7 +1507,8 @@ do
     hiFolder.Name = "EspHighlights"
     hiFolder.Parent = (okU and ui) or CoreGui
     local WHITE = Color3.new(1, 1, 1)
-    local LOCK_RED = Color3.fromRGB(255, 120, 130) -- แดงอ่อน
+    local LOCK_RED = Color3.fromRGB(255, 120, 130) -- แดงอ่อน (ไฮไลท์)
+    local NAME_RED = Color3.fromRGB(255, 45, 45)   -- ชื่อตอนถูกล็อก
     local RARITY_COLORS = {
         Common    = Color3.fromRGB(150, 150, 150),
         Uncommon  = Color3.fromRGB(60, 170, 80),
@@ -1608,7 +1600,7 @@ do
             local info = getWeaponInfo(tool)
             if not info or not info.ImageId or info.ImageId == "" then return end
             if ImageOK[info.ImageId] ~= true then return end
-            out[#out + 1] = { img = info.ImageId, color = RARITY_COLORS[info.Rarity] or UNKNOWN_BG }
+            out[#out + 1] = { img = info.ImageId, color = RARITY_COLORS[info.Rarity] or UNKNOWN_BG, name = tostring(info.Name or "") }
         end
         for _, c in ipairs(char:GetChildren()) do
             if #out >= CFG.MaxItems then break end
@@ -1666,8 +1658,12 @@ do
         img.ScaleType = Enum.ScaleType.Fit
         img.Image = ""
         img.Parent = card
-        return { card = card, img = img, lastImg = nil }
+        local nm = label(CFG.ItemNameSize) -- ชื่อไอเทมใต้การ์ด
+        nm.Size = UDim2.fromOffset(CFG.ItemSlotW, 12)
+        nm.TextTruncate = Enum.TextTruncate.AtEnd
+        return { card = card, img = img, lbl = nm, lastImg = nil }
     end
+
 -- ESP 2/2: วางต่อจาก 1/2 ทันที
     local function newObj(p)
         local hi = Instance.new("Highlight")
@@ -1682,26 +1678,36 @@ do
         }
         o.hpBack.BackgroundTransparency = 0.25
         o.hpFill.BackgroundTransparency = 0
-        o.hpText.Size = UDim2.fromOffset(40, 14)
-        o.hpText.AnchorPoint = Vector2.new(0, 0.5)
-        o.hpText.TextXAlignment = Enum.TextXAlignment.Left
+        o.hpText.Size = UDim2.fromOffset(110, 12)
         o.hpText.TextColor3 = Color3.fromRGB(220, 255, 225)
+        o.hpBack.ZIndex, o.hpFill.ZIndex = 1, 2
+        o.seg = {} -- ขีดแบ่งช่องในหลอดเลือด
+        for i = 1, math.max(CFG.Segments - 1, 0) do
+            local f = frame(Color3.fromRGB(20, 18, 26))
+            f.ZIndex = 3
+            o.seg[i] = f
+        end
         for i = 1, CFG.MaxItems do o.items[i] = itemCard() end
         return o
     end
     local function hide(o)
         o.name.Visible, o.dist.Visible, o.hpText.Visible = false, false, false
         o.hpBack.Visible, o.hpFill.Visible = false, false
+        for _, f in ipairs(o.seg) do f.Visible = false end
         o.hi.Enabled = false
         o.shown = nil
-        for _, it in ipairs(o.items) do it.card.Visible = false end
+        for _, it in ipairs(o.items) do it.card.Visible, it.lbl.Visible = false, false end
     end
     local function destroyObj(p)
         local o = objs[p]
         if not o then return end
         for _, k in ipairs({ "name", "dist", "hpText", "hpBack", "hpFill" }) do pcall(function() o[k]:Destroy() end) end
         pcall(function() o.hi:Destroy() end)
-        for _, it in ipairs(o.items) do pcall(function() it.card:Destroy() end) end
+        for _, f in ipairs(o.seg) do pcall(function() f:Destroy() end) end
+        for _, it in ipairs(o.items) do
+            pcall(function() it.card:Destroy() end)
+            pcall(function() it.lbl:Destroy() end)
+        end
         objs[p] = nil
     end
     local function update(dt)
@@ -1727,18 +1733,19 @@ do
                     if on and dist <= CFG.MaxDist then
                         local top = cam:WorldToViewportPoint(head.Position + Vector3.new(0, 1.2, 0))
                         local bot = cam:WorldToViewportPoint(root.Position - Vector3.new(0, 3.2, 0))
-                        local h = math.max(math.abs(bot.Y - top.Y), 12)
                         local cx = rsp.X
-                        local topY = top.Y
-                        o.name.Visible = CFG.Name
-                        local nameY = topY - 10
-                        if CFG.Name then
-                            o.name.Text = p.DisplayName
-                            o.name.Position = UDim2.fromOffset(cx, nameY)
+                        local isLocked = (lockedChar == char)
+                        -- กองข้อมูลเหนือหัว วางซ้อนขึ้นไปทางบน: ระยะ -> เลือด -> ชื่อ (ชื่ออยู่บนสุด)
+                        local y = top.Y - 4
+                        o.dist.Visible = CFG.Distance
+                        if CFG.Distance then
+                            o.dist.Text = math.floor(dist) .. " studs"
+                            o.dist.Position = UDim2.fromOffset(cx, y - 5)
+                            y = y - 11
                         end
                         local show = CFG.Health
                         o.hpBack.Visible, o.hpFill.Visible, o.hpText.Visible = show, show, show
-                        local barY = nameY + 9
+                        for _, f in ipairs(o.seg) do f.Visible = show end
                         if show then
                             local maxH = hum.MaxHealth
                             local target
@@ -1753,20 +1760,28 @@ do
                             o.shown = o.shown + (target - o.shown) * (1 - math.exp(-speed * step))
                             if math.abs(target - o.shown) < 0.002 then o.shown = target end
                             local ratio = o.shown
+                            local pct = math.floor(ratio * 100 + 0.5)
+                            o.hpText.Text = (pct >= 100 and "FULL " or "") .. "(" .. pct .. "/100)"
+                            o.hpText.Position = UDim2.fromOffset(cx, y - 5) -- ตัวเลขใต้หลอด
+                            y = y - 11
+                            local barY = y - CFG.BarH
                             local bx = cx - CFG.BarW / 2
                             o.hpBack.Position = UDim2.fromOffset(bx, barY)
                             o.hpBack.Size = UDim2.fromOffset(CFG.BarW, CFG.BarH)
                             o.hpFill.Position = UDim2.fromOffset(bx, barY)
                             o.hpFill.Size = UDim2.fromOffset(CFG.BarW * ratio, CFG.BarH)
                             o.hpFill.BackgroundColor3 = Color3.fromHSV(ratio * 0.33, 0.55, 1)
-                            o.hpText.Text = math.floor(ratio * 100 + 0.5) .. "%"
-                            o.hpText.Position = UDim2.fromOffset(bx + CFG.BarW + 4, barY + CFG.BarH / 2)
+                            for i, f in ipairs(o.seg) do
+                                f.Position = UDim2.fromOffset(bx + CFG.BarW * i / CFG.Segments - 0.5, barY)
+                                f.Size = UDim2.fromOffset(1, CFG.BarH)
+                            end
+                            y = barY - 3
                         end
-                        local distY = barY + (show and CFG.BarH + 8 or 0)
-                        o.dist.Visible = CFG.Distance
-                        if CFG.Distance then
-                            o.dist.Text = math.floor(dist) .. " studs"
-                            o.dist.Position = UDim2.fromOffset(cx, distY)
+                        o.name.Visible = CFG.Name
+                        if CFG.Name then
+                            o.name.Text = p.DisplayName
+                            o.name.TextColor3 = isLocked and NAME_RED or WHITE -- ล็อกอยู่ = ชื่อแดง
+                            o.name.Position = UDim2.fromOffset(cx, y - 6)
                         end
                         o.hi.Adornee = char
                         o.hi.Enabled = CFG.Highlight
@@ -1781,7 +1796,7 @@ do
                             local ok, items = pcall(getItems, char, p)
                             if not ok then items = {} end
                             local n = #items
-                            local itemsY = distY + (CFG.Distance and 16 or 10)
+                            local itemsY = bot.Y + CFG.CardH / 2 + 4 -- ใต้ตีน
                             for i = 1, CFG.MaxItems do
                                 local it, data = o.items[i], items[i]
                                 if data then
@@ -1790,16 +1805,18 @@ do
                                         it.lastImg = data.img
                                     end
                                     it.card.BackgroundColor3 = data.color -- พื้นหลัง = สีไอเทมล้วน
-                                    local totalW = n * CFG.CardW + (n - 1) * CFG.CardGap
-                                    local x = cx - totalW / 2 + CFG.CardW / 2 + (i - 1) * (CFG.CardW + CFG.CardGap)
+                                    local x = cx - n * CFG.ItemSlotW / 2 + CFG.ItemSlotW / 2 + (i - 1) * CFG.ItemSlotW
                                     it.card.Position = UDim2.fromOffset(x, itemsY)
                                     it.card.Visible = true
+                                    it.lbl.Text = data.name
+                                    it.lbl.Position = UDim2.fromOffset(x, itemsY + CFG.CardH / 2 + 7)
+                                    it.lbl.Visible = true
                                 else
-                                    it.card.Visible = false
+                                    it.card.Visible, it.lbl.Visible = false, false
                                 end
                             end
                         else
-                            for _, it in ipairs(o.items) do it.card.Visible = false end
+                            for _, it in ipairs(o.items) do it.card.Visible, it.lbl.Visible = false, false end
                         end
                     else
                         hide(o)
@@ -1847,14 +1864,14 @@ EspTab:Space()
         })
         EspTab:Toggle({
             Title = "ESP Health",
-            Desc = "แถบเลือดแนวนอนโทนอ่อน อยู่เกือบติดชื่อ พร้อมเปอร์เซ็นต์ ไหลลงนุ่มๆ ไม่กระชาก",
+            Desc = "หลอดเลือดแบ่งช่องใต้ชื่อ พร้อมตัวเลขเปอร์เซ็นต์ใต้หลอด ไหลลงนุ่มๆ ไม่กระชาก",
             Flag = "EspHealth",
             Value = CFG.Health,
             Callback = function(s) CFG.Health = s end,
         })
         EspTab:Toggle({
             Title = "ESP Distance",
-            Desc = "แสดงระยะห่างจากเราเป็น studs ไว้ใต้แถบเลือด",
+            Desc = "แสดงระยะห่างจากเราเป็น studs ไว้ใต้ตัวเลขเลือด เหนือหัว",
             Flag = "EspDistance",
             Value = CFG.Distance,
             Callback = function(s) CFG.Distance = s end,
@@ -1868,7 +1885,7 @@ EspTab:Space()
         })
         EspTab:Toggle({
             Title = "ESP Items",
-            Desc = "แสดงไอเทมหรืออาวุธที่ผู้เล่นมี (สูงสุด 3 ชิ้น) เป็นการ์ดสี่เหลี่ยมมุมมน พื้นหลังสีของไอเทมล้วน",
+            Desc = "แสดงไอเทมหรืออาวุธที่ผู้เล่นมี (สูงสุด 3 ชิ้น) ไว้ใต้ตีน พร้อมชื่อไอเทมใต้การ์ด",
             Flag = "EspItems",
             Value = CFG.Items,
             Callback = function(s) CFG.Items = s end,
@@ -1887,136 +1904,6 @@ EspTab:Space()
     end
 end
 
-
-do
-    local Players = game:GetService("Players")
-    local lp = Players.LocalPlayer
-
-    local CFG = {
-        FOLDER = "Vehicles",
-        OWNER_FIELD = "OwnerUserId",
-        SIT_FIRST = false,
-        LIFT = 3,
-        FRONT = 12,
-        SIT_WAIT = 1.5,
-    }
-
-    local busy = false
-
-    local function notify(text)
-        print("[BringCar] " .. text)
-        pcall(function() WindUI:Notify({ Title = "Bring Car", Content = text, Duration = 3 }) end)
-    end
-
-    local function folder()
-        return workspace:FindFirstChild(CFG.FOLDER)
-    end
-
-    local myId, myName = lp.UserId, lp.Name
-
-    local function matchesMe(v)
-        if v == lp or v == myId or v == myName then return true end
-        if type(v) == "string" and (v == tostring(myId) or v:lower() == myName:lower()) then return true end
-        return false
-    end
-
-    local function ownedByMe(model)
-        if CFG.OWNER_FIELD then
-            if matchesMe(model:GetAttribute(CFG.OWNER_FIELD)) then return true end
-            local c = model:FindFirstChild(CFG.OWNER_FIELD)
-            return c ~= nil and c:IsA("ValueBase") and matchesMe(c.Value)
-        end
-        for _, v in pairs(model:GetAttributes()) do
-            if matchesMe(v) then return true end
-        end
-        for _, c in ipairs(model:GetChildren()) do
-            if c:IsA("ValueBase") and matchesMe(c.Value) then return true end
-        end
-        return model.Name:lower():find(myName:lower(), 1, true) ~= nil
-    end
-
-    local function findMyCar()
-        local f = folder()
-        if not f then return nil, "ไม่เจอโฟลเดอร์ workspace." .. CFG.FOLDER end
-        for _, m in ipairs(f:GetChildren()) do
-            if m:IsA("Model") and ownedByMe(m) then return m end
-        end
-        return nil, "ไม่เจอรถของเรา (ต้องเรียกรถออกมาในแมพก่อน)"
-    end
-
-    local function findSeat(model)
-        return model:FindFirstChildWhichIsA("VehicleSeat", true) or model:FindFirstChildWhichIsA("Seat", true)
-    end
-
-    local function zeroVelocity(model)
-        for _, p in ipairs(model:GetDescendants()) do
-            if p:IsA("BasePart") then
-                p.AssemblyLinearVelocity = Vector3.zero
-                p.AssemblyAngularVelocity = Vector3.zero
-            end
-        end
-    end
-
-    local function sitIn(seat, hum, hrp)
-        hrp.CFrame = seat.CFrame * CFrame.new(0, 2.5, 0)
-        pcall(seat.Sit, seat, hum)
-        local t0 = os.clock()
-        while hum.SeatPart ~= seat and os.clock() - t0 < CFG.SIT_WAIT do task.wait(0.05) end
-        return hum.SeatPart == seat
-    end
-
-    local function bringCar(sitDriver)
-        if busy then return notify("กำลังดึงอยู่ รอแป๊บ") end
-        busy = true
-        local ok, err = pcall(function()
-            local ch = lp.Character
-            local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
-            local hum = ch and ch:FindFirstChildOfClass("Humanoid")
-            if not (hrp and hum and hum.Health > 0) then return notify("ไม่มีตัวละคร") end
-
-            local car, why = findMyCar()
-            if not car then return notify(why) end
-
-            local origin = hrp.CFrame
-            local seat = findSeat(car)
-
-            if CFG.SIT_FIRST and seat and not seat.Occupant then
-
-                sitIn(seat, hum, hrp)
-            end
-
-            zeroVelocity(car)
-            if seat and hum.SeatPart == seat then
-
-                local want = origin * CFrame.new(0, CFG.LIFT, 0)
-                car:PivotTo(want * seat.CFrame:ToObjectSpace(car:GetPivot()))
-            else
-                car:PivotTo(origin * CFrame.new(0, CFG.LIFT, -CFG.FRONT))
-            end
-            zeroVelocity(car)
-
-            if sitDriver then
-                if not seat then return notify("ไม่เจอเบาะคนขับ") end
-                if hum.SeatPart ~= seat then
-                    if seat.Occupant then return notify("มีคนนั่งที่คนขับอยู่แล้ว") end
-                    if not sitIn(seat, hum, hrp) then return notify("นั่งไม่ติด ลองกดอีกที") end
-                end
-                return notify("ดึงรถ " .. car.Name .. " แล้วนั่งคนขับแล้ว")
-            end
-            notify("ดึงรถ " .. car.Name .. " แล้ว")
-        end)
-        busy = false
-        if not ok then warn("[BringCar] error: " .. tostring(err)) end
-    end
-
-    _G.BringCar = function() bringCar(false) end
-    _G.BringCarSit = function() bringCar(true) end
-
-    if CarTab then
-        pcall(function() CarTab:Button({ Title = "🚗 Bring Car", Callback = function() bringCar(false) end }) end)
-        pcall(function() CarTab:Button({ Title = "🚗 Bring Car + Sit (นั่งคนขับ)", Callback = function() bringCar(true) end }) end)
-    end
-end
 
 do
     local Players = game:GetService("Players")
