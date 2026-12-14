@@ -1474,11 +1474,12 @@ do
         MaxDist = 2000,
         NameSize = 9,
         DistSize = 7,
-        HpTextSize = 8,
+        HpTextSize = 9,
         ItemNameSize = 7, -- ชื่อไอเทมใต้การ์ด
-        BarW = 72,       -- แถบเลือดแนวนอน (กว้าง x สูง)
-        BarH = 6,
-        Segments = 4,    -- แบ่งหลอดเลือดเป็นกี่ช่องเท่าๆ กัน (ขีดคั่น = Segments - 1 ขีด)
+        BarW = 84,       -- แถบเลือดแนวนอน (กว้าง x สูง) ไม่รวมขอบดำ 1px รอบนอก
+        BarH = 8,
+        Segments = 4,    -- แบ่งหลอดเป็นกี่ช่อง (แต่ละช่องเป็นก้อนแยก มีช่องว่างดำคั่น)
+        SegGap = 2,      -- ช่องว่างระหว่างช่อง (px)
         HpDrain = 4,
         HpRise = 8,
         MaxItems = 3,
@@ -1663,7 +1664,6 @@ do
         nm.TextTruncate = Enum.TextTruncate.AtEnd
         return { card = card, img = img, lbl = nm, lastImg = nil }
     end
-
 -- ESP 2/2: วางต่อจาก 1/2 ทันที
     local function newObj(p)
         local hi = Instance.new("Highlight")
@@ -1673,27 +1673,28 @@ do
         hi.Parent = hiFolder
         local o = {
             name = label(CFG.NameSize), dist = label(CFG.DistSize), hpText = label(CFG.HpTextSize),
-            hpBack = frame(Color3.fromRGB(40, 36, 46)), hpFill = frame(Color3.fromRGB(150, 255, 180)),
-            hi = hi, items = {},
+            hpBack = frame(Color3.new(0, 0, 0)), -- กรอบดำรอบหลอด (ขอบนอก + ช่องว่างระหว่างช่อง)
+            hi = hi, items = {}, segBack = {}, segFill = {},
         }
-        o.hpBack.BackgroundTransparency = 0.25
-        o.hpFill.BackgroundTransparency = 0
-        o.hpText.Size = UDim2.fromOffset(110, 12)
-        o.hpText.TextColor3 = Color3.fromRGB(220, 255, 225)
-        o.hpBack.ZIndex, o.hpFill.ZIndex = 1, 2
-        o.seg = {} -- ขีดแบ่งช่องในหลอดเลือด
-        for i = 1, math.max(CFG.Segments - 1, 0) do
-            local f = frame(Color3.fromRGB(20, 18, 26))
+        o.hpBack.ZIndex = 1
+        o.name.TextStrokeTransparency = 0
+        o.hpText.TextStrokeTransparency = 0
+        o.hpText.Size = UDim2.fromOffset(120, 12)
+        o.hpText.TextColor3 = Color3.fromRGB(190, 255, 200)
+        for i = 1, CFG.Segments do
+            local b = frame(Color3.fromRGB(28, 40, 30)) -- พื้นช่องที่ว่าง
+            b.ZIndex = 2
+            local f = frame(Color3.fromRGB(0, 255, 0)) -- เนื้อเลือด
             f.ZIndex = 3
-            o.seg[i] = f
+            o.segBack[i], o.segFill[i] = b, f
         end
         for i = 1, CFG.MaxItems do o.items[i] = itemCard() end
         return o
     end
     local function hide(o)
         o.name.Visible, o.dist.Visible, o.hpText.Visible = false, false, false
-        o.hpBack.Visible, o.hpFill.Visible = false, false
-        for _, f in ipairs(o.seg) do f.Visible = false end
+        o.hpBack.Visible = false
+        for i = 1, #o.segBack do o.segBack[i].Visible, o.segFill[i].Visible = false, false end
         o.hi.Enabled = false
         o.shown = nil
         for _, it in ipairs(o.items) do it.card.Visible, it.lbl.Visible = false, false end
@@ -1701,9 +1702,12 @@ do
     local function destroyObj(p)
         local o = objs[p]
         if not o then return end
-        for _, k in ipairs({ "name", "dist", "hpText", "hpBack", "hpFill" }) do pcall(function() o[k]:Destroy() end) end
+        for _, k in ipairs({ "name", "dist", "hpText", "hpBack" }) do pcall(function() o[k]:Destroy() end) end
         pcall(function() o.hi:Destroy() end)
-        for _, f in ipairs(o.seg) do pcall(function() f:Destroy() end) end
+        for i = 1, #o.segBack do
+            pcall(function() o.segBack[i]:Destroy() end)
+            pcall(function() o.segFill[i]:Destroy() end)
+        end
         for _, it in ipairs(o.items) do
             pcall(function() it.card:Destroy() end)
             pcall(function() it.lbl:Destroy() end)
@@ -1744,8 +1748,8 @@ do
                             y = y - 11
                         end
                         local show = CFG.Health
-                        o.hpBack.Visible, o.hpFill.Visible, o.hpText.Visible = show, show, show
-                        for _, f in ipairs(o.seg) do f.Visible = show end
+                        o.hpBack.Visible, o.hpText.Visible = show, show
+                        for i = 1, #o.segBack do o.segBack[i].Visible, o.segFill[i].Visible = show, show end
                         if show then
                             local maxH = hum.MaxHealth
                             local target
@@ -1762,20 +1766,28 @@ do
                             local ratio = o.shown
                             local pct = math.floor(ratio * 100 + 0.5)
                             o.hpText.Text = (pct >= 100 and "FULL " or "") .. "(" .. pct .. "/100)"
-                            o.hpText.Position = UDim2.fromOffset(cx, y - 5) -- ตัวเลขใต้หลอด
-                            y = y - 11
-                            local barY = y - CFG.BarH
-                            local bx = cx - CFG.BarW / 2
-                            o.hpBack.Position = UDim2.fromOffset(bx, barY)
-                            o.hpBack.Size = UDim2.fromOffset(CFG.BarW, CFG.BarH)
-                            o.hpFill.Position = UDim2.fromOffset(bx, barY)
-                            o.hpFill.Size = UDim2.fromOffset(CFG.BarW * ratio, CFG.BarH)
-                            o.hpFill.BackgroundColor3 = Color3.fromHSV(ratio * 0.33, 0.55, 1)
-                            for i, f in ipairs(o.seg) do
-                                f.Position = UDim2.fromOffset(bx + CFG.BarW * i / CFG.Segments - 0.5, barY)
-                                f.Size = UDim2.fromOffset(1, CFG.BarH)
+                            o.hpText.Position = UDim2.fromOffset(cx, y - 5) -- ตัวเลขติดใต้หลอด
+                            y = y - 10
+                            local n = CFG.Segments
+                            local outerH = CFG.BarH + 2
+                            local outerTop = y - outerH
+                            local x0 = cx - CFG.BarW / 2
+                            o.hpBack.Position = UDim2.fromOffset(x0 - 1, outerTop)
+                            o.hpBack.Size = UDim2.fromOffset(CFG.BarW + 2, outerH)
+                            local sw = (CFG.BarW - CFG.SegGap * (n - 1)) / n
+                            local col = Color3.fromHSV(ratio * 0.33, 1, 1) -- เต็ม = เขียวสด
+                            for i = 1, n do
+                                local sx = x0 + (i - 1) * (sw + CFG.SegGap)
+                                local fillW = sw * math.clamp(ratio * n - (i - 1), 0, 1)
+                                local b, f = o.segBack[i], o.segFill[i]
+                                b.Position = UDim2.fromOffset(sx, outerTop + 1)
+                                b.Size = UDim2.fromOffset(sw, CFG.BarH)
+                                f.Position = UDim2.fromOffset(sx, outerTop + 1)
+                                f.Size = UDim2.fromOffset(fillW, CFG.BarH)
+                                f.BackgroundColor3 = col
+                                f.Visible = fillW > 0.5
                             end
-                            y = barY - 3
+                            y = outerTop - 2
                         end
                         o.name.Visible = CFG.Name
                         if CFG.Name then
