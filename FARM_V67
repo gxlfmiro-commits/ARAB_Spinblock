@@ -1,15 +1,15 @@
--- DEKOI Hub Farm 1/2: วางก่อน แล้ววางส่วน 2/2 ต่อท้ายทันที (สคริปต์เดียวกัน)
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
-local TweenService = game:GetService("TweenService")
 local UIS = game:GetService("UserInputService")
 local RS = game:GetService("ReplicatedStorage")
+local CoreGui = game:GetService("CoreGui")
 local lp = Players.LocalPlayer
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.DekoiGen = (env.DekoiGen or 0) + 1
 local GEN = env.DekoiGen
 local function alive() return env.DekoiGen == GEN end
 if env.DekoiStop then pcall(env.DekoiStop) end
+if env.DekoiUnload then pcall(env.DekoiUnload) end
 for _, c in ipairs(env.DekoiConns or {}) do pcall(function() c:Disconnect() end) end
 local conns = {}
 env.DekoiConns = conns
@@ -19,129 +19,96 @@ local function bind(sig, fn)
     return c
 end
 local C = {
-    bg = Color3.fromRGB(20, 16, 32), card = Color3.fromRGB(33, 27, 52), card2 = Color3.fromRGB(46, 38, 72),
-    accent = Color3.fromRGB(184, 144, 255), accent2 = Color3.fromRGB(124, 92, 224),
-    text = Color3.fromRGB(242, 236, 255), sub = Color3.fromRGB(168, 158, 198),
+    accent = Color3.fromRGB(184, 144, 255), sub = Color3.fromRGB(168, 158, 198),
     good = Color3.fromRGB(126, 232, 174), bad = Color3.fromRGB(255, 122, 150), warn = Color3.fromRGB(255, 214, 120),
 }
-local function make(class, props, parent)
-    local o = Instance.new(class)
-    for k, v in pairs(props) do o[k] = v end
-    if parent then o.Parent = parent end
-    return o
-end
-local function corner(o, r) return make("UICorner", { CornerRadius = UDim.new(0, r) }, o) end
-local function stroke(o, color, th, tr)
-    return make("UIStroke", { Color = color, Thickness = th, Transparency = tr or 0, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, o)
-end
-local function tween(o, t, props, style, dir)
-    local tw = TweenService:Create(o, TweenInfo.new(t, style or Enum.EasingStyle.Quad, dir or Enum.EasingDirection.Out), props)
-    tw:Play()
-    return tw
-end
-local function label(parent, text, size, color, bold, xalign)
-    return make("TextLabel", {
-        BackgroundTransparency = 1, Text = text, TextSize = size, TextColor3 = color,
-        Font = bold and Enum.Font.GothamBold or Enum.Font.Gotham,
-        TextXAlignment = xalign or Enum.TextXAlignment.Left, RichText = true,
-    }, parent)
-end
-local UI = { jobLevel = nil, jobExact = false, onToggle = nil }
-local guiParent = (typeof(gethui) == "function" and gethui()) or game:GetService("CoreGui")
-local oldGui = guiParent:FindFirstChild("DekoiFarm")
-if oldGui then oldGui:Destroy() end
-local gui = make("ScreenGui", { Name = "DekoiFarm", ResetOnSpawn = false, IgnoreGuiInset = true, DisplayOrder = 999 }, guiParent)
-local WIN_W, WIN_H = 340, 330
-local win = make("CanvasGroup", {
-    Name = "Window", AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -14, 0, 14),
-    Size = UDim2.fromOffset(WIN_W, WIN_H), BackgroundTransparency = 1, BorderSizePixel = 0,
-    GroupTransparency = 1, Visible = false,
-}, gui)
-local winBg = make("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0 }, win)
-corner(winBg, 16)
-make("UIGradient", {
-    Color = ColorSequence.new(Color3.fromRGB(34, 26, 58), Color3.fromRGB(14, 11, 24)), Rotation = 90,
-}, winBg)
-stroke(winBg, C.accent2, 1.5, 0.3)
-local scaler = make("UIScale", { Scale = 0.8 }, win)
-local fab = make("TextButton", {
-    Name = "Fab", AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -14, 0, 14), Size = UDim2.fromOffset(46, 46),
-    BackgroundColor3 = C.accent2, Text = "D", TextColor3 = C.text, Font = Enum.Font.GothamBlack, TextSize = 22,
-    AutoButtonColor = false, Visible = false,
-}, gui)
-corner(fab, 23)
-stroke(fab, C.accent, 2, 0.15)
-local fabScale = make("UIScale", { Scale = 0 }, fab)
-local baseScale, isOpen = 1, false
-local function updateBase()
-    local cam = workspace.CurrentCamera
-    local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
-    baseScale = math.clamp(math.min(vp.Y / (WIN_H + 36), vp.X / (WIN_W + 28)), 0.6, 1)
-end
-updateBase()
-local function setOpen(open)
-    if isOpen == open then return end
-    isOpen = open
-    updateBase()
-    if open then
-        win.Visible = true
-        scaler.Scale = baseScale * 0.82
-        tween(win, 0.28, { GroupTransparency = 0 })
-        tween(scaler, 0.38, { Scale = baseScale }, Enum.EasingStyle.Back)
-        tween(fabScale, 0.15, { Scale = 0 })
-        task.delay(0.16, function() if isOpen then fab.Visible = false end end)
-    else
-        fab.Visible = true
-        fabScale.Scale = 0
-        tween(win, 0.2, { GroupTransparency = 1 })
-        tween(scaler, 0.22, { Scale = baseScale * 0.86 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
-        tween(fabScale, 0.34, { Scale = 1 }, Enum.EasingStyle.Back)
-        task.delay(0.22, function() if not isOpen then win.Visible = false end end)
-    end
-end
-local header = make("Frame", { Size = UDim2.new(1, 0, 0, 42), BackgroundTransparency = 1 }, win)
-local title = label(header, "DEKOI Hub  Farm", 18, Color3.new(1, 1, 1), true)
-title.Font = Enum.Font.GothamBlack
-title.Position = UDim2.fromOffset(14, 0)
-title.Size = UDim2.new(1, -60, 1, 0)
-local titleGrad = make("UIGradient", {
-    Color = ColorSequence.new({
-        ColorSequenceKeypoint.new(0, C.accent), ColorSequenceKeypoint.new(0.5, Color3.new(1, 1, 1)), ColorSequenceKeypoint.new(1, C.accent),
-    }),
-    Offset = Vector2.new(-0.6, 0),
-}, title)
-TweenService:Create(titleGrad, TweenInfo.new(2.6, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), { Offset = Vector2.new(0.6, 0) }):Play()
-local minBtn = make("TextButton", {
-    AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -12, 0.5, 0), Size = UDim2.fromOffset(28, 28),
-    BackgroundColor3 = C.card2, Text = "–", TextColor3 = C.text, Font = Enum.Font.GothamBold, TextSize = 20, AutoButtonColor = false,
-}, header)
-corner(minBtn, 9)
-local function card(y, h)
-    local f = make("Frame", { Position = UDim2.fromOffset(10, y), Size = UDim2.new(1, -20, 0, h), BackgroundColor3 = C.card, BorderSizePixel = 0 }, win)
-    corner(f, 12)
-    return f
-end
-local infoCard = card(44, 54)
-infoCard.Active = true
-local AV = 40
-local avatar = make("ImageLabel", {
-    Position = UDim2.fromOffset(10, 7), Size = UDim2.fromOffset(AV, AV), BackgroundColor3 = C.card2,
-    BorderSizePixel = 0, Image = "", ScaleType = Enum.ScaleType.Crop,
-}, infoCard)
-corner(avatar, AV / 2) -- วงกลม
-stroke(avatar, C.accent, 2, 0) -- ขอบสีม่วง
-task.spawn(function() -- รูปโปรไฟล์ในเกม (หน้าตัวละคร)
-    local okI, img = pcall(function()
-        return Players:GetUserThumbnailAsync(lp.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size100x100)
-    end)
-    if okI and img and alive() then avatar.Image = img end
+local okLib, MacLib = pcall(function()
+    return loadstring(game:HttpGet("https://github.com/biggaboy212/Maclib/releases/latest/download/maclib.txt"))()
 end)
-local nameLbl = label(infoCard, lp.DisplayName, 15, C.text, true)
-nameLbl.Position = UDim2.fromOffset(58, 7)
-nameLbl.Size = UDim2.new(1, -66, 0, 20)
-local lvLbl = label(infoCard, "", 12, C.sub, false)
-lvLbl.Position = UDim2.fromOffset(58, 29)
-lvLbl.Size = UDim2.new(1, -66, 0, 18)
+if not okLib or not MacLib then
+    warn("[DEKOI] โหลด MacLib ไม่สำเร็จ: " .. tostring(MacLib))
+    return
+end
+pcall(function() MacLib:SetFolder("DekoiHub") end)
+local Strings = {
+    ["ไทย"] = { Farm = "เปิดฟาร์มส่งของ", Hide = "ซ่อน UI", Language = "ภาษา", Status = "สถานะ: ", Stats = "สถิติ: ", Info = "ข้อมูล: ", Money = "เงิน: ", Server = "เซิร์ฟเวอร์: ", Lang = "เปลี่ยนภาษาเป็นไทยแล้ว" },
+    ["English"] = { Farm = "Auto Delivery Farm", Hide = "Hide UI", Language = "Language", Status = "Status: ", Stats = "Stats: ", Info = "Info: ", Money = "Money: ", Server = "Server: ", Lang = "Language set to English" },
+}
+local CurrentLanguage = "ไทย"
+local function T(key) return Strings[CurrentLanguage][key] end
+local Window = MacLib:Window({
+    Title = "DEKOI Hub", Subtitle = "Farm", Size = UDim2.fromOffset(560, 340), DragStyle = 2,
+    DisabledWindowControls = {}, ShowUserInfo = true, Keybind = Enum.KeyCode.RightControl, AcrylicBlur = false,
+})
+local MainGroup = Window:TabGroup()
+local SettingsGroup = Window:TabGroup()
+local MainTab = MainGroup:Tab({ Name = "Farm" })
+local SettingsTab = SettingsGroup:Tab({ Name = "Settings" })
+local FarmSection = MainTab:Section({ Side = "Left" })
+local InfoSection = MainTab:Section({ Side = "Right" })
+local SettingsLeft = SettingsTab:Section({ Side = "Left" })
+local E = {}
+local UI = { jobLevel = nil, jobExact = false, onToggle = nil }
+local syncing = false
+local lastStatus, lastStats, lastInfo, lastMoney, lastServer = "พร้อมทำงาน", "-", "-", "-", "-"
+E.Status = FarmSection:Label({ Text = T("Status") .. lastStatus })
+E.Stats = FarmSection:Label({ Text = T("Stats") .. lastStats })
+E.Info = InfoSection:Label({ Text = T("Info") .. lastInfo })
+E.Money = InfoSection:Label({ Text = T("Money") .. lastMoney })
+E.Server = InfoSection:Label({ Text = T("Server") .. lastServer })
+local function setLabel(el, text)
+    if el then pcall(function() el:UpdateName(text) end) end
+end
+function UI.setStatus(text)
+    lastStatus = tostring(text)
+    setLabel(E.Status, T("Status") .. lastStatus)
+end
+function UI.setRunning(on)
+    syncing = true
+    pcall(function() E.Farm:UpdateState(on) end)
+    syncing = false
+end
+function UI.setStats(trips, earned, round, rounds)
+    local e = tostring(math.floor(tonumber(earned) or 0)):reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^,", "")
+    lastStats = ("Round %d/%d | Trips %d | Earned $%s"):format(round, rounds, trips, e)
+    setLabel(E.Stats, T("Stats") .. lastStats)
+end
+local function notifyUI(text)
+    pcall(function() Window:Notify({ Title = "DEKOI Farm", Description = tostring(text):sub(1, 200), Lifetime = 3 }) end)
+end
+E.Farm = FarmSection:Toggle({
+    Name = T("Farm"), Default = false,
+    Callback = function(value)
+        if syncing then return end
+        if UI.onToggle then UI.onToggle(value) end
+    end,
+}, "FarmToggle")
+local function SetLanguage(name)
+    if not Strings[name] then return end
+    CurrentLanguage = name
+    setLabel(E.Farm, T("Farm"))
+    pcall(function() E.Farm:UpdateName(T("Farm")) end)
+    pcall(function() E.HideButton:UpdateName(T("Hide")) end)
+    pcall(function() E.LanguageDropdown:UpdateName(T("Language")) end)
+    setLabel(E.Status, T("Status") .. lastStatus)
+    setLabel(E.Stats, T("Stats") .. lastStats)
+    setLabel(E.Info, T("Info") .. lastInfo)
+    setLabel(E.Money, T("Money") .. lastMoney)
+    setLabel(E.Server, T("Server") .. lastServer)
+    notifyUI(T("Lang"))
+end
+local LangReady = false
+E.LanguageDropdown = SettingsLeft:Dropdown({
+    Name = T("Language"), Search = false, Multi = false, Required = true,
+    Options = { "ไทย", "English" }, Default = 1,
+    Callback = function(value) if LangReady then SetLanguage(value) end end,
+}, "LanguageDropdown")
+E.HideButton = SettingsLeft:Button({
+    Name = T("Hide"),
+    Callback = function() Window:SetState(false) end,
+})
+pcall(function() SettingsTab:InsertConfigSection("Right") end)
+MainTab:Select()
 local function charLevel()
     for _, k in ipairs({ "Level", "Lvl", "PlayerLevel", "XXLevel", "Rank" }) do
         local v = tonumber(lp:GetAttribute(k))
@@ -159,106 +126,12 @@ local function charLevel()
     end
     return nil
 end
-bind(infoCard.InputBegan, function(i)
-    if i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 then
-        local out = {}
-        for k, v in pairs(lp:GetAttributes()) do
-            if tonumber(v) then out[#out + 1] = k .. "=" .. tostring(v) end
-        end
-        table.sort(out)
-        local text = table.concat(out, ", ")
-        print("[DEKOI] " .. text)
-        if typeof(setclipboard) == "function" then pcall(setclipboard, text) end
-        tween(infoCard, 0.12, { BackgroundColor3 = C.card2 })
-        task.delay(0.15, function() tween(infoCard, 0.3, { BackgroundColor3 = C.card }) end)
-    end
-end)
-local srvCard = card(104, 30)
-local function chip(i)
-    local l = label(srvCard, "", 12, C.text, true, Enum.TextXAlignment.Center)
-    l.Position = UDim2.new((i - 1) / 3, 0, 0, 0)
-    l.Size = UDim2.new(1 / 3, 0, 1, 0)
-    return l
-end
-local srvLbl, plrLbl, pingLbl = chip(1), chip(2), chip(3)
-local JOBS = { { id = "delivery", name = "Delivery", emoji = "📬" } }
-local selectedJob = JOBS[1]
-local jobBtn = make("TextButton", {
-    Position = UDim2.fromOffset(10, 140), Size = UDim2.fromOffset(142, 36), BackgroundColor3 = C.card,
-    Text = "", AutoButtonColor = false, ZIndex = 3,
-}, win)
-corner(jobBtn, 12)
-stroke(jobBtn, C.accent2, 1, 0.5)
-local jobText = label(jobBtn, selectedJob.emoji .. "  " .. selectedJob.name, 14, C.text, true)
-jobText.Position = UDim2.fromOffset(12, 0)
-jobText.Size = UDim2.new(1, -36, 1, 0)
-jobText.ZIndex = 4
-local jobArrow = label(jobBtn, "▾", 16, C.accent, true, Enum.TextXAlignment.Center)
-jobArrow.AnchorPoint = Vector2.new(1, 0)
-jobArrow.Position = UDim2.new(1, -4, 0, 0)
-jobArrow.Size = UDim2.fromOffset(26, 36)
-jobArrow.ZIndex = 4
-local autoBadge = label(win, "⚡ Auto  ปรับงานตามเลเวล", 11, C.accent, false)
-autoBadge.Position = UDim2.fromOffset(14, 182)
-autoBadge.Size = UDim2.fromOffset(140, 16)
-local jobList = make("Frame", {
-    Position = UDim2.fromOffset(10, 180), Size = UDim2.fromOffset(142, 0), BackgroundColor3 = C.card2,
-    BorderSizePixel = 0, ClipsDescendants = true, Visible = false, ZIndex = 6,
-}, win)
-corner(jobList, 12)
-make("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder }, jobList)
-for _, j in ipairs(JOBS) do
-    local b = make("TextButton", {
-        Size = UDim2.new(1, 0, 0, 34), BackgroundTransparency = 1, AutoButtonColor = false, ZIndex = 7,
-        Text = ("%s  %s   ✓"):format(j.emoji, j.name), TextColor3 = C.text, Font = Enum.Font.GothamBold, TextSize = 13,
-    }, jobList)
-    bind(b.Activated, function() selectedJob = j end)
-end
-local listOpen = false
-local function setList(open)
-    listOpen = open
-    if open then
-        jobList.Visible = true
-        tween(jobList, 0.22, { Size = UDim2.fromOffset(142, #JOBS * 34) }, Enum.EasingStyle.Back)
-        tween(jobArrow, 0.2, { Rotation = 180 })
-    else
-        tween(jobArrow, 0.2, { Rotation = 0 })
-        local tw = tween(jobList, 0.16, { Size = UDim2.fromOffset(142, 0) })
-        tw.Completed:Connect(function() if not listOpen then jobList.Visible = false end end)
-    end
-end
-bind(jobBtn.Activated, function() setList(not listOpen) end)
-local stCard = card(140, 88)
-stCard.Position = UDim2.fromOffset(162, 140)
-stCard.Size = UDim2.fromOffset(WIN_W - 172, 88)
-local dot = make("Frame", {
-    Position = UDim2.fromOffset(10, 11), Size = UDim2.fromOffset(8, 8), BackgroundColor3 = C.sub, BorderSizePixel = 0,
-}, stCard)
-corner(dot, 4)
-local statusLbl = label(stCard, "พร้อมทำงาน", 12, C.text, true)
-statusLbl.Position = UDim2.fromOffset(24, 5)
-statusLbl.Size = UDim2.new(1, -30, 0, 34)
-statusLbl.TextWrapped = true
-statusLbl.TextYAlignment = Enum.TextYAlignment.Top
-local statsLbl = label(stCard, "", 12, C.sub, false)
-statsLbl.Position = UDim2.fromOffset(10, 42)
-statsLbl.Size = UDim2.new(1, -20, 0, 42)
-statsLbl.TextYAlignment = Enum.TextYAlignment.Top
-local pulse = TweenService:Create(dot, TweenInfo.new(0.7, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), { BackgroundTransparency = 0.7 })
-local moneyCard = card(234, 34)
-local function moneyChip(i)
-    local l = label(moneyCard, "", 13, C.text, true, Enum.TextXAlignment.Center)
-    l.Position = UDim2.new((i - 1) / 2, 0, 0, 0)
-    l.Size = UDim2.new(1 / 2, 0, 1, 0)
-    return l
-end
-local bankLbl, handLbl = moneyChip(1), moneyChip(2)
 local function commas(n)
     local t = tostring(math.floor(tonumber(n) or 0))
     local out = t:reverse():gsub("(%d%d%d)", "%1,"):reverse()
     return (out:gsub("^,", ""))
 end
-local function getBankMoney() -- ยอดใน ATM: หาแอตทริบิวต์ที่ชื่อมี bank ก่อน ไม่งั้นใช้ยอดตอนฝากล่าสุด
+local function getBankMoney()
     for k, v in pairs(lp:GetAttributes()) do
         if type(v) == "number" and tostring(k):lower():find("bank", 1, true) then return v end
     end
@@ -267,65 +140,83 @@ end
 local function getHandMoney()
     return tonumber(lp:GetAttribute("Money")) or tonumber(lp:GetAttribute("Cash")) or 0
 end
-local function isPress(i) return i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 end
-local startBtn = make("TextButton", {
-    Position = UDim2.fromOffset(10, 276), Size = UDim2.new(1, -20, 0, 44), BackgroundColor3 = Color3.new(1, 1, 1),
-    Text = "▶  START FARM", TextColor3 = Color3.new(1, 1, 1), Font = Enum.Font.GothamBlack, TextSize = 16, AutoButtonColor = false,
-}, win)
-corner(startBtn, 14)
-local startStroke = stroke(startBtn, C.accent, 2, 0.35)
-local GRAD_IDLE = ColorSequence.new(Color3.fromRGB(184, 144, 255), Color3.fromRGB(128, 96, 232))
-local GRAD_RUN = ColorSequence.new(Color3.fromRGB(236, 132, 190), Color3.fromRGB(176, 88, 160))
-local startGrad = make("UIGradient", { Color = GRAD_IDLE, Rotation = 90 }, startBtn)
-local btnScale = make("UIScale", { Scale = 1 }, startBtn)
-local isRunning = false
-bind(startBtn.InputBegan, function(i) if isPress(i) then tween(btnScale, 0.1, { Scale = 0.95 }) end end)
-bind(startBtn.InputEnded, function(i) if isPress(i) then tween(btnScale, 0.2, { Scale = 1 }, Enum.EasingStyle.Back) end end)
-bind(startBtn.Activated, function()
-    if UI.onToggle then UI.onToggle(not isRunning) end
-end)
-function UI.setStatus(text, color)
-    statusLbl.Text = text
-    statusLbl.TextColor3 = color or C.text
-end
-function UI.setRunning(on)
-    isRunning = on
-    startBtn.Text = on and "■  STOP FARM" or "▶  START FARM"
-    startGrad.Color = on and GRAD_RUN or GRAD_IDLE
-    btnScale.Scale = 1.07
-    tween(btnScale, 0.35, { Scale = 1 }, Enum.EasingStyle.Back)
-    tween(startStroke, 0.25, { Color = on and C.bad or C.accent })
-    tween(dot, 0.25, { BackgroundColor3 = on and C.good or C.sub })
-    if on then pulse:Play() else pulse:Cancel() dot.BackgroundTransparency = 0 end
-end
-function UI.setStats(trips, earned, round, rounds)
-    statsLbl.Text = ("Round <font color=\"rgb(184,144,255)\">%d/%d</font>  •  Trips <font color=\"rgb(184,144,255)\">%d</font>\nEarned <font color=\"rgb(126,232,174)\">$%s</font>\n🛡 Anti-AFK ON"):format(
-        round, rounds, trips, tostring(earned):reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^,", ""))
-end
-UI.setStats(0, 0, 0, 5)
-bind(minBtn.Activated, function() setOpen(false) end)
-bind(fab.Activated, function() setOpen(true) end)
 task.spawn(function()
     local jid = tostring(game.JobId)
     local srvText = jid ~= "" and jid:sub(1, 6) or "Studio"
     while alive() do
         pcall(function()
             local lv = charLevel()
-            local jl = UI.jobLevel and ((UI.jobExact and "" or "≥") .. tostring(UI.jobLevel)) or "--"
-            lvLbl.Text = ("Level <font color=\"rgb(184,144,255)\">%s</font>   •   Job Lv <font color=\"rgb(184,144,255)\">%s</font>"):format(lv and tostring(lv) or "--", jl)
-            nameLbl.Text = ("%s  <font color=\"rgb(168,158,198)\">@%s</font>"):format(lp.DisplayName, lp.Name)
+            local jl = UI.jobLevel and ((UI.jobExact and "" or ">=") .. tostring(UI.jobLevel)) or "--"
             local ping = math.floor(lp:GetNetworkPing() * 1000)
-            srvLbl.Text = "🌐 " .. srvText
-            plrLbl.Text = ("👥 %d/%d"):format(#Players:GetPlayers(), Players.MaxPlayers)
-            pingLbl.Text = "📶 " .. ping .. "ms"
-            pingLbl.TextColor3 = ping < 100 and C.good or (ping < 200 and C.warn or C.bad)
-            bankLbl.Text = ('🏦 <font color="rgb(0,255,255)">$%s</font>'):format(commas(getBankMoney()))
-            handLbl.Text = ('💵 <font color="rgb(0,255,0)">$%s</font>'):format(commas(getHandMoney()))
+            lastInfo = ("%s (@%s) | Lv %s | Job Lv %s"):format(lp.DisplayName, lp.Name, lv and tostring(lv) or "--", jl)
+            lastMoney = ("Bank $%s | Hand $%s"):format(commas(getBankMoney()), commas(getHandMoney()))
+            lastServer = ("%s | %d/%d | %dms"):format(srvText, #Players:GetPlayers(), Players.MaxPlayers, ping)
+            setLabel(E.Info, T("Info") .. lastInfo)
+            setLabel(E.Money, T("Money") .. lastMoney)
+            setLabel(E.Server, T("Server") .. lastServer)
         end)
-        task.wait(0.5)
+        task.wait(1)
     end
 end)
-setOpen(true)
+local function SafeParent()
+    local ok, ui = pcall(function() return gethui and gethui() end)
+    if ok and ui then return ui end
+    local okCore = pcall(function()
+        local probe = Instance.new("Folder")
+        probe.Parent = CoreGui
+        probe:Destroy()
+    end)
+    if okCore then return CoreGui end
+    return lp:WaitForChild("PlayerGui")
+end
+do
+    local old = SafeParent():FindFirstChild("DekoiFloat")
+    if old then old:Destroy() end
+end
+local FloatGui = Instance.new("ScreenGui")
+FloatGui.Name = "DekoiFloat"
+FloatGui.ResetOnSpawn = false
+FloatGui.IgnoreGuiInset = true
+FloatGui.DisplayOrder = 999
+FloatGui.Parent = SafeParent()
+local FloatButton = Instance.new("TextButton")
+FloatButton.Size = UDim2.fromOffset(40, 40)
+FloatButton.Position = UDim2.new(0.5, -20, 0, 10)
+FloatButton.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+FloatButton.BackgroundTransparency = 0.25
+FloatButton.Text = "UI"
+FloatButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+FloatButton.TextSize = 16
+FloatButton.Font = Enum.Font.GothamBold
+FloatButton.AutoButtonColor = true
+FloatButton.Parent = FloatGui
+Instance.new("UICorner", FloatButton).CornerRadius = UDim.new(1, 0)
+local FloatStroke = Instance.new("UIStroke", FloatButton)
+FloatStroke.Color = Color3.fromRGB(90, 90, 90)
+FloatStroke.Thickness = 1
+local Dragging, Moved, DragStart, StartPos = false, false, nil, nil
+local function isTouch(i) return i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 end
+bind(FloatButton.InputBegan, function(input)
+    if isTouch(input) then
+        Dragging, Moved = true, false
+        DragStart, StartPos = input.Position, FloatButton.Position
+    end
+end)
+bind(UIS.InputChanged, function(input)
+    if Dragging and (input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseMovement) then
+        local delta = input.Position - DragStart
+        if delta.Magnitude > 6 then Moved = true end
+        if Moved then
+            FloatButton.Position = UDim2.new(StartPos.X.Scale, StartPos.X.Offset + delta.X, StartPos.Y.Scale, StartPos.Y.Offset + delta.Y)
+        end
+    end
+end)
+bind(UIS.InputEnded, function(input)
+    if isTouch(input) then
+        if Dragging and not Moved then Window:SetState(not Window:GetState()) end
+        Dragging = false
+    end
+end)
 local XX = RS:WaitForChild("XXSpin", 10)
 local BA = XX and XX:FindFirstChild("BaysideJobAction")
 local BE = XX and XX:FindFirstChild("BaysideJobEvent")
@@ -335,22 +226,22 @@ local netMod = XX and XX:FindFirstChild("XXNet")
 local okNet, XXNet = pcall(function() return netMod and require(netMod) end)
 local FARM_READY = BA and BE and JE and okNet and XXNet
 local CFG = {
-    BEACON_POS = Vector3.new(1544.5, 255.5, -527.8), -- จุดรับงาน (บีคอน)
+    BEACON_POS = Vector3.new(1544.5, 255.5, -527.8),
     JOB_ATTR = "wacdonlas_delivery",
-    DEPOSIT_EVERY = 5,   -- ครบกี่รอบส่งของไปฝากเงินอัตโนมัติ
-    PROBE_EVERY = 3,     -- ทุกกี่รอบลองออเดอร์ที่ดีกว่า (ตรวจเลเวลใหม่)
-    FLY_SPEED = 120,     -- ความเร็วบินใต้ดิน (ล็อกตายตัว ไม่มีสไลด์)
-    ASCEND_SPEED = 70,   -- ความเร็วมุดลง/โผล่ขึ้น (studs/วิ) = VSPEED ของ FlyCar V5
-    SEAT_TRIES = 3,      -- ลองเก้าอี้ได้สูงสุดกี่ตัวต่อครั้ง (ค่าจาก V5)
-    SEAT_RESCAN = 30,    -- สแกนหาเก้าอี้ใหม่ทุกกี่วินาที
-    ANIM_WAIT = 1.0,     -- รอ SeatPart + อนิเมชั่นนั่งกี่วินาทีต่อครั้ง
-    REQUIRE_ANIM = true, -- ต้องเห็นอนิเมชั่นนั่งจริงถึงนับว่านั่งติด
-    SIT_SETTLE = 0.12,   -- พักหลังนั่งติดก่อนเริ่มบิน
-    UNDER_DEPTH = 25,    -- บินใต้พื้นที่ต่ำสุดตลอดเส้นทางกี่ studs
-    SAMPLE_STEP = 25,    -- ระยะห่างจุดสุ่มวัดความสูงพื้นตามเส้นทาง (studs)
-    MIN_Y_MARGIN = 30,   -- ห้ามบินต่ำกว่า FallenPartsDestroyHeight + ค่านี้ (กันตกเขตตาย)
-    DELIVER_DIST = 5,    -- ลงยืนห่างจุดส่งกี่ studs
-    ATM_DIST = 2.5,      -- ยืนห่างหน้าตู้กี่ studs
+    DEPOSIT_EVERY = 5,
+    PROBE_EVERY = 3,
+    FLY_SPEED = 120,
+    ASCEND_SPEED = 70,
+    SEAT_TRIES = 3,
+    SEAT_RESCAN = 30,
+    ANIM_WAIT = 1.0,
+    REQUIRE_ANIM = true,
+    SIT_SETTLE = 0.12,
+    UNDER_DEPTH = 25,
+    SAMPLE_STEP = 25,
+    MIN_Y_MARGIN = 30,
+    DELIVER_DIST = 5,
+    ATM_DIST = 2.5,
     DELIVER_WAIT = 6,
 }
 local ORDERS = {
@@ -363,16 +254,14 @@ local running, target, active, delivered, clearedAt, gain = false, nil, false, f
 local fails, stuck, trips, earned, rounds = 0, 0, 0, 0, 0
 local playerLevel, curOrder, needBeacon = nil, nil, false
 local function notify(text, d)
+    notifyUI(text)
     print("[DEKOI] " .. tostring(text))
-    pcall(function()
-        game:GetService("StarterGui"):SetCore("SendNotification", { Title = "DEKOI Farm", Text = tostring(text):sub(1, 200), Duration = d or 3 })
-    end)
 end
 local function status(text, color)
     UI.setStatus(text, color)
 end
 local function refreshStats() UI.setStats(trips, earned, rounds, CFG.DEPOSIT_EVERY) end
-local function readLevel() -- อ่านจากเมนู "Your Delivery level: N" (มีอยู่หลังเปิดเมนูรับงานครั้งแรก)
+local function readLevel()
     local pg = lp:FindFirstChildOfClass("PlayerGui")
     if not pg then return nil end
     for _, g in ipairs(pg:GetChildren()) do
@@ -395,11 +284,10 @@ local function setLevel(lv, exact)
         end
         playerLevel, UI.jobExact = lv, true
     elseif not playerLevel or lv > playerLevel then
-        playerLevel, UI.jobExact = lv, false -- รู้แค่ว่า "อย่างน้อย" เท่านี้ (รับออเดอร์ระดับนี้ได้)
+        playerLevel, UI.jobExact = lv, false
     end
     UI.jobLevel = playerLevel
 end
--- DEKOI Hub Farm 2/2: วางต่อจากส่วน 1/2 ทันที
 if FARM_READY then
     bind(BE.OnClientEvent, function(kind, a, b, c)
         if kind == "target" and a == "delivery" and typeof(b) == "Vector3" then
@@ -412,7 +300,7 @@ if FARM_READY then
         elseif kind == "orderMenu" then
             task.delay(0.3, function()
                 setLevel(readLevel(), true)
-                for _, g in ipairs(lp.PlayerGui:GetChildren()) do -- ปิดเมนูเลือกออเดอร์ของเกม (เราสั่งเองอัตโนมัติ)
+                for _, g in ipairs(lp.PlayerGui:GetChildren()) do
                     if g:IsA("ScreenGui") and g.Enabled then
                         for _, d in ipairs(g:GetDescendants()) do
                             if d:IsA("TextLabel") and d.Text == "Wacdonlas Orders" then g.Enabled = false break end
@@ -438,7 +326,6 @@ local function groundY(x, z)
     local hit = workspace:Raycast(Vector3.new(x, 3000, z), Vector3.new(0, -6000, 0), groundRP)
     return hit and hit.Position.Y or nil
 end
--- ความสูงเดินทางใต้ดิน: จุดต่ำสุดของพื้นตลอดเส้นทาง (รวมจุดเริ่ม/ปลายทาง) ลบด้วย UNDER_DEPTH
 local function undergroundY(from, to, ch)
     groundRP.FilterDescendantsInstances = { ch }
     local low = math.min(from.Y, to.Y)
@@ -587,7 +474,7 @@ local function dropSeat(seat)
     seatBad[seat] = os.clock() + 90
     if seat == lockedSeat then lockedSeat = nil end
 end
-local function restoreSeats() -- เรียกตอนหยุดฟาร์ม: คืนเก้าอี้ที่ดึงมาไปที่เดิม
+local function restoreSeats()
     local _, _, hum = chars()
     if hum and hum.SeatPart and moved[hum.SeatPart] then hum.Sit = false task.wait(0.2) end
     for seat, home in pairs(moved) do
@@ -596,33 +483,12 @@ local function restoreSeats() -- เรียกตอนหยุดฟาร�
         moved[seat] = nil
     end
 end
-local groundRP = RaycastParams.new()
-groundRP.FilterType = Enum.RaycastFilterType.Exclude
-groundRP.IgnoreWater = true
-pcall(function() groundRP.RespectCanCollide = true end)
-local function groundY(x, z)
-    local hit = workspace:Raycast(Vector3.new(x, 3000, z), Vector3.new(0, -6000, 0), groundRP)
-    return hit and hit.Position.Y or nil
-end
--- ความสูงเดินทางใต้ดิน: จุดต่ำสุดของพื้นตลอดเส้นทาง (รวมจุดเริ่ม/ปลายทาง) ลบด้วย UNDER_DEPTH
-local function undergroundY(from, to, ch)
-    groundRP.FilterDescendantsInstances = { ch }
-    local low = math.min(from.Y, to.Y)
-    local flat = Vector3.new(to.X - from.X, 0, to.Z - from.Z)
-    local steps = math.max(math.ceil(flat.Magnitude / CFG.SAMPLE_STEP), 1)
-    for i = 0, steps do
-        local y = groundY(from.X + flat.X * (i / steps), from.Z + flat.Z * (i / steps))
-        if y and y < low then low = y end
-    end
-    return math.max(low - CFG.UNDER_DEPTH, workspace.FallenPartsDestroyHeight + CFG.MIN_Y_MARGIN)
-end
 local function flyTo(dest)
     local goalCF = typeof(dest) == "CFrame" and dest or CFrame.new(dest)
     local goal = goalCF.Position
     local ch, hrp, hum = chars()
     if not ch then return false, "ไม่มีตัวละคร" end
     if hum.Sit then hum.Sit = false task.wait(0.12) end
-    -- 1) นั่งเก้าอี้ก่อนเริ่มบิน
     local seat
     for i, s in ipairs(candidates(hrp)) do
         if i > CFG.SEAT_TRIES then break end
@@ -645,10 +511,10 @@ local function flyTo(dest)
         if p:IsA("BasePart") then parts[#parts + 1] = p was[p] = p.CanCollide end
     end
     if seat then parts[#parts + 1] = seat end
-    local noclip = RunService.Stepped:Connect(function() -- Noclip ตลอดทาง
+    local noclip = RunService.Stepped:Connect(function()
         for _, p in ipairs(parts) do p.CanCollide = false end
     end)
-    local function place(cf) -- ย้ายตัว (ผ่านเก้าอี้ถ้านั่งอยู่)
+    local function place(cf)
         if seat then
             seat.CFrame = cf * off:Inverse()
             seat.AssemblyLinearVelocity = Vector3.zero
@@ -662,7 +528,6 @@ local function flyTo(dest)
     local ok, err = pcall(function()
         local pos = hrp.Position
         local cruise = undergroundY(pos, goal, ch)
-        -- มุดลง -> บินใต้ดินแนวราบ -> โผล่ขึ้นที่จุดหมาย
         local route = { Vector3.new(pos.X, cruise, pos.Z), Vector3.new(goal.X, cruise, goal.Z), goal }
         local face = hrp.CFrame.Rotation
         for i, wp in ipairs(route) do
@@ -683,7 +548,6 @@ local function flyTo(dest)
         end
         place(goalCF)
     end)
-    -- ลุกจากเก้าอี้ที่จุดหมาย (หรือถ้าโดนหยุด/พลาดกลางทาง)
     if seat then
         calm(seat, hrp, 3)
         hum.Sit = false
@@ -728,7 +592,6 @@ local function landing(pos, dist)
     local g = workspace:Raycast(pos + up, Vector3.new(0, -40, 0), rp)
     return (g and g.Position or pos) + Vector3.new(0, height, 0)
 end
-
 local function promptPos(p)
     local pp = p.Parent
     if pp and pp:IsA("Attachment") then return pp.WorldPosition end
@@ -825,7 +688,7 @@ local function scanATMs()
     end
     BANK.atms, BANK.scanned = list, os.clock()
 end
-local function atmStand(entry) -- จุดยืนหน้าตู้ (หันเข้าหาตู้)
+local function atmStand(entry)
     local part = entry.part
     if not (part and part.Parent) then return nil end
     local ch, hrp, hum = chars()
@@ -878,7 +741,7 @@ local function depositAll()
             local total, guard = amt, 0
             task.wait(0.4)
             local left = math.floor(cashNow())
-            while left >= 1 and guard < 30 do -- ฝากส่วนที่เหลือต่อจนหมด
+            while left >= 1 and guard < 30 do
                 guard += 1
                 local part = math.min(left, amt)
                 local o2, _, _, b2 = depositCall(part)
@@ -1022,9 +885,18 @@ end
 bind(lp.Idled, poke)
 task.spawn(function()
     while alive() do
-        task.wait(60 + math.random() * 15) -- กระตุ้นสำรองทุก ~1 นาที
+        task.wait(60 + math.random() * 15)
         if alive() then poke() end
     end
 end)
 if not FARM_READY then status("ไม่พบ remote งานส่งของ (แมพนี้ใช่ XXSpin?)", C.bad) end
 refreshStats()
+local function unload()
+    running = false
+    pcall(function() FloatGui:Destroy() end)
+end
+env.DekoiUnload = unload
+pcall(function() Window.onUnloaded(unload) end)
+pcall(function() MacLib:LoadAutoLoadConfig() end)
+task.wait(0.3)
+LangReady = true
