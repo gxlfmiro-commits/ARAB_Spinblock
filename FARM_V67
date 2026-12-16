@@ -30,71 +30,136 @@ if not okLib or not MacLib then
     return
 end
 pcall(function() MacLib:SetFolder("DekoiHub") end)
+local JOBS = {
+    { id = "delivery", th = "ส่งอาหาร", en = "Delivery" },
+}
+local selectedJob = JOBS[1]
+local Runners = {}
 local Strings = {
-    ["ไทย"] = { Farm = "เปิดฟาร์มส่งของ", Hide = "ซ่อน UI", Language = "ภาษา", Status = "สถานะ: ", Stats = "สถิติ: ", Info = "ข้อมูล: ", Money = "เงิน: ", Server = "เซิร์ฟเวอร์: ", Lang = "เปลี่ยนภาษาเป็นไทยแล้ว" },
-    ["English"] = { Farm = "Auto Delivery Farm", Hide = "Hide UI", Language = "Language", Status = "Status: ", Stats = "Stats: ", Info = "Info: ", Money = "Money: ", Server = "Server: ", Lang = "Language set to English" },
+    ["ไทย"] = {
+        FarmPrefix = "เปิด Auto Farm", SelectJob = "เลือกงาน", Hide = "ซ่อน UI", Language = "ภาษา",
+        Status = "สถานะ: ", JobTitle = "━ สถิติงาน: ", Delivered = "ส่งสำเร็จ: ", Failed = "พลาด: ",
+        Round = "รอบฝากเงิน: ", JobLv = "เลเวลงาน: ", Times = " ครั้ง",
+        IncomeTitle = "━ รายได้ ━", Earned = "รายได้รอบนี้: ", PerHour = "ต่อชั่วโมง: ",
+        Deposited = "ฝากไปแล้ว: ", Bank = "เงินธนาคาร: ", Hand = "เงินในมือ: ",
+        PlayerTitle = "━ ผู้เล่น ━", Player = "ตัวละคร: ", Level = "เลเวล: ", Server = "เซิร์ฟเวอร์: ",
+        Lang = "เปลี่ยนภาษาเป็นไทยแล้ว",
+    },
+    ["English"] = {
+        FarmPrefix = "Auto Farm", SelectJob = "Select Job", Hide = "Hide UI", Language = "Language",
+        Status = "Status: ", JobTitle = "━ Job stats: ", Delivered = "Completed: ", Failed = "Failed: ",
+        Round = "Deposit round: ", JobLv = "Job level: ", Times = " times",
+        IncomeTitle = "━ Income ━", Earned = "Earned this session: ", PerHour = "Per hour: ",
+        Deposited = "Deposited: ", Bank = "Bank: ", Hand = "On hand: ",
+        PlayerTitle = "━ Player ━", Player = "Character: ", Level = "Level: ", Server = "Server: ",
+        Lang = "Language set to English",
+    },
 }
 local CurrentLanguage = "ไทย"
 local function T(key) return Strings[CurrentLanguage][key] end
+local function jobName(j)
+    j = j or selectedJob
+    return CurrentLanguage == "ไทย" and j.th or j.en
+end
+local function jobLabel(j) return j.th .. " (" .. j.en .. ")" end
+local function farmName() return T("FarmPrefix") .. " " .. jobName() end
 local Window = MacLib:Window({
     Title = "DEKOI Hub", Subtitle = "Farm", Size = UDim2.fromOffset(560, 340), DragStyle = 2,
     DisabledWindowControls = {}, ShowUserInfo = true, Keybind = Enum.KeyCode.RightControl, AcrylicBlur = false,
 })
 local MainGroup = Window:TabGroup()
 local SettingsGroup = Window:TabGroup()
-local MainTab = MainGroup:Tab({ Name = "Farm" })
-local SettingsTab = SettingsGroup:Tab({ Name = "Settings" })
-local FarmSection = MainTab:Section({ Side = "Left" })
-local InfoSection = MainTab:Section({ Side = "Right" })
+local FarmTab = MainGroup:Tab({ Name = "ฟาร์ม" })
+local IncomeTab = MainGroup:Tab({ Name = "รายได้" })
+local SettingsTab = SettingsGroup:Tab({ Name = "ตั้งค่า" })
+local FarmSection = FarmTab:Section({ Side = "Left" })
+local JobSection = FarmTab:Section({ Side = "Right" })
+local IncomeSection = IncomeTab:Section({ Side = "Left" })
+local PlayerSection = IncomeTab:Section({ Side = "Right" })
 local SettingsLeft = SettingsTab:Section({ Side = "Left" })
 local E = {}
-local UI = { jobLevel = nil, jobExact = false, onToggle = nil }
+local UI = { jobLevel = nil, jobExact = false, onToggle = nil, isRunning = false }
 local syncing = false
-local lastStatus, lastStats, lastInfo, lastMoney, lastServer = "พร้อมทำงาน", "-", "-", "-", "-"
-E.Status = FarmSection:Label({ Text = T("Status") .. lastStatus })
-E.Stats = FarmSection:Label({ Text = T("Stats") .. lastStats })
-E.Info = InfoSection:Label({ Text = T("Info") .. lastInfo })
-E.Money = InfoSection:Label({ Text = T("Money") .. lastMoney })
-E.Server = InfoSection:Label({ Text = T("Server") .. lastServer })
-local function setLabel(el, text)
-    if el then pcall(function() el:UpdateName(text) end) end
+local V, Lbl = {}, {}
+local function mk(sec, id, key, init)
+    V[id] = init or "-"
+    Lbl[id] = { key = key, el = sec:Label({ Text = T(key) .. V[id] }) }
 end
-function UI.setStatus(text)
-    lastStatus = tostring(text)
-    setLabel(E.Status, T("Status") .. lastStatus)
+local function paint(id)
+    local l = Lbl[id]
+    if l then pcall(function() l.el:UpdateName(T(l.key) .. V[id]) end) end
 end
-function UI.setRunning(on)
-    syncing = true
-    pcall(function() E.Farm:UpdateState(on) end)
-    syncing = false
-end
-function UI.setStats(trips, earned, round, rounds)
-    local e = tostring(math.floor(tonumber(earned) or 0)):reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^,", "")
-    lastStats = ("Round %d/%d | Trips %d | Earned $%s"):format(round, rounds, trips, e)
-    setLabel(E.Stats, T("Stats") .. lastStats)
+local function setV(id, value)
+    value = tostring(value)
+    if V[id] == value then return end
+    V[id] = value
+    paint(id)
 end
 local function notifyUI(text)
     pcall(function() Window:Notify({ Title = "DEKOI Farm", Description = tostring(text):sub(1, 200), Lifetime = 3 }) end)
 end
+E.Job = FarmSection:Dropdown({
+    Name = T("SelectJob"), Search = false, Multi = false, Required = true,
+    Options = { jobLabel(JOBS[1]) }, Default = 1,
+    Callback = function(value)
+        for _, j in ipairs(JOBS) do
+            if jobLabel(j) == value then
+                if j ~= selectedJob then
+                    local r = Runners[selectedJob.id]
+                    if UI.isRunning and r then r.stop() end
+                    selectedJob = j
+                    pcall(function() E.Farm:UpdateName(farmName()) end)
+                    setV("JobTitle", jobName() .. " ━")
+                end
+                break
+            end
+        end
+    end,
+}, "JobDropdown")
 E.Farm = FarmSection:Toggle({
-    Name = T("Farm"), Default = false,
+    Name = farmName(), Default = false,
     Callback = function(value)
         if syncing then return end
         if UI.onToggle then UI.onToggle(value) end
     end,
 }, "FarmToggle")
+pcall(function() E.Farm.IgnoreConfig = true end)
+mk(FarmSection, "Status", "Status", "พร้อมทำงาน")
+mk(JobSection, "JobTitle", "JobTitle", jobName() .. " ━")
+mk(JobSection, "Delivered", "Delivered", "0" .. T("Times"))
+mk(JobSection, "Failed", "Failed", "0" .. T("Times"))
+mk(JobSection, "Round", "Round", "0/5")
+mk(JobSection, "JobLv", "JobLv", "--")
+mk(IncomeSection, "IncomeTitle", "IncomeTitle", "")
+mk(IncomeSection, "Earned", "Earned", "$0")
+mk(IncomeSection, "PerHour", "PerHour", "$0")
+mk(IncomeSection, "Deposited", "Deposited", "$0")
+mk(IncomeSection, "Bank", "Bank", "-")
+mk(IncomeSection, "Hand", "Hand", "-")
+mk(PlayerSection, "PlayerTitle", "PlayerTitle", "")
+mk(PlayerSection, "Player", "Player", "-")
+mk(PlayerSection, "Level", "Level", "--")
+mk(PlayerSection, "Server", "Server", "-")
+function UI.setStatus(text) setV("Status", text) end
+function UI.setRunning(on)
+    UI.isRunning = on
+    syncing = true
+    pcall(function() E.Farm:UpdateState(on) end)
+    syncing = false
+end
+function UI.setStats()
+    if UI.render then pcall(UI.render) end
+end
 local function SetLanguage(name)
     if not Strings[name] then return end
     CurrentLanguage = name
-    setLabel(E.Farm, T("Farm"))
-    pcall(function() E.Farm:UpdateName(T("Farm")) end)
+    for id in pairs(Lbl) do paint(id) end
+    pcall(function() E.Farm:UpdateName(farmName()) end)
+    pcall(function() E.Job:UpdateName(T("SelectJob")) end)
     pcall(function() E.HideButton:UpdateName(T("Hide")) end)
     pcall(function() E.LanguageDropdown:UpdateName(T("Language")) end)
-    setLabel(E.Status, T("Status") .. lastStatus)
-    setLabel(E.Stats, T("Stats") .. lastStats)
-    setLabel(E.Info, T("Info") .. lastInfo)
-    setLabel(E.Money, T("Money") .. lastMoney)
-    setLabel(E.Server, T("Server") .. lastServer)
+    setV("JobTitle", jobName() .. " ━")
+    if UI.render then pcall(UI.render) end
     notifyUI(T("Lang"))
 end
 local LangReady = false
@@ -108,7 +173,7 @@ E.HideButton = SettingsLeft:Button({
     Callback = function() Window:SetState(false) end,
 })
 pcall(function() SettingsTab:InsertConfigSection("Right") end)
-MainTab:Select()
+FarmTab:Select()
 local function charLevel()
     for _, k in ipairs({ "Level", "Lvl", "PlayerLevel", "XXLevel", "Rank" }) do
         local v = tonumber(lp:GetAttribute(k))
@@ -140,24 +205,6 @@ end
 local function getHandMoney()
     return tonumber(lp:GetAttribute("Money")) or tonumber(lp:GetAttribute("Cash")) or 0
 end
-task.spawn(function()
-    local jid = tostring(game.JobId)
-    local srvText = jid ~= "" and jid:sub(1, 6) or "Studio"
-    while alive() do
-        pcall(function()
-            local lv = charLevel()
-            local jl = UI.jobLevel and ((UI.jobExact and "" or ">=") .. tostring(UI.jobLevel)) or "--"
-            local ping = math.floor(lp:GetNetworkPing() * 1000)
-            lastInfo = ("%s (@%s) | Lv %s | Job Lv %s"):format(lp.DisplayName, lp.Name, lv and tostring(lv) or "--", jl)
-            lastMoney = ("Bank $%s | Hand $%s"):format(commas(getBankMoney()), commas(getHandMoney()))
-            lastServer = ("%s | %d/%d | %dms"):format(srvText, #Players:GetPlayers(), Players.MaxPlayers, ping)
-            setLabel(E.Info, T("Info") .. lastInfo)
-            setLabel(E.Money, T("Money") .. lastMoney)
-            setLabel(E.Server, T("Server") .. lastServer)
-        end)
-        task.wait(1)
-    end
-end)
 local function SafeParent()
     local ok, ui = pcall(function() return gethui and gethui() end)
     if ok and ui then return ui end
@@ -252,6 +299,7 @@ local ORDERS = {
 }
 local running, target, active, delivered, clearedAt, gain = false, nil, false, false, nil, 0
 local fails, stuck, trips, earned, rounds = 0, 0, 0, 0, 0
+local failTotal, runAccum, runStart = 0, 0, nil
 local playerLevel, curOrder, needBeacon = nil, nil, false
 local function notify(text, d)
     notifyUI(text)
@@ -483,6 +531,7 @@ local function restoreSeats()
         moved[seat] = nil
     end
 end
+
 local function flyTo(dest)
     local goalCF = typeof(dest) == "CFrame" and dest or CFrame.new(dest)
     local goal = goalCF.Position
@@ -669,6 +718,7 @@ local function goBeacon()
 end
 local function failed(msg)
     fails += 1
+    failTotal += 1
     status("⚠ " .. msg, C.warn)
     if fails % 5 == 1 then warn("[DEKOI] " .. msg .. " (พลาดติดกัน " .. fails .. ")") end
     task.wait(math.min(0.5 * fails, 5))
@@ -850,6 +900,7 @@ local function startFarm()
     if running then return end
     if not FARM_READY then status("ไม่พบ remote งานส่งของ (แมพนี้ใช่ XXSpin?)", C.bad) return end
     running, fails, stuck = true, 0, 0
+    runStart = os.clock()
     UI.setRunning(true)
     status("เริ่มทำงาน...", C.good)
     task.spawn(function()
@@ -864,6 +915,7 @@ local function startFarm()
 end
 local function stopFarm()
     running = false
+    if runStart then runAccum += os.clock() - runStart runStart = nil end
     UI.setRunning(false)
     status("หยุดแล้ว", C.sub)
     task.spawn(function()
@@ -872,7 +924,12 @@ local function stopFarm()
         if not running then pcall(restoreSeats) end
     end)
 end
-UI.onToggle = function(want) if want then startFarm() else stopFarm() end end
+Runners.delivery = { start = startFarm, stop = stopFarm }
+UI.onToggle = function(want)
+    local r = Runners[selectedJob.id]
+    if not r then return end
+    if want then r.start() else r.stop() end
+end
 env.DekoiStop = function() running = false end
 _G.DekoiFarm = { start = startFarm, stop = stopFarm }
 local VirtualUser = game:GetService("VirtualUser")
@@ -891,6 +948,32 @@ task.spawn(function()
 end)
 if not FARM_READY then status("ไม่พบ remote งานส่งของ (แมพนี้ใช่ XXSpin?)", C.bad) end
 refreshStats()
+local srvText = (tostring(game.JobId) ~= "" and tostring(game.JobId):sub(1, 6)) or "Studio"
+function UI.render()
+    local lv = charLevel()
+    local jl = UI.jobLevel and ((UI.jobExact and "" or ">=") .. tostring(UI.jobLevel)) or "--"
+    local secs = runAccum + (runStart and (os.clock() - runStart) or 0)
+    local perHour = secs > 5 and earned / (secs / 3600) or 0
+    local ping = math.floor(lp:GetNetworkPing() * 1000)
+    setV("Delivered", tostring(trips) .. T("Times"))
+    setV("Failed", tostring(failTotal) .. T("Times"))
+    setV("Round", ("%d/%d"):format(rounds, CFG.DEPOSIT_EVERY))
+    setV("JobLv", jl)
+    setV("Earned", "$" .. commas(earned))
+    setV("PerHour", "$" .. commas(perHour))
+    setV("Deposited", "$" .. commas(BANK.total))
+    setV("Bank", "$" .. commas(getBankMoney()))
+    setV("Hand", "$" .. commas(getHandMoney()))
+    setV("Player", ("%s (@%s)"):format(lp.DisplayName, lp.Name))
+    setV("Level", lv and tostring(lv) or "--")
+    setV("Server", ("%s | %d/%d | %dms"):format(srvText, #Players:GetPlayers(), Players.MaxPlayers, ping))
+end
+task.spawn(function()
+    while alive() do
+        pcall(UI.render)
+        task.wait(1)
+    end
+end)
 local function unload()
     running = false
     pcall(function() FloatGui:Destroy() end)
