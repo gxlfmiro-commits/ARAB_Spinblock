@@ -56,7 +56,7 @@ local Window = WindUI:CreateWindow({
         
         URL = "@gxlfmhenmht",
         
-        SaveKey = false, -- automatically save and load the key.
+        SaveKey = true, -- automatically save and load the key.
         
         -- ↓ Optional. You can remove it.
         -- API = {} ← Services. Read about it below ↓
