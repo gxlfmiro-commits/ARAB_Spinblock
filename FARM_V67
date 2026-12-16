@@ -37,19 +37,19 @@ local selectedJob = JOBS[1]
 local Runners = {}
 local Strings = {
     ["ไทย"] = {
-        FarmPrefix = "เปิด Auto Farm", SelectJob = "เลือกงาน", Hide = "ซ่อน UI", Language = "ภาษา",
-        Status = "สถานะ: ", JobTitle = "━ สถิติงาน: ", Delivered = "ส่งสำเร็จ: ", Failed = "พลาด: ",
-        Round = "รอบฝากเงิน: ", JobLv = "เลเวลงาน: ", Times = " ครั้ง",
-        IncomeTitle = "━ รายได้ ━", Earned = "รายได้รอบนี้: ", PerHour = "ต่อชั่วโมง: ",
+        FarmPrefix = "Auto Farm", SelectJob = "เลือกงาน", Hide = "ซ่อน UI", Language = "ภาษา",
+        Status = "สถานะ: ", JobTitle = "━ สถิติงาน: ", Delivered = "ส่งแล้ว: ", Failed = "พลาด: ",
+        Round = "รอบฝากเงิน: ", JobLv = "เลเวลงาน: ", Times = " รอบ",
+        IncomeTitle = "━ รายได้ ━", Earned = "รวมเป็นเงิน: ", PerHour = "ต่อชั่วโมง: ",
         Deposited = "ฝากไปแล้ว: ", Bank = "เงินธนาคาร: ", Hand = "เงินในมือ: ",
         PlayerTitle = "━ ผู้เล่น ━", Player = "ตัวละคร: ", Level = "เลเวล: ", Server = "เซิร์ฟเวอร์: ",
         Lang = "เปลี่ยนภาษาเป็นไทยแล้ว",
     },
     ["English"] = {
         FarmPrefix = "Auto Farm", SelectJob = "Select Job", Hide = "Hide UI", Language = "Language",
-        Status = "Status: ", JobTitle = "━ Job stats: ", Delivered = "Completed: ", Failed = "Failed: ",
-        Round = "Deposit round: ", JobLv = "Job level: ", Times = " times",
-        IncomeTitle = "━ Income ━", Earned = "Earned this session: ", PerHour = "Per hour: ",
+        Status = "Status: ", JobTitle = "━ Job stats: ", Delivered = "Delivered: ", Failed = "Failed: ",
+        Round = "Deposit round: ", JobLv = "Job level: ", Times = " rounds",
+        IncomeTitle = "━ Income ━", Earned = "Total earned: ", PerHour = "Per hour: ",
         Deposited = "Deposited: ", Bank = "Bank: ", Hand = "On hand: ",
         PlayerTitle = "━ Player ━", Player = "Character: ", Level = "Level: ", Server = "Server: ",
         Lang = "Language set to English",
@@ -70,12 +70,8 @@ local Window = MacLib:Window({
 local MainGroup = Window:TabGroup()
 local SettingsGroup = Window:TabGroup()
 local FarmTab = MainGroup:Tab({ Name = "ฟาร์ม" })
-local IncomeTab = MainGroup:Tab({ Name = "รายได้" })
 local SettingsTab = SettingsGroup:Tab({ Name = "ตั้งค่า" })
 local FarmSection = FarmTab:Section({ Side = "Left" })
-local JobSection = FarmTab:Section({ Side = "Right" })
-local IncomeSection = IncomeTab:Section({ Side = "Left" })
-local PlayerSection = IncomeTab:Section({ Side = "Right" })
 local SettingsLeft = SettingsTab:Section({ Side = "Left" })
 local E = {}
 local UI = { jobLevel = nil, jobExact = false, onToggle = nil, isRunning = false }
@@ -109,7 +105,6 @@ E.Job = FarmSection:Dropdown({
                     if UI.isRunning and r then r.stop() end
                     selectedJob = j
                     pcall(function() E.Farm:UpdateName(farmName()) end)
-                    setV("JobTitle", jobName() .. " ━")
                 end
                 break
             end
@@ -125,21 +120,8 @@ E.Farm = FarmSection:Toggle({
 }, "FarmToggle")
 pcall(function() E.Farm.IgnoreConfig = true end)
 mk(FarmSection, "Status", "Status", "พร้อมทำงาน")
-mk(JobSection, "JobTitle", "JobTitle", jobName() .. " ━")
-mk(JobSection, "Delivered", "Delivered", "0" .. T("Times"))
-mk(JobSection, "Failed", "Failed", "0" .. T("Times"))
-mk(JobSection, "Round", "Round", "0/5")
-mk(JobSection, "JobLv", "JobLv", "--")
-mk(IncomeSection, "IncomeTitle", "IncomeTitle", "")
-mk(IncomeSection, "Earned", "Earned", "$0")
-mk(IncomeSection, "PerHour", "PerHour", "$0")
-mk(IncomeSection, "Deposited", "Deposited", "$0")
-mk(IncomeSection, "Bank", "Bank", "-")
-mk(IncomeSection, "Hand", "Hand", "-")
-mk(PlayerSection, "PlayerTitle", "PlayerTitle", "")
-mk(PlayerSection, "Player", "Player", "-")
-mk(PlayerSection, "Level", "Level", "--")
-mk(PlayerSection, "Server", "Server", "-")
+mk(FarmSection, "Delivered", "Delivered", "0" .. T("Times"))
+mk(FarmSection, "Earned", "Earned", "$0")
 function UI.setStatus(text) setV("Status", text) end
 function UI.setRunning(on)
     UI.isRunning = on
@@ -158,7 +140,6 @@ local function SetLanguage(name)
     pcall(function() E.Job:UpdateName(T("SelectJob")) end)
     pcall(function() E.HideButton:UpdateName(T("Hide")) end)
     pcall(function() E.LanguageDropdown:UpdateName(T("Language")) end)
-    setV("JobTitle", jobName() .. " ━")
     if UI.render then pcall(UI.render) end
     notifyUI(T("Lang"))
 end
@@ -174,36 +155,10 @@ E.HideButton = SettingsLeft:Button({
 })
 pcall(function() SettingsTab:InsertConfigSection("Right") end)
 FarmTab:Select()
-local function charLevel()
-    for _, k in ipairs({ "Level", "Lvl", "PlayerLevel", "XXLevel", "Rank" }) do
-        local v = tonumber(lp:GetAttribute(k))
-        if v then return v end
-    end
-    local ls = lp:FindFirstChild("leaderstats")
-    if ls then
-        for _, c in ipairs(ls:GetChildren()) do
-            if c:IsA("ValueBase") and tostring(c.Name):lower():find("level", 1, true) and tonumber(c.Value) then return tonumber(c.Value) end
-        end
-    end
-    for k, v in pairs(lp:GetAttributes()) do
-        local n = tostring(k):lower()
-        if tonumber(v) and n:find("level", 1, true) and not n:find("deliver", 1, true) and not n:find("job", 1, true) then return tonumber(v) end
-    end
-    return nil
-end
 local function commas(n)
     local t = tostring(math.floor(tonumber(n) or 0))
     local out = t:reverse():gsub("(%d%d%d)", "%1,"):reverse()
     return (out:gsub("^,", ""))
-end
-local function getBankMoney()
-    for k, v in pairs(lp:GetAttributes()) do
-        if type(v) == "number" and tostring(k):lower():find("bank", 1, true) then return v end
-    end
-    return tonumber(_G.XXBankBalance) or 0
-end
-local function getHandMoney()
-    return tonumber(lp:GetAttribute("Money")) or tonumber(lp:GetAttribute("Cash")) or 0
 end
 local function SafeParent()
     local ok, ui = pcall(function() return gethui and gethui() end)
@@ -948,25 +903,9 @@ task.spawn(function()
 end)
 if not FARM_READY then status("ไม่พบ remote งานส่งของ (แมพนี้ใช่ XXSpin?)", C.bad) end
 refreshStats()
-local srvText = (tostring(game.JobId) ~= "" and tostring(game.JobId):sub(1, 6)) or "Studio"
 function UI.render()
-    local lv = charLevel()
-    local jl = UI.jobLevel and ((UI.jobExact and "" or ">=") .. tostring(UI.jobLevel)) or "--"
-    local secs = runAccum + (runStart and (os.clock() - runStart) or 0)
-    local perHour = secs > 5 and earned / (secs / 3600) or 0
-    local ping = math.floor(lp:GetNetworkPing() * 1000)
     setV("Delivered", tostring(trips) .. T("Times"))
-    setV("Failed", tostring(failTotal) .. T("Times"))
-    setV("Round", ("%d/%d"):format(rounds, CFG.DEPOSIT_EVERY))
-    setV("JobLv", jl)
     setV("Earned", "$" .. commas(earned))
-    setV("PerHour", "$" .. commas(perHour))
-    setV("Deposited", "$" .. commas(BANK.total))
-    setV("Bank", "$" .. commas(getBankMoney()))
-    setV("Hand", "$" .. commas(getHandMoney()))
-    setV("Player", ("%s (@%s)"):format(lp.DisplayName, lp.Name))
-    setV("Level", lv and tostring(lv) or "--")
-    setV("Server", ("%s | %d/%d | %dms"):format(srvText, #Players:GetPlayers(), Players.MaxPlayers, ping))
 end
 task.spawn(function()
     while alive() do
