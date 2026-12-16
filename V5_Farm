@@ -1951,6 +1951,147 @@ EspTab:Space()
     end
 end
 
+do
+    local Players = game:GetService("Players")
+    local lp = Players.LocalPlayer
+
+    local CFG = {
+        FOLDER = "Vehicles",
+        OWNER_FIELD = "OwnerUserId",
+        SIT_FIRST = false,
+        LIFT = 3,
+        FRONT = 12,
+        SIT_WAIT = 1.5,
+    }
+
+    local busy = false
+
+    local function notify(text)
+        print("[BringCar] " .. text)
+        pcall(function() WindUI:Notify({ Title = "Bring Car", Content = text, Duration = 3 }) end)
+    end
+
+    local function folder()
+        return workspace:FindFirstChild(CFG.FOLDER)
+    end
+
+    local myId, myName = lp.UserId, lp.Name
+
+    local function matchesMe(v)
+        if v == lp or v == myId or v == myName then return true end
+        if type(v) == "string" and (v == tostring(myId) or v:lower() == myName:lower()) then return true end
+        return false
+    end
+
+    local function ownedByMe(model)
+        if CFG.OWNER_FIELD then
+            if matchesMe(model:GetAttribute(CFG.OWNER_FIELD)) then return true end
+            local c = model:FindFirstChild(CFG.OWNER_FIELD)
+            return c ~= nil and c:IsA("ValueBase") and matchesMe(c.Value)
+        end
+        for _, v in pairs(model:GetAttributes()) do
+            if matchesMe(v) then return true end
+        end
+        for _, c in ipairs(model:GetChildren()) do
+            if c:IsA("ValueBase") and matchesMe(c.Value) then return true end
+        end
+        return model.Name:lower():find(myName:lower(), 1, true) ~= nil
+    end
+
+    local function findMyCar()
+        local f = folder()
+        if not f then return nil, "ไม่เจอโฟลเดอร์ workspace." .. CFG.FOLDER end
+        for _, m in ipairs(f:GetChildren()) do
+            if m:IsA("Model") and ownedByMe(m) then return m end
+        end
+        return nil, "ไม่เจอรถของเรา (ต้องเรียกรถออกมาในแมพก่อน)"
+    end
+
+    local function findSeat(model)
+        return model:FindFirstChildWhichIsA("VehicleSeat", true) or model:FindFirstChildWhichIsA("Seat", true)
+    end
+
+    local function zeroVelocity(model)
+        for _, p in ipairs(model:GetDescendants()) do
+            if p:IsA("BasePart") then
+                p.AssemblyLinearVelocity = Vector3.zero
+                p.AssemblyAngularVelocity = Vector3.zero
+            end
+        end
+    end
+
+    local function sitIn(seat, hum, hrp)
+        hrp.CFrame = seat.CFrame * CFrame.new(0, 2.5, 0)
+        pcall(seat.Sit, seat, hum)
+        local t0 = os.clock()
+        while hum.SeatPart ~= seat and os.clock() - t0 < CFG.SIT_WAIT do task.wait(0.05) end
+        return hum.SeatPart == seat
+    end
+
+    local function bringCar(sitDriver)
+        if busy then return notify("กำลังดึงอยู่ รอแป๊บ") end
+        busy = true
+        local ok, err = pcall(function()
+            local ch = lp.Character
+            local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+            local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+            if not (hrp and hum and hum.Health > 0) then return notify("ไม่มีตัวละคร") end
+
+            local car, why = findMyCar()
+            if not car then return notify(why) end
+
+            local origin = hrp.CFrame
+            local seat = findSeat(car)
+
+            if CFG.SIT_FIRST and seat and not seat.Occupant then
+
+                sitIn(seat, hum, hrp)
+            end
+
+            zeroVelocity(car)
+            if seat and hum.SeatPart == seat then
+
+                local want = origin * CFrame.new(0, CFG.LIFT, 0)
+                car:PivotTo(want * seat.CFrame:ToObjectSpace(car:GetPivot()))
+            else
+                car:PivotTo(origin * CFrame.new(0, CFG.LIFT, -CFG.FRONT))
+            end
+            zeroVelocity(car)
+
+            if sitDriver then
+                if not seat then return notify("ไม่เจอเบาะคนขับ") end
+                if hum.SeatPart ~= seat then
+                    if seat.Occupant then return notify("มีคนนั่งที่คนขับอยู่แล้ว") end
+                    if not sitIn(seat, hum, hrp) then return notify("นั่งไม่ติด ลองกดอีกที") end
+                end
+                return notify("ดึงรถ " .. car.Name .. " แล้วนั่งคนขับแล้ว")
+            end
+            notify("ดึงรถ " .. car.Name .. " แล้ว")
+        end)
+        busy = false
+        if not ok then warn("[BringCar] error: " .. tostring(err)) end
+    end
+
+    _G.BringCar = function() bringCar(false) end
+    _G.BringCarSit = function() bringCar(true) end
+
+    -- ปุ่ม WindUI (เปลี่ยน CarTab เป็นแท็บที่จะใช้)
+    if CarTab then
+        CarTab:Button({
+            Title = "🚗 Bring Car",
+            Desc = "ดึงรถของตัวเองมาหน้าตัวละคร",
+            Icon = "car",
+            Callback = function() bringCar(false) end,
+        })
+        CarTab:Button({
+            Title = "🚗 Bring Car + Sit",
+            Desc = "ดึงรถมาแล้วนั่งเบาะคนขับ",
+            Icon = "armchair",
+            Callback = function() bringCar(true) end,
+        })
+    end
+end
+
 
 do
     local Players = game:GetService("Players")
