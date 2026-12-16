@@ -186,11 +186,12 @@ infoTab:Button({
     end,
 })
 
--- JOBFARM 1/2 (ระบบหลัก) | วางต่อท้ายฮับก่อน แล้ววาง 2/2 ต่อทันที
+-- JOBFARM 1/2 (ระบบหลัก + นับกล่อง + Anti AFK) | วางต่อท้ายฮับก่อน แล้ววาง 2/2 ต่อทันที
 do
     local Players = game:GetService("Players")
     local RS = game:GetService("ReplicatedStorage")
     local RunService = game:GetService("RunService")
+    local VirtualUser = game:GetService("VirtualUser")
     local PathfindingService = game:GetService("PathfindingService")
     local env = getgenv()
     if env.JF and env.JF.unload then pcall(env.JF.unload) end
@@ -207,12 +208,14 @@ do
         LineWidth = 0.6, -- ความกว้างเส้นนำทาง
         LineColor = Color3.fromRGB(195, 160, 255),
         FlySpeed = 30, -- studs ต่อวินาที ถ้าโดนดึงกลับให้ลดลง
+        MaxCarry = 6, -- เพดานกล่องที่จะลองหยิบ (ใช้ตอนเกมยังไม่บอกความจุ)
+        AntiAfk = true, -- กันโดนเตะตอนไม่มี input 20 นาที
     }
     local lp = Players.LocalPlayer
     local S = {
         running = false, currentJob = nil, cash = nil,
-        bankOpened = false, depositing = false, nextDeposit = 0,
-        jobState = { instruction = nil, target = nil, boxes = nil, capacity = 1 },
+        bankOpened = false, depositing = false, nextDeposit = 0, learned = nil, cycles = 0,
+        jobState = { instruction = nil, target = nil, boxes = nil, capacity = nil }, -- capacity=nil จนกว่าเกมจะบอก
     }
     local stats = { income = 0, delivered = 0, missed = 0, bank = nil, deposited = 0 }
     local conns = {}
@@ -323,6 +326,7 @@ do
                 end
                 if kind == "jobs" and type(data) == "table" then
                     S.currentJob = data.working
+                    if not data.working then jobState.boxes, jobState.instruction = nil, nil end
                 end
             end)
         end
@@ -335,6 +339,15 @@ do
                     if b then stats.bank = b end
                 end
                 if kind == "job" and type(data) == "table" then
+                    do -- พิมพ์ payload ครั้งเดียวต่อคำสั่ง ไว้ตรวจว่าเกมรายงานจำนวนกล่องยังไง
+                        local tag = "job:" .. tostring(data.instruction)
+                        if not printed[tag] then
+                            printed[tag] = true
+                            local ks = {}
+                            for k, v in pairs(data) do ks[#ks + 1] = tostring(k) .. "=" .. tostring(v) end
+                            print("[jobfarm] " .. tag .. " {" .. table.concat(ks, ", ") .. "}")
+                        end
+                    end
                     jobState.instruction = data.instruction
                     jobState.target = data.target
                     if type(data.boxes) == "number" then jobState.boxes = data.boxes end
@@ -349,14 +362,23 @@ do
         warn("[jobfarm] ไม่เจอ ReplicatedStorage.Remotes (แมพนี้ไม่รองรับ)")
     end
 
-    local function hasBox()
-        local c = lp.Character
-        return c ~= nil and c:FindFirstChild(CFG.BoxName) ~= nil
+    -- นับกล่อง: เกมบอกตรงๆ > กล่องจริงบนตัวละคร > คำใบ้ "หลายกล่อง" (เดิมนับได้สูงสุด 1 ถ้าเกมไม่ส่งตัวเลข)
+    local function physical()
+        local c, n = lp.Character, 0
+        if not c then return 0 end
+        for _, d in ipairs(c:GetDescendants()) do
+            if d.Name == CFG.BoxName then n = n + 1 end
+        end
+        return n
     end
+    local function hasBox() return physical() > 0 end
     local function boxCount()
-        if jobState.boxes ~= nil then return jobState.boxes end
-        return hasBox() and 1 or 0
+        if type(jobState.boxes) == "number" then return jobState.boxes end
+        local n = physical()
+        if n == 1 and jobState.instruction == "job_do_shelf_many" then n = 2 end
+        return n
     end
+    local function capacity() return jobState.capacity or S.learned end
     local function working()
         if S.currentJob == "market" then return true end
         local pg = lp:FindFirstChild("PlayerGui")
@@ -539,7 +561,7 @@ do
         return flat(root.Position, target) <= stop + 5
     end
 
-    JF.flat, JF.promptPos, JF.hasBox, JF.boxCount, JF.working = flat, promptPos, hasBox, boxCount, working
+    JF.flat, JF.promptPos, JF.hasBox, JF.boxCount, JF.working, JF.capacity = flat, promptPos, hasBox, boxCount, working, capacity
     JF.findPrompt, JF.targetPos, JF.firePrompt = findPrompt, targetPos, firePrompt
     JF.settleOnGround, JF.flyTo, JF.clearLine = settleOnGround, flyTo, clearLine
 
@@ -551,6 +573,15 @@ do
         JF.disableDoors()
         clearLine()
     end
+    -- Anti AFK: ปิดตัวฟัง Idled เดิมถ้า executor รองรับ แล้วคลิกจำลองทุกครั้งที่เกมจะเตะ (ทำงานแม้ปิดหน้าต่างฮับ)
+    pcall(function() for _, c in ipairs(getconnections(lp.Idled)) do c:Disable() end end)
+    conns[#conns + 1] = lp.Idled:Connect(function()
+        if not CFG.AntiAfk then return end
+        pcall(function()
+            VirtualUser:CaptureController()
+            VirtualUser:ClickButton2(Vector2.new(0, 0))
+        end)
+    end)
     env.jobfarm = { stop = JF.unload }
     print("[jobfarm] engine พร้อม")
 end
@@ -564,7 +595,7 @@ do
     local S, CFG, stats = JF.S, JF.CFG, JF.stats
     local jobState = S.jobState
     local remotes = JF.remotes
-    local flat, promptPos, hasBox, boxCount, working = JF.flat, JF.promptPos, JF.hasBox, JF.boxCount, JF.working
+    local flat, promptPos, hasBox, boxCount, working, capacity = JF.flat, JF.promptPos, JF.hasBox, JF.boxCount, JF.working, JF.capacity
     local findPrompt, targetPos, firePrompt = JF.findPrompt, JF.targetPos, JF.firePrompt
     local settleOnGround, flyTo = JF.settleOnGround, JF.flyTo
     local lp = game:GetService("Players").LocalPlayer
@@ -591,22 +622,24 @@ do
         return false
     end
 
-    local function grab()
+    local function grab() -- หยิบจนเต็มความจุ (เกมบอก/เรียนรู้เอง) ไม่หยุดที่กล่องแรกอีกต่อไป
         local p = findPrompt("Grab a box")
         if not p then print("[jobfarm] grab prompt not found") return false end
         flyTo(promptPos(p), 3, 40)
         settleOnGround()
         local misses = 0
-        while S.running and misses < 3 do
-            if boxCount() >= (jobState.capacity or 1) then break end
-            local before = boxCount()
+        while S.running and misses < 2 do
+            local cap, before = capacity(), boxCount()
+            if (cap and before >= cap) or before >= CFG.MaxCarry then break end
             firePrompt(p)
             local t = os.clock()
             while os.clock() - t < 1.2 and boxCount() <= before do task.wait(0.1) end
             if boxCount() > before then misses = 0 else misses = misses + 1 end
         end
-        print("[jobfarm] carrying " .. boxCount() .. "/" .. (jobState.capacity or 1))
-        return boxCount() > 0 or hasBox()
+        local n = boxCount()
+        if n > 0 and not jobState.capacity then S.learned = math.max(S.learned or 0, n) end -- จำความจุไว้ใช้รอบถัดไป
+        print("[jobfarm] carrying " .. n .. "/" .. tostring(capacity() or "?"))
+        return n > 0 or hasBox()
     end
 
     local function deliver()
@@ -614,9 +647,9 @@ do
         while S.running and not (jobState.instruction == "job_do_shelf" or jobState.instruction == "job_do_shelf_many") and os.clock() - t < 3 do
             task.wait(0.1)
         end
-        local limit = CFG.DeliverBase + CFG.DeliverPerBox
         local lastProgress = os.clock()
         local lastCount = boxCount()
+        local limit = CFG.DeliverBase + CFG.DeliverPerBox * math.max(lastCount, 1)
         local lastSpot = nil
         while S.running and (boxCount() > 0 or hasBox()) and os.clock() - lastProgress < limit do
             local spot = targetPos()
@@ -644,7 +677,10 @@ do
             task.wait(0.2)
         end
         if not lastSpot then print("[jobfarm] no target position, instruction=" .. tostring(jobState.instruction)) end
-        local left = boxCount()
+        -- กล่องสุดท้ายหายแล้วลูปจบก่อนนับ: ต้องนับตรงนี้ (เดิมตกหล่น ทำให้ได้รอบละ 1 กล่อง)
+        local final = boxCount()
+        if final < lastCount then stats.delivered = stats.delivered + (lastCount - final) end
+        local left = final
         if left == 0 and hasBox() then left = 1 end
         if S.running and left > 0 then
             stats.missed = stats.missed + left -- ส่งไม่ทัน/วางไม่สำเร็จ
@@ -652,10 +688,12 @@ do
         return boxCount() == 0 and not hasBox()
     end
 
-    local function marketCycle() -- 1 รอบ: รับงาน > หยิบกล่อง > ส่ง
+    local function marketCycle() -- 1 รอบ: รับงาน > หยิบให้เต็ม > ส่งทุกกล่อง
         if not working() then takeJob() end
-        local carrying = boxCount() > 0 or hasBox()
-        if not carrying or boxCount() < (jobState.capacity or 1) then grab() end
+        S.cycles = S.cycles + 1
+        if not jobState.capacity and S.cycles % 8 == 0 then S.learned = nil end -- สุ่มลองความจุใหม่เป็นระยะ
+        local cap, n = capacity(), boxCount()
+        if n == 0 or not cap or n < cap then grab() end
         local ok = boxCount() > 0 or hasBox()
         if ok then ok = deliver() end
         return ok
@@ -798,6 +836,12 @@ FarmTab:Section({ Title = "Auto Farm :" })
             if v then startFarm() else stopFarm() end
         end,
     })
+    ;(ConfigTab or FarmTab):Toggle({
+        Title = "Anti AFK (กันโดนเตะ 20 นาที)",
+        Flag = "JobFarmAntiAfk",
+        Value = true,
+        Callback = function(v) CFG.AntiAfk = v and true or false end,
+    })
     FarmTab:Divider()
     FarmTab:Section({ Title = "Status :" })
 
@@ -826,7 +870,7 @@ FarmTab:Section({ Title = "Auto Farm :" })
             "ฝากเข้า ATM รอบนี้: $" .. fmt(stats.deposited) .. (stats.bank and "" or " | ยอดจริงจะขึ้นหลังฝากครั้งแรก/เปิดหน้า ATM"))
         setBtn("boxes", btnBoxes,
             "ยกกล่องสำเร็จ: " .. fmt(stats.delivered) .. " กล่อง",
-            "พลาด: " .. fmt(stats.missed) .. " กล่อง")
+            "ถืออยู่: " .. boxCount() .. "/" .. tostring(capacity() or "?") .. " | พลาด: " .. fmt(stats.missed) .. " กล่อง")
     end
     btnIncome = FarmTab:Button({ Title = "รายได้: ", Desc = "...", Icon = "banknote", Callback = refresh })
     btnBank = FarmTab:Button({ Title = "ATM :", Desc = "...", Icon = "landmark", Callback = refresh })
