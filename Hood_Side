@@ -1,0 +1,638 @@
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local CoreGui = game:GetService("CoreGui")
+local UserInputService = game:GetService("UserInputService")
+local Lighting = game:GetService("Lighting")
+local Workspace = game:GetService("Workspace")
+local TweenService = game:GetService("TweenService")
+local LocalPlayer = Players.LocalPlayer
+
+local ok, WindUI = pcall(function()
+    return loadstring(game:HttpGet("https://github.com/Footagesus/WindUI/releases/latest/download/main.lua"))()
+end)
+if not ok or not WindUI then
+    warn("[DekHoI] โหลด WindUI ไม่สำเร็จ: " .. tostring(WindUI))
+    return
+end
+
+local Window = WindUI:CreateWindow({
+    Title = "DEKHOI Hub",
+    Icon = "door-open",
+    Author = "by KONPOK8",
+    Folder = "MyKonxHub",
+    Size = UDim2.fromOffset(580, 460),
+    MinSize = Vector2.new(560, 350),
+    MaxSize = Vector2.new(850, 560),
+    Transparent = true,
+    Theme = "Dark",
+    Resizable = true,
+    SideBarWidth = 200,
+    BackgroundImageTransparency = 0.42,
+    HideSearchBar = true,
+    ScrollBarEnabled = false,
+    
+    
+    -- ↓ Optional. You can remove it.
+    User = {
+        Enabled = true,
+        Anonymous = true,
+        Callback = function()
+            print("clicked")
+        end,
+    },
+    
+    --       remove this all, 
+    -- !  ↓  if you DON'T need the key system
+    KeySystem = { 
+        -- ↓ Optional. You can remove it.
+        Key = { "DEKHOI-LOVE-FEMBOY-OXAS-DY", "DEKHOI-LOVE-FEMBOY-ZXXXE-REASS" },
+        
+        Note = "Key Purchase Channel. (TikTok)",
+        
+        -- ↓ Optional. You can remove it.
+        Thumbnail = {
+            Image = "rbxassetid://82474118010334",
+        },
+        
+        URL = "@gxlfmhenmht",
+        
+        SaveKey = true, -- automatically save and load the key.
+        
+        -- ↓ Optional. You can remove it.
+        -- API = {} ← Services. Read about it below ↓
+    },
+})
+
+Window:Tag({
+    Title = "Paid",
+    Icon = "lock-keyhole",
+    Color = Color3.fromHex("#63F86D"),
+    Radius = 13,
+})
+
+Window:Tag({
+    Title = "V. 1.0.11",
+    Icon = "wrench",
+    Color = Color3.fromHex("#F4320B"),
+    Radius = 13,
+})
+
+Window:Tag({
+    Title = "Beta Test",
+    Icon = "wrench",
+    Color = Color3.fromHex("#FBFF00"),
+    Radius = 13,
+})
+
+Window:EditOpenButton({ Enabled = false })
+
+local ScreenGui = Instance.new("ScreenGui")
+local ToggleBtn = Instance.new("ImageButton")
+
+ScreenGui.Name = "WindUI_Toggle"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.Parent = CoreGui
+
+ToggleBtn.Size = UDim2.new(0, 50, 0, 50)
+ToggleBtn.Position = UDim2.new(0, 20, 0.5, -25)
+ToggleBtn.BackgroundTransparency = 1
+ToggleBtn.Image = "rbxassetid://82474118010334" 
+ToggleBtn.Active = true
+ToggleBtn.Draggable = true
+ToggleBtn.Parent = ScreenGui
+
+local opened = true
+
+local function toggle()
+    opened = not opened
+    if Window.UI then
+        Window.UI.Enabled = opened
+    else
+        Window:Toggle()
+    end
+end
+
+ToggleBtn.MouseButton1Click:Connect(function()
+    ToggleBtn:TweenSize(
+        UDim2.new(0, 56, 0, 56),
+        Enum.EasingDirection.Out,
+        Enum.EasingStyle.Quad,
+        0.12,
+        true,
+        function()
+            ToggleBtn:TweenSize(
+                UDim2.new(0, 50, 0, 50),
+                Enum.EasingDirection.Out,
+                Enum.EasingStyle.Quad,
+                0.12,
+                true
+            )
+        end
+    )
+    toggle()
+end)
+
+UserInputService.InputBegan:Connect(function(input, gp)
+    if gp then return end
+    if input.KeyCode == Enum.KeyCode.G then
+        pcall(function() Window:Toggle() end) -- แก้จาก toggle() ที่ไม่เคยถูกประกาศ
+    end
+end)
+
+local infoTab = Window:Tab({ Title = "Info", Icon = "info" })
+
+Window:Divider()
+
+local MainSection = Window:Section({
+    Title = "Main",
+    Icon = "star",
+    Opened = false,
+})
+
+local FarmTab = MainSection:Tab({ Title = "FARMING :", Icon = "car" })
+Window:Divider()
+local ConfigTab = Window:Tab({ Title = "setting", Icon = "settings" })
+
+local function copyLink(name, url)
+    local function note(text)
+        pcall(function() WindUI:Notify({ Title = name, Content = text, Duration = 3 }) end)
+    end
+    if not url or url == "" then return note("ยังไม่ได้ใส่ลิงก์") end
+    local clip = setclipboard or toclipboard
+    if typeof(clip) ~= "function" then return note(url) end
+    note(pcall(clip, url) and "คัดลอกลิงก์แล้ว" or "คัดลอกไม่ได้")
+end
+
+infoTab:Paragraph({
+    Title = "About Script",
+    Desc = "Welcome, everyone! This is DEKHOI HUB Paid auto-farm script, updated weekly. It only supports the maps we've created. It has many features; check out the updates on Discord!",
+    Image = "rbxassetid://97999393514526",
+    ImageSize = 70,
+})
+
+infoTab:Button({
+    Title = '<font color="#5865F2">Discord</font>',
+    Icon = "message-circle",
+    Callback = function()
+        copyLink("Discord", "https://discord.gg/6nYtsQgpM2")
+    end,
+})
+
+infoTab:Button({
+    Title = '<font color="#000000">TikTok</font>',
+    Icon = "music",
+    Callback = function()
+        copyLink("TikTok", "tiktok.com/@gxlfmhenmht")
+    end,
+})
+
+local RS = game:GetService("ReplicatedStorage")
+local PathfindingService = game:GetService("PathfindingService")
+
+local envG = getgenv()
+if envG.dekFarm then
+    pcall(envG.dekFarm.stop)
+end
+
+local remotes = RS:WaitForChild("Remotes")
+local BOX_NAME = "CajaTrabajo_blender"
+local MAX_FAILS = 5
+local RADII = {1.5, 1, 0.5}
+local STUCK_LIMIT = 6
+local DELIVER_BASE = 15
+local DELIVER_PER_BOX = 4
+
+local JOBS = {
+    ["Stocker (6-SEVEN)"] = {key = "market", building = "Minimercado", hire = "Take the job", grab = "Grab a box"},
+}
+
+local JOB_NAMES = {}
+for name in pairs(JOBS) do
+    JOB_NAMES[#JOB_NAMES + 1] = name
+end
+table.sort(JOB_NAMES)
+
+local Farm = {
+    running = false,
+    alive = true,
+    jobName = JOB_NAMES[1],
+    cash = 0,
+    bank = 0,
+    income = 0,
+    delivered = 0,
+    failed = 0,
+}
+
+local currentJob = nil
+local lastCash = nil
+local jobState = {instruction = nil, target = nil, boxes = nil, capacity = 1}
+local conns = {}
+
+conns[#conns + 1] = remotes.Data.OnClientEvent:Connect(function(kind, data)
+    if type(data) ~= "table" then
+        return
+    end
+    if kind == "wallet" then
+        local cash = tonumber(data.cash) or Farm.cash
+        local bank = tonumber(data.bank) or Farm.bank
+        if lastCash ~= nil and cash > lastCash and Farm.running then
+            Farm.income = Farm.income + (cash - lastCash)
+        end
+        lastCash = cash
+        Farm.cash = cash
+        Farm.bank = bank
+    elseif kind == "jobs" then
+        currentJob = data.working
+    end
+end)
+
+conns[#conns + 1] = remotes.Event.OnClientEvent:Connect(function(kind, data)
+    if kind == "job" and type(data) == "table" then
+        jobState.instruction = data.instruction
+        jobState.target = data.target
+        if type(data.boxes) == "number" then
+            jobState.boxes = data.boxes
+        end
+        if type(data.capacity) == "number" then
+            jobState.capacity = data.capacity
+        end
+    end
+end)
+
+local function flat(a, b)
+    return Vector3.new(a.X - b.X, 0, a.Z - b.Z).Magnitude
+end
+
+local function promptPos(p)
+    local par = p.Parent
+    if par and par:IsA("Attachment") then
+        return par.WorldPosition
+    end
+    if par and par:IsA("BasePart") then
+        return par.Position
+    end
+    local part = par and par:FindFirstAncestorWhichIsA("BasePart")
+    return part and part.Position or nil
+end
+
+local function hasBox()
+    local c = LocalPlayer.Character
+    return c ~= nil and c:FindFirstChild(BOX_NAME) ~= nil
+end
+
+local function boxCount()
+    if jobState.boxes ~= nil then
+        return jobState.boxes
+    end
+    return hasBox() and 1 or 0
+end
+
+local function curJob()
+    return JOBS[Farm.jobName]
+end
+
+local function working()
+    local j = curJob()
+    if j and currentJob == j.key then
+        return true
+    end
+    local pg = LocalPlayer:FindFirstChild("PlayerGui")
+    if not pg then
+        return false
+    end
+    for _, d in ipairs(pg:GetDescendants()) do
+        if d:IsA("TextButton") and d.Visible and d.Text == "Remove job" then
+            return true
+        end
+    end
+    return false
+end
+
+local function findPrompt(action)
+    local j = curJob()
+    local root = Workspace:FindFirstChild("Town")
+    root = root and root:FindFirstChild("Edificios")
+    root = root and j and root:FindFirstChild(j.building)
+    if not root then
+        return nil
+    end
+    for _, d in ipairs(root:GetDescendants()) do
+        if d:IsA("ProximityPrompt") and d.ActionText:find(action, 1, true) then
+            return d
+        end
+    end
+    return nil
+end
+
+local function targetPos()
+    local t = jobState.target
+    if typeof(t) ~= "Instance" then
+        return nil
+    end
+    if t:IsA("BasePart") then
+        return t.Position
+    end
+    if t:IsA("Model") then
+        local ok, cf = pcall(function()
+            return t:GetPivot()
+        end)
+        if ok then
+            return cf.Position
+        end
+    end
+    local prompt = t:FindFirstChildWhichIsA("ProximityPrompt", true)
+    if prompt then
+        return promptPos(prompt)
+    end
+    local part = t:FindFirstAncestorWhichIsA("BasePart") or t:FindFirstChildWhichIsA("BasePart", true)
+    return part and part.Position or nil
+end
+
+local function firePrompt(p, keepHold)
+    pcall(function()
+        p.RequiresLineOfSight = false
+        if not keepHold then
+            p.HoldDuration = 0
+        end
+    end)
+    if keepHold then
+        p:InputHoldBegin()
+        task.wait(p.HoldDuration + 0.15)
+        p:InputHoldEnd()
+    else
+        fireproximityprompt(p)
+    end
+end
+
+local function settleOnGround()
+    local char = LocalPlayer.Character
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if not hum then
+        return
+    end
+    local t = os.clock()
+    while os.clock() - t < 1.5 and hum.FloorMaterial == Enum.Material.Air do
+        task.wait(0.05)
+    end
+end
+
+local function walkSegment(hum, root, point, timeout)
+    local deadline = os.clock() + timeout
+    local lastPos = root.Position
+    local lastCheck = os.clock()
+    local stuck = 0
+    while Farm.running and os.clock() < deadline do
+        if not root.Parent then
+            return "dead"
+        end
+        if flat(root.Position, point) <= 2.5 then
+            return "ok"
+        end
+        hum:MoveTo(point)
+        if os.clock() - lastCheck >= 0.7 then
+            if (root.Position - lastPos).Magnitude < 0.6 then
+                stuck = stuck + 1
+                local dir = Vector3.new(point.X - root.Position.X, 0, point.Z - root.Position.Z)
+                if dir.Magnitude > 0.1 then
+                    dir = dir.Unit
+                    if stuck % 3 == 1 then
+                        hum.Jump = true
+                    else
+                        local side = Vector3.new(-dir.Z, 0, dir.X) * (stuck % 2 == 0 and 1 or -1)
+                        hum:MoveTo(root.Position + side * 4 + dir)
+                        task.wait(0.5)
+                    end
+                end
+                if stuck >= STUCK_LIMIT then
+                    return "blocked"
+                end
+            else
+                stuck = 0
+            end
+            lastPos = root.Position
+            lastCheck = os.clock()
+        end
+        task.wait(0.05)
+    end
+    return "timeout"
+end
+
+local function goTo(target, stop, timeout)
+    local deadline = os.clock() + timeout
+    local attempt = 0
+    while Farm.running and os.clock() < deadline do
+        local char = LocalPlayer.Character
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        local root = char and char:FindFirstChild("HumanoidRootPart")
+        if not (hum and root and target) then
+            return false
+        end
+        if flat(root.Position, target) <= stop then
+            return true
+        end
+        attempt = attempt + 1
+        local radius = RADII[((attempt - 1) % #RADII) + 1]
+        local path = PathfindingService:CreatePath({AgentRadius = radius, AgentHeight = 5, AgentCanJump = true, WaypointSpacing = 5})
+        local ok = pcall(function()
+            path:ComputeAsync(root.Position, target)
+        end)
+        if ok and path.Status == Enum.PathStatus.Success then
+            local replan = false
+            for _, wp in ipairs(path:GetWaypoints()) do
+                if not Farm.running or os.clock() > deadline then
+                    break
+                end
+                if wp.Action == Enum.PathWaypointAction.Jump then
+                    hum.Jump = true
+                end
+                if walkSegment(hum, root, wp.Position, 6) ~= "ok" then
+                    replan = true
+                    break
+                end
+                if flat(root.Position, target) <= stop then
+                    return true
+                end
+            end
+            if not replan then
+                return flat(root.Position, target) <= stop + 1
+            end
+            task.wait(0.3)
+        else
+            walkSegment(hum, root, target, 4)
+        end
+    end
+    local char = LocalPlayer.Character
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+    return root ~= nil and flat(root.Position, target) <= stop + 1
+end
+
+local function takeJob()
+    local j = curJob()
+    local p = j and findPrompt(j.hire)
+    if not p then
+        return false
+    end
+    local pos = promptPos(p)
+    if pos then
+        goTo(pos, 2, 60)
+    end
+    settleOnGround()
+    for i = 1, 4 do
+        if not Farm.running then
+            return false
+        end
+        firePrompt(p, i % 2 == 1)
+        local t = os.clock()
+        while os.clock() - t < 1.5 and not working() do
+            task.wait(0.1)
+        end
+        if working() then
+            return true
+        end
+    end
+    return false
+end
+
+local function grab()
+    local j = curJob()
+    local p = j and findPrompt(j.grab)
+    if not p then
+        return false
+    end
+    goTo(promptPos(p), 3, 40)
+    settleOnGround()
+    local misses = 0
+    while Farm.running and misses < 3 do
+        if boxCount() >= jobState.capacity or jobState.instruction == "job_do_shelf_many" then
+            break
+        end
+        local before = boxCount()
+        firePrompt(p)
+        local t = os.clock()
+        while os.clock() - t < 1.2 and boxCount() <= before do
+            task.wait(0.1)
+        end
+        misses = boxCount() > before and 0 or misses + 1
+    end
+    return boxCount() > 0 or hasBox()
+end
+
+local function deliver()
+    local t = os.clock()
+    while Farm.running and not (jobState.instruction == "job_do_shelf" or jobState.instruction == "job_do_shelf_many") and os.clock() - t < 3 do
+        task.wait(0.1)
+    end
+    local spot = targetPos()
+    if not spot then
+        return false, 0
+    end
+    local n = math.max(boxCount(), 1)
+    goTo(spot, 3, 40)
+    settleOnGround()
+    local limit = DELIVER_BASE + DELIVER_PER_BOX * n
+    local t2 = os.clock()
+    while Farm.running and (boxCount() > 0 or hasBox()) and os.clock() - t2 < limit do
+        task.wait(0.2)
+    end
+    return boxCount() == 0 and not hasBox(), n
+end
+
+local function farmLoop()
+    local fails = 0
+    while Farm.running do
+        if not working() then
+            takeJob()
+        end
+        if boxCount() < jobState.capacity then
+            grab()
+        end
+        local ok, n = false, 0
+        if boxCount() > 0 or hasBox() then
+            ok, n = deliver()
+        end
+        if ok then
+            Farm.delivered = Farm.delivered + n
+            fails = 0
+        else
+            Farm.failed = Farm.failed + 1
+            fails = fails + 1
+            if fails >= MAX_FAILS then
+                Farm.running = false
+                WindUI:Notify({Title = "Auto Farm", Content = "หยุดเพราะพลาดติดกัน " .. MAX_FAILS .. " รอบ", Duration = 4})
+            end
+        end
+        task.wait(0.3)
+    end
+end
+
+local FarmTab = Window:Tab({Title = "Auto Farm", Icon = "briefcase"})
+
+FarmTab:Dropdown({
+    Title = "เลือกงาน",
+    Values = JOB_NAMES,
+    Value = Farm.jobName,
+    Callback = function(v)
+        if JOBS[v] then
+            Farm.jobName = v
+        end
+    end,
+})
+
+local toggleBusy = false
+FarmTab:Toggle({
+    Title = "เริ่มออโต้ฟาร์ม",
+    Default = false,
+    Callback = function(state)
+        if state then
+            if toggleBusy or Farm.running then
+                return
+            end
+            Farm.running = true
+            toggleBusy = true
+            task.spawn(function()
+                farmLoop()
+                toggleBusy = false
+            end)
+        else
+            Farm.running = false
+        end
+    end,
+})
+
+local function noop() end
+
+local incomeBtn = FarmTab:Button({
+    Title = "รายได้ : $0",
+    Desc = "เงินสดที่ได้ระหว่างฟาร์ม",
+    Callback = noop,
+})
+
+local bankBtn = FarmTab:Button({
+    Title = "ATM Bank : $0",
+    Desc = "เงินสดในมือ : $0",
+    Callback = noop,
+})
+
+local boxBtn = FarmTab:Button({
+    Title = "ยกกล่องได้ : 0 กล่อง",
+    Desc = "พลาด : 0 ครั้ง",
+    Callback = noop,
+})
+
+local function setText(btn, title, desc)
+    pcall(function()
+        btn:SetTitle(title)
+        if desc then
+            btn:SetDesc(desc)
+        end
+    end)
+end
+
+task.spawn(function()
+    while Farm.alive do
+        setText(incomeBtn, "รายได้ : $" .. Farm.income, "เงินสดที่ได้ระหว่างฟาร์ม")
+        setText(bankBtn, "ATM Bank : $" .. Farm.bank, "เงินสดในมือ : $" .. Farm.cash)
+        setText(boxBtn, "ยกกล่องได้ : " .. Farm.delivered .. " กล่อง", "พลาด : " .. Farm.failed .. " ครั้ง")
+        task.wait(0.5)
+    end
+end)
