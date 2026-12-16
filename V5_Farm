@@ -666,22 +666,22 @@ CombatTab:Space()
     end)
 end)()
 
-
-
--- วางในฮับ: ลบตั้งแต่  local applyWeaponBtn = applyTab:Button({  (บรรทัด 634)  ถึงท้ายปุ่ม "No Muzzle Flash" (บรรทัด 926)
---           แล้ววางไฟล์นี้แทน | รันเดี่ยวๆ ก็ได้ (ถ้าไม่มี applyTab จะสร้างหน้าต่าง WindUI เอง)
+-- แต่งปืน (v2) : ไม่ดีด + ไม่กระจาย + กระสุนเร็ว + ความรัว (ความรัวใช้วิธีเดิมที่ใช้ได้อยู่)
+-- รันเดี่ยวๆ ก็ได้ (ถ้าไม่มี applyTab จะสร้างหน้าต่าง WindUI เอง)
 do
     local Players = game:GetService("Players")
     local RunService = game:GetService("RunService")
+    local RS = game:GetService("ReplicatedStorage")
     local LocalPlayer = Players.LocalPlayer
     local UI = WindUI -- ในฮับมีอยู่แล้ว ถ้ารันเดี่ยวจะโหลดเองด้านล่าง
     local tab = applyTab
 
-    -- รันซ้ำแล้วไม่ซ้อนกัน
+    -- รันซ้ำแล้วไม่ซ้อนกัน (เก็บกวาดของรอบก่อน + สคริปต์ No Recoil แยกที่เคยรัน)
     local env = (typeof(getgenv) == "function" and getgenv()) or _G
+    if env.GunModStop then pcall(env.GunModStop) end
+    if env.NoRecoilStop then pcall(env.NoRecoilStop) end
     env.GunModGen = (env.GunModGen or 0) + 1
     local GEN = env.GunModGen
-    if env.GunModConn then pcall(function() env.GunModConn:Disconnect() end) end
     local function alive() return env.GunModGen == GEN end
 
     local function notify(title, text)
@@ -689,10 +689,8 @@ do
         pcall(function() UI:Notify({ Title = title, Content = text, Duration = 3 }) end)
     end
 
-    -- ---------- ตัวกลาง: อ่าน/เขียน stat ของปืน ----------
-    -- เกมเก็บค่าเป็น Attribute บนปืน หรือ NumberValue/IntValue ในปืน/โฟลเดอร์ Configuration
-    -- แตะเฉพาะ stat ที่ "มีอยู่จริง" บนปืนนั้น ไม่สร้างของใหม่
-    local active = {}                                      -- [ชื่อ stat] = ค่าที่ผู้ใช้ตั้งไว้ (เฉพาะตัวที่ขยับสไลด์แล้ว)
+    -- ---------- ตัวกลาง: อ่าน/เขียน stat ของปืน (ของเดิม ใช้ได้อยู่ ไม่แตะ) ----------
+    local active = {}                                      -- [ชื่อ stat] = ค่าที่ตั้งไว้
     local originals = setmetatable({}, { __mode = "k" })   -- [tool] = { [stat] = ค่าเดิม }
 
     local function containers(tool)
@@ -709,7 +707,7 @@ do
             local v = c:FindFirstChild(name)
             if v and v:IsA("ValueBase") then return v, "value", name end
         end
-        for _, c in ipairs(containers(tool)) do -- ชื่อเพี้ยนแค่ตัวพิมพ์เล็กใหญ่ก็ยังเจอ
+        for _, c in ipairs(containers(tool)) do
             for k in pairs(c:GetAttributes()) do
                 if k:lower() == lower then return c, "attr", k end
             end
@@ -754,10 +752,22 @@ do
         writeStat(holder, kind, real, value)
     end
 
-    -- ใส่ค่า stat เดียวให้ปืนทุกกระบอกทันที และจำไว้ให้ลูปใส่ซ้ำ (ปืนใหม่/เกมรีเซ็ตค่า)
     local function setStat(name, value)
         active[name] = value
         pcall(eachTool, function(tool) applyStatToTool(tool, name, value) end)
+    end
+
+    -- คืนค่าเดิมเฉพาะ stat เดียว (ตอนปิดสวิตช์)
+    local function clearStat(name)
+        active[name] = nil
+        for tool, saved in pairs(originals) do
+            local old = saved[name]
+            if old ~= nil and tool.Parent then
+                local holder, kind, real = findStat(tool, name)
+                if holder then writeStat(holder, kind, real, old) end
+            end
+            saved[name] = nil
+        end
     end
 
     local function resetAll()
@@ -773,9 +783,65 @@ do
         table.clear(active)
     end
 
+    -- ---------- ฮุกโมดูลเกม (ตัวที่ทำให้ไม่ดีด/กระสุนเร็วจริง) ----------
+    -- สคริปต์ปืนเรียกฟังก์ชันพวกนี้ผ่านตารางโมดูลทุกนัด จึงเขียนทับที่ตารางได้
+    local CFG = { NoRecoil = false, Instant = false, BulletMult = 1 }
+    env.GunCfg = CFG
+    local XX = RS:FindFirstChild("XXSpin") or RS:WaitForChild("XXSpin", 5)
+    local function loadMod(name)
+        local m = XX and (XX:FindFirstChild(name) or XX:WaitForChild(name, 5))
+        if not m then return nil end
+        local ok, res = pcall(require, m)
+        if ok and type(res) == "table" then return res end
+        warn(("[Weapon] require %s ไม่สำเร็จ: %s"):format(name, tostring(res)))
+        return nil
+    end
+    local Cam = loadMod("XXSpinAimCamera")
+    local Ball = loadMod("WeaponBallistics")
+    local orig = {}
+    if Cam and type(Cam.kick) == "function" then
+        orig.kick = Cam.kick
+        Cam.kick = function(...)
+            if CFG.NoRecoil then return end
+            return orig.kick(...)
+        end
+    end
+    if Ball then
+        if type(Ball.kickOf) == "function" then
+            orig.kickOf = Ball.kickOf
+            Ball.kickOf = function(...)
+                if CFG.NoRecoil then return 0 end
+                return orig.kickOf(...)
+            end
+        end
+        if type(Ball.travelTime) == "function" then
+            orig.travel = Ball.travelTime
+            Ball.travelTime = function(...)
+                if CFG.Instant then return 0 end
+                local t = orig.travel(...)
+                if type(t) == "number" and CFG.BulletMult > 1 then return t / CFG.BulletMult end
+                return t
+            end
+        end
+    end
+    local hooksOk = (orig.kick ~= nil) or (orig.kickOf ~= nil) or (orig.travel ~= nil)
+    if not hooksOk then warn("[Weapon] ไม่เจอโมดูลปืนของเกม ตัวไม่ดีด/กระสุนเร็วจะไม่ทำงาน (ความรัวยังใช้ได้)") end
+
+    env.GunModStop = function()
+        pcall(function()
+            if Cam and orig.kick then Cam.kick = orig.kick end
+            if Ball then
+                if orig.kickOf then Ball.kickOf = orig.kickOf end
+                if orig.travel then Ball.travelTime = orig.travel end
+            end
+        end)
+        pcall(resetAll)
+        if env.GunModConn then pcall(function() env.GunModConn:Disconnect() end) env.GunModConn = nil end
+        env.GunCfg, env.GunModStop = nil, nil
+    end
+
     -- ---------- UI ----------
     if not tab then
-        -- รันเดี่ยวๆ (ไม่ได้วางในฮับ): โหลด WindUI และสร้างหน้าต่างของตัวเอง
         local okL, lib = pcall(function()
             return UI or loadstring(game:HttpGet("https://github.com/Footagesus/WindUI/releases/latest/download/main.lua"))()
         end)
@@ -808,62 +874,78 @@ do
         return res
     end
 
-    -- WindUI เรียก Callback ตอนสร้างสไลด์ด้วยค่าเริ่มต้น: ข้ามช่วงนั้น จะได้ไม่ใส่ค่าเองโดยที่นายยังไม่ได้ขยับ
+    -- WindUI เรียก Callback ตอนสร้างด้วยค่าเริ่มต้น: ข้ามช่วงนั้น จะได้ไม่ใส่ค่าเองก่อนนายขยับ
     local ready = false
 
     local applyWeaponBtn = build("ปุ่มชื่อปืน", function()
         return tab:Button({ Title = "apply weapon :", Desc = "None", Locked = false, Callback = function() end })
     end)
 
-applyTab:Divider()
-applyTab:Space()
+    tab:Divider()
+    tab:Space()
 
-    -- สไลด์ 1: Accuracy 0 - 1 (สไลด์ 0-100 แล้วหาร 100)
-    build("สไลด์ Accuracy", function()
-        return tab:Slider({
-            Title = "Accuracy",
-            Desc = "Set Accuracy for all weapons (0 - 1)",
-            Flag = "WM_accuracy",
-            Value = { Min = 0, Max = 1, Default = 0 },
-            Callback = function(v)
+    local RECOIL_STATS = { Recoil = 0, DisplayRecoil = 0, Base_DisplayRecoil = 0 }
+    local SPREAD_STATS = { XXSpreadMul = 0, SpreadDegrees = 0, accuracy = 1 }
+
+    build("สวิตช์ No Recoil", function()
+        return tab:Toggle({
+            Title = "No Recoil",
+            Desc = "ยิงแล้วกล้องกับปืนไม่ดีด",
+            Flag = "WM_NoRecoil",
+            Value = false,
+            Callback = function(on)
                 if not ready then return end
-                local n = tonumber(v)
-                if n then setStat("accuracy", math.clamp(n / 100, 0, 1)) end
+                CFG.NoRecoil = on and true or false
+                for k, v in pairs(RECOIL_STATS) do
+                    if on then setStat(k, v) else clearStat(k) end
+                end
             end,
         })
     end)
 
-    -- สไลด์ 2: Base_DisplayRecoil 0 - 1
-    build("สไลด์ Display Recoil", function()
-        return tab:Slider({
-            Title = "Display Recoil",
-            Desc = "Set Base_DisplayRecoil for all weapons (0 - 1)",
-            Flag = "WM_Base_DisplayRecoil",
-            Value = { Min = 0, Max = 100, Default = 0 },
-            Callback = function(v)
+    build("สวิตช์ No Spread", function()
+        return tab:Toggle({
+            Title = "No Spread",
+            Desc = "กระสุนไม่กระจาย ยิงตรงเป๊ะ",
+            Flag = "WM_NoSpread",
+            Value = false,
+            Callback = function(on)
                 if not ready then return end
-                local n = tonumber(v)
-                if n then setStat("Base_DisplayRecoil", math.clamp(n / 100, 0, 1)) end
+                for k, v in pairs(SPREAD_STATS) do
+                    if on then setStat(k, v) else clearStat(k) end
+                end
             end,
         })
     end)
 
-    -- สไลด์ 3: Recoil 0 - 1
-    build("สไลด์ Recoil", function()
+    build("สไลด์ Bullet Speed", function()
         return tab:Slider({
-            Title = "Recoil",
-            Desc = "Set Recoil for all weapons (0 - 1)",
-            Flag = "WM_Recoil",
-            Value = { Min = 0, Max = 100, Default = 0 },
+            Title = "Bullet Speed",
+            Desc = "คูณความเร็วกระสุน (1 = ปกติ)",
+            Flag = "WM_BulletMult",
+            Value = { Min = 1, Max = 50, Default = 1 },
             Callback = function(v)
                 if not ready then return end
                 local n = tonumber(v)
-                if n then setStat("Recoil", math.clamp(n / 100, 0, 1)) end
+                if n then CFG.BulletMult = math.clamp(n, 1, 50) end
             end,
         })
     end)
 
-    -- สไลด์ 4: fire_rate 500 - 1500
+    build("สวิตช์ Instant Bullet", function()
+        return tab:Toggle({
+            Title = "Instant Bullet",
+            Desc = "กระสุนถึงเป้าทันที ไม่มีเวลาบิน (ทับสไลด์ความเร็ว)",
+            Flag = "WM_Instant",
+            Value = false,
+            Callback = function(on)
+                if not ready then return end
+                CFG.Instant = on and true or false
+            end,
+        })
+    end)
+
+    -- ความรัว: ของเดิมที่ใช้ได้ ไม่เปลี่ยน
     build("สไลด์ Fire Rate", function()
         return tab:Slider({
             Title = "Fire Rate",
@@ -878,23 +960,8 @@ applyTab:Space()
         })
     end)
 
-    -- สไลด์ 5: XXSpreadMul 0 - 1
-    build("สไลด์ Spread Multiplier", function()
-        return tab:Slider({
-            Title = "Spread Multiplier",
-            Desc = "Set XXSpreadMul for all weapons (0 - 1)",
-            Flag = "WM_XXSpreadMul",
-            Value = { Min = 0, Max = 100, Default = 0 },
-            Callback = function(v)
-                if not ready then return end
-                local n = tonumber(v)
-                if n then setStat("XXSpreadMul", math.clamp(n / 100, 0, 1)) end
-            end,
-        })
-    end)
-
-applyTab:Divider()
-applyTab:Space()
+    tab:Divider()
+    tab:Space()
 
     build("ปุ่ม Reset Weapons", function()
         return tab:Button({
@@ -902,12 +969,12 @@ applyTab:Space()
             Desc = "Restore all weapon stats to the original values",
             Callback = function()
                 resetAll()
-                notify("Weapon", "คืนค่าปืนเดิมแล้ว (ขยับสไลด์เพื่อตั้งใหม่)")
+                CFG.NoRecoil, CFG.Instant, CFG.BulletMult = false, false, 1
+                notify("Weapon", "คืนค่าปืนเดิมแล้ว (เปิดสวิตช์/ขยับสไลด์ใหม่เพื่อตั้งอีกครั้ง)")
             end,
         })
     end)
 
-    -- ปุ่มดูค่าปืนที่ถืออยู่ ไว้เช็กว่าเกมเก็บ stat ไว้ตรงไหน/ชื่อตรงไหม (ก๊อปลงคลิปบอร์ด)
     build("ปุ่ม Weapon Info", function()
         return tab:Button({
             Title = "Weapon Info",
@@ -936,10 +1003,10 @@ applyTab:Space()
     end)
 
     task.delay(1.5, function() ready = true end)
-    notify("Weapon", "โหลดระบบแต่งปืนแล้ว")
+    notify("Weapon", hooksOk and "โหลดระบบแต่งปืนแล้ว" or "โหลดแล้ว แต่ไม่เจอโมดูลปืน ใช้ได้เฉพาะความรัว")
 
     -- ---------- ลูปหลัก ----------
-    -- ใส่ค่าซ้ำเฉพาะ stat ที่นายขยับสไลด์แล้ว (เขียนเมื่อค่าต่างเท่านั้น) + แสดงชื่อปืนที่ถืออยู่
+    -- ใส่ค่าซ้ำเฉพาะ stat ที่เปิด/ขยับแล้ว (เขียนเมื่อค่าต่างเท่านั้น) + แสดงชื่อปืนที่ถืออยู่
     local acc, fails = 0, 0
     env.GunModConn = RunService.Heartbeat:Connect(function(dt)
         if not alive() then return end
@@ -971,7 +1038,6 @@ applyTab:Space()
         end
     end)
 end
-
 
 do
     local lp = Players.LocalPlayer
