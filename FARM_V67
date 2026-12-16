@@ -38,19 +38,19 @@ local Runners = {}
 local Strings = {
     ["ไทย"] = {
         FarmPrefix = "Auto Farm", SelectJob = "เลือกงาน", Hide = "ซ่อน UI", Language = "ภาษา",
-        Status = "สถานะ: ", DepositTitle = "━ ฝากแล้ว ━", Fails = " ครั้ง", deliveryDone = "ส่งแล้ว: ", deliveryFail = "พลาด: ", deliveryIncome = "รายได้: ", JobTitle = "━ สถิติงาน: ", Delivered = "ส่งแล้ว: ", Failed = "พลาด: ",
+        Status = "สถานะ: ", DepositTitle = "━ เงินใน ATM ━", Fails = " ครั้ง", deliveryDone = "ส่งแล้ว: ", deliveryFail = "พลาด: ", deliveryIncome = "รายได้: ", JobTitle = "━ สถิติงาน: ", Delivered = "ส่งแล้ว: ", Failed = "พลาด: ",
         Round = "รอบฝากเงิน: ", JobLv = "เลเวลงาน: ", Times = " รอบ",
         IncomeTitle = "━ รายได้ ━", Earned = "รวมเป็นเงิน: ", PerHour = "ต่อชั่วโมง: ",
-        Deposited = "ฝากแล้ว: ", Bank = "เงินธนาคาร: ", Hand = "เงินในมือ: ",
+        Deposited = "เงินใน ATM: ", Bank = "เงินธนาคาร: ", Hand = "เงินในมือ: ",
         PlayerTitle = "━ ผู้เล่น ━", Player = "ตัวละคร: ", Level = "เลเวล: ", Server = "เซิร์ฟเวอร์: ",
         Lang = "เปลี่ยนภาษาเป็นไทยแล้ว",
     },
     ["English"] = {
         FarmPrefix = "Auto Farm", SelectJob = "Select Job", Hide = "Hide UI", Language = "Language",
-        Status = "Status: ", DepositTitle = "━ Deposited ━", Fails = " times", deliveryDone = "Delivered: ", deliveryFail = "Failed: ", deliveryIncome = "Income: ", JobTitle = "━ Job stats: ", Delivered = "Delivered: ", Failed = "Failed: ",
+        Status = "Status: ", DepositTitle = "━ ATM balance ━", Fails = " times", deliveryDone = "Delivered: ", deliveryFail = "Failed: ", deliveryIncome = "Income: ", JobTitle = "━ Job stats: ", Delivered = "Delivered: ", Failed = "Failed: ",
         Round = "Deposit round: ", JobLv = "Job level: ", Times = " rounds",
         IncomeTitle = "━ Income ━", Earned = "Total earned: ", PerHour = "Per hour: ",
-        Deposited = "Deposited: ", Bank = "Bank: ", Hand = "On hand: ",
+        Deposited = "ATM balance: ", Bank = "Bank: ", Hand = "On hand: ",
         PlayerTitle = "━ Player ━", Player = "Character: ", Level = "Level: ", Server = "Server: ",
         Lang = "Language set to English",
     },
@@ -133,7 +133,6 @@ for _, j in ipairs(JOBS) do
     mk(j.section, j.id .. "Title", "JobTitle", jobName(j) .. " ━")
     mk(j.section, j.id .. "Done", j.id .. "Done", "0" .. T("Times"))
     mk(j.section, j.id .. "Fail", j.id .. "Fail", "0" .. T("Fails"))
-    mk(j.section, j.id .. "Income", j.id .. "Income", "$0")
 end
 function UI.setStatus(text) setV("Status", text) end
 function UI.setRunning(on)
@@ -173,6 +172,12 @@ local function commas(n)
     local t = tostring(math.floor(tonumber(n) or 0))
     local out = t:reverse():gsub("(%d%d%d)", "%1,"):reverse()
     return (out:gsub("^,", ""))
+end
+local function getBankMoney()
+    for k, v in pairs(lp:GetAttributes()) do
+        if type(v) == "number" and tostring(k):lower():find("bank", 1, true) then return v end
+    end
+    return tonumber(_G.XXBankBalance) or 0
 end
 local function SafeParent()
     local ok, ui = pcall(function() return gethui and gethui() end)
@@ -484,6 +489,7 @@ local function sitOn(seat, hum, hrp)
     end
     return false
 end
+
 local function dropSeat(seat)
     if moved[seat] and seat.Parent then seat.CFrame = moved[seat] end
     seatUnghost(seat)
@@ -491,7 +497,6 @@ local function dropSeat(seat)
     seatBad[seat] = os.clock() + 90
     if seat == lockedSeat then lockedSeat = nil end
 end
-
 local function restoreSeats()
     local _, _, hum = chars()
     if hum and hum.SeatPart and moved[hum.SeatPart] then hum.Sit = false task.wait(0.2) end
@@ -926,11 +931,10 @@ function UI.render()
             total += income
             setV(j.id .. "Done", tostring(done) .. T("Times"))
             setV(j.id .. "Fail", tostring(fail) .. T("Fails"))
-            setV(j.id .. "Income", "$" .. commas(income))
         end
     end
     setV("Earned", "$" .. commas(total))
-    setV("Deposited", "$" .. commas(BANK.total))
+    setV("Deposited", "$" .. commas(getBankMoney()))
 end
 task.spawn(function()
     while alive() do
