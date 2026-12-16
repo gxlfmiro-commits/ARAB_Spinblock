@@ -168,6 +168,13 @@ local function copyLink(name, url)
     note(pcall(clip, url) and "คัดลอกลิงก์แล้ว" or "คัดลอกไม่ได้")
 end
 
+infoTab:Paragraph({
+    Title = "About Script",
+    Desc = "Welcome, everyone! This is KUROVEx's free auto-farm script, updated weekly. It only supports the maps we've created. It has many features; check out the updates on Discord!",
+    Image = "rbxassetid://97999393514526",
+    ImageSize = 70,
+})
+
 infoTab:Button({
     Title = '<font color="#5865F2">Discord</font>',
     Icon = "message-circle",
