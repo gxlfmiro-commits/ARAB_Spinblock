@@ -154,7 +154,6 @@ local applyTab = MainSection:Tab({ Title = "apply gun :", Icon = "box" })
 local CheaterTab = MainSection:Tab({ Title = "Character :", Icon = "user-pen" })
 local EspTab = MainSection:Tab({ Title = "Visual :", Icon = "scan-eye" })
 local CarTab = MainSection:Tab({ Title = "CAR :", Icon = "car" })
-local farmingTab = MainSection:Tab({ Title = "Farming :", Icon = "tractor" })
 Window:Divider()
 local ConfigTab = Window:Tab({ Title = "setting", Icon = "settings" })
 
@@ -1046,6 +1045,61 @@ do
     end)
 end
 
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local lp = Players.LocalPlayer
+
+local bankButton = CheaterTab:Button({
+    Title = "🏦 Bank Balance :",
+    Desc = "<font color=\"rgb(0,255,255)\">$0</font>", -- สีฟ้าสดใส
+    Locked = false,
+    Callback = function()
+        -- ไม่ต้องทำอะไรเมื่อกด
+    end
+})
+
+-- สร้างปุ่มสำหรับดูเงินในมือ
+local handButton = CheaterTab:Button({
+    Title = "💵 Hand Balance :",
+    Desc = "<font color=\"rgb(0,255,0)\">$0</font>", -- สีเขียวสดใส
+    Locked = false,
+    Callback = function()
+        -- ไม่ต้องทำอะไรเมื่อกด
+    end
+})
+
+-- ฟังก์ชันดึงจำนวนเงิน ATM (แมพนี้ไม่มีโมดูล Data: หาจากแอตทริบิวต์ที่ชื่อมี bank ก่อน ไม่งั้นใช้ยอดตอนฝากล่าสุด)
+local function GetBankMoney()
+    for k, v in pairs(lp:GetAttributes()) do
+        if type(v) == "number" and tostring(k):lower():find("bank", 1, true) then
+            return v
+        end
+    end
+    return tonumber(_G.XXBankBalance) or 0
+end
+
+-- ฟังก์ชันดึงจำนวนเงินในมือ (แอตทริบิวต์ตัวเดียวกับ cashNow ของสคริปต์ฟาร์ม)
+local function GetHandMoney()
+    return tonumber(lp:GetAttribute("Money")) or tonumber(lp:GetAttribute("Cash")) or 0
+end
+
+-- อัปเดต Desc ทุกเฟรม
+RunService.RenderStepped:Connect(function()
+    if bankButton and bankButton.SetDesc then
+        local bankMoney = GetBankMoney()
+        bankButton:SetDesc(("<font color=\"rgb(0,255,255)\">$%s</font>"):format(tostring(bankMoney)))
+    end
+    if handButton and handButton.SetDesc then
+        local handMoney = GetHandMoney()
+        handButton:SetDesc(("<font color=\"rgb(0,255,0)\">$%s</font>"):format(tostring(handMoney)))
+    end
+end)
+
+CheaterTab:Divider()
+CheaterTab:Space()
+
+
+
 do
     local lp = Players.LocalPlayer
     local env = (typeof(getgenv) == "function" and getgenv()) or _G
@@ -1463,6 +1517,8 @@ do
     startAFK() -- เปิดทันที เผื่อ WindUI ไม่เรียก Callback ตอนสร้างปุ่ม
     _G.StartAntiAFK, _G.StopAntiAFK = startAFK, stopAFK
 end
+
+
 
 -- ESP 1/2: วางแทนบล็อก ESP เดิมทั้งก้อน (เริ่มที่ do) | วางก่อน แล้ววาง 2/2 ต่อท้ายทันที
 do
@@ -2384,59 +2440,6 @@ do
         if not okUI then warn("[FlyCar] สร้าง Toggle ไม่ได้: " .. tostring(uiErr)) end
     end
 end
-
-
-
-local Players = game:GetService("Players")
-local RunService = game:GetService("RunService")
-local lp = Players.LocalPlayer
-
-local bankButton = farmingTab:Button({
-    Title = "🏦 Bank Balance :",
-    Desc = "<font color=\"rgb(0,255,255)\">$0</font>", -- สีฟ้าสดใส
-    Locked = false,
-    Callback = function()
-        -- ไม่ต้องทำอะไรเมื่อกด
-    end
-})
-
--- สร้างปุ่มสำหรับดูเงินในมือ
-local handButton = farmingTab:Button({
-    Title = "💵 Hand Balance :",
-    Desc = "<font color=\"rgb(0,255,0)\">$0</font>", -- สีเขียวสดใส
-    Locked = false,
-    Callback = function()
-        -- ไม่ต้องทำอะไรเมื่อกด
-    end
-})
-
--- ฟังก์ชันดึงจำนวนเงิน ATM (แมพนี้ไม่มีโมดูล Data: หาจากแอตทริบิวต์ที่ชื่อมี bank ก่อน ไม่งั้นใช้ยอดตอนฝากล่าสุด)
-local function GetBankMoney()
-    for k, v in pairs(lp:GetAttributes()) do
-        if type(v) == "number" and tostring(k):lower():find("bank", 1, true) then
-            return v
-        end
-    end
-    return tonumber(_G.XXBankBalance) or 0
-end
-
--- ฟังก์ชันดึงจำนวนเงินในมือ (แอตทริบิวต์ตัวเดียวกับ cashNow ของสคริปต์ฟาร์ม)
-local function GetHandMoney()
-    return tonumber(lp:GetAttribute("Money")) or tonumber(lp:GetAttribute("Cash")) or 0
-end
-
--- อัปเดต Desc ทุกเฟรม
-RunService.RenderStepped:Connect(function()
-    if bankButton and bankButton.SetDesc then
-        local bankMoney = GetBankMoney()
-        bankButton:SetDesc(("<font color=\"rgb(0,255,255)\">$%s</font>"):format(tostring(bankMoney)))
-    end
-    if handButton and handButton.SetDesc then
-        local handMoney = GetHandMoney()
-        handButton:SetDesc(("<font color=\"rgb(0,255,0)\">$%s</font>"):format(tostring(handMoney)))
-    end
-end)
-
 
 
 -- Server tab (XXSpin) | วางหลังประกาศ MainSection / ConfigTab / Window ของฮับ
