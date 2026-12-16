@@ -38,16 +38,16 @@ local Runners = {}
 local Strings = {
     ["ไทย"] = {
         FarmPrefix = "Auto Farm", SelectJob = "เลือกงาน", Hide = "ซ่อน UI", Language = "ภาษา",
-        Status = "สถานะ: ", JobTitle = "━ สถิติงาน: ", Delivered = "ส่งแล้ว: ", Failed = "พลาด: ",
+        Status = "สถานะ: ", DepositTitle = "━ ฝากแล้ว ━", Fails = " ครั้ง", deliveryDone = "ส่งแล้ว: ", deliveryFail = "พลาด: ", deliveryIncome = "รายได้: ", JobTitle = "━ สถิติงาน: ", Delivered = "ส่งแล้ว: ", Failed = "พลาด: ",
         Round = "รอบฝากเงิน: ", JobLv = "เลเวลงาน: ", Times = " รอบ",
         IncomeTitle = "━ รายได้ ━", Earned = "รวมเป็นเงิน: ", PerHour = "ต่อชั่วโมง: ",
-        Deposited = "ฝากไปแล้ว: ", Bank = "เงินธนาคาร: ", Hand = "เงินในมือ: ",
+        Deposited = "ฝากแล้ว: ", Bank = "เงินธนาคาร: ", Hand = "เงินในมือ: ",
         PlayerTitle = "━ ผู้เล่น ━", Player = "ตัวละคร: ", Level = "เลเวล: ", Server = "เซิร์ฟเวอร์: ",
         Lang = "เปลี่ยนภาษาเป็นไทยแล้ว",
     },
     ["English"] = {
         FarmPrefix = "Auto Farm", SelectJob = "Select Job", Hide = "Hide UI", Language = "Language",
-        Status = "Status: ", JobTitle = "━ Job stats: ", Delivered = "Delivered: ", Failed = "Failed: ",
+        Status = "Status: ", DepositTitle = "━ Deposited ━", Fails = " times", deliveryDone = "Delivered: ", deliveryFail = "Failed: ", deliveryIncome = "Income: ", JobTitle = "━ Job stats: ", Delivered = "Delivered: ", Failed = "Failed: ",
         Round = "Deposit round: ", JobLv = "Job level: ", Times = " rounds",
         IncomeTitle = "━ Income ━", Earned = "Total earned: ", PerHour = "Per hour: ",
         Deposited = "Deposited: ", Bank = "Bank: ", Hand = "On hand: ",
@@ -72,6 +72,11 @@ local SettingsGroup = Window:TabGroup()
 local FarmTab = MainGroup:Tab({ Name = "ฟาร์ม" })
 local SettingsTab = SettingsGroup:Tab({ Name = "ตั้งค่า" })
 local FarmSection = FarmTab:Section({ Side = "Left" })
+local IncomeSection = FarmTab:Section({ Side = "Right" })
+local DepositSection = FarmTab:Section({ Side = "Right" })
+for _, j in ipairs(JOBS) do
+    j.section = FarmTab:Section({ Side = "Left" })
+end
 local SettingsLeft = SettingsTab:Section({ Side = "Left" })
 local E = {}
 local UI = { jobLevel = nil, jobExact = false, onToggle = nil, isRunning = false }
@@ -120,8 +125,16 @@ E.Farm = FarmSection:Toggle({
 }, "FarmToggle")
 pcall(function() E.Farm.IgnoreConfig = true end)
 mk(FarmSection, "Status", "Status", "พร้อมทำงาน")
-mk(FarmSection, "Delivered", "Delivered", "0" .. T("Times"))
-mk(FarmSection, "Earned", "Earned", "$0")
+mk(IncomeSection, "IncomeTitle", "IncomeTitle", "")
+mk(IncomeSection, "Earned", "Earned", "$0")
+mk(DepositSection, "DepositTitle", "DepositTitle", "")
+mk(DepositSection, "Deposited", "Deposited", "$0")
+for _, j in ipairs(JOBS) do
+    mk(j.section, j.id .. "Title", "JobTitle", jobName(j) .. " ━")
+    mk(j.section, j.id .. "Done", j.id .. "Done", "0" .. T("Times"))
+    mk(j.section, j.id .. "Fail", j.id .. "Fail", "0" .. T("Fails"))
+    mk(j.section, j.id .. "Income", j.id .. "Income", "$0")
+end
 function UI.setStatus(text) setV("Status", text) end
 function UI.setRunning(on)
     UI.isRunning = on
@@ -136,6 +149,7 @@ local function SetLanguage(name)
     if not Strings[name] then return end
     CurrentLanguage = name
     for id in pairs(Lbl) do paint(id) end
+    for _, j in ipairs(JOBS) do setV(j.id .. "Title", jobName(j) .. " ━") end
     pcall(function() E.Farm:UpdateName(farmName()) end)
     pcall(function() E.Job:UpdateName(T("SelectJob")) end)
     pcall(function() E.HideButton:UpdateName(T("Hide")) end)
@@ -477,6 +491,7 @@ local function dropSeat(seat)
     seatBad[seat] = os.clock() + 90
     if seat == lockedSeat then lockedSeat = nil end
 end
+
 local function restoreSeats()
     local _, _, hum = chars()
     if hum and hum.SeatPart and moved[hum.SeatPart] then hum.Sit = false task.wait(0.2) end
@@ -486,7 +501,6 @@ local function restoreSeats()
         moved[seat] = nil
     end
 end
-
 local function flyTo(dest)
     local goalCF = typeof(dest) == "CFrame" and dest or CFrame.new(dest)
     local goal = goalCF.Position
@@ -880,6 +894,7 @@ local function stopFarm()
     end)
 end
 Runners.delivery = { start = startFarm, stop = stopFarm }
+JOBS[1].stats = function() return trips, failTotal, earned end
 UI.onToggle = function(want)
     local r = Runners[selectedJob.id]
     if not r then return end
@@ -904,8 +919,18 @@ end)
 if not FARM_READY then status("ไม่พบ remote งานส่งของ (แมพนี้ใช่ XXSpin?)", C.bad) end
 refreshStats()
 function UI.render()
-    setV("Delivered", tostring(trips) .. T("Times"))
-    setV("Earned", "$" .. commas(earned))
+    local total = 0
+    for _, j in ipairs(JOBS) do
+        if j.stats then
+            local done, fail, income = j.stats()
+            total += income
+            setV(j.id .. "Done", tostring(done) .. T("Times"))
+            setV(j.id .. "Fail", tostring(fail) .. T("Fails"))
+            setV(j.id .. "Income", "$" .. commas(income))
+        end
+    end
+    setV("Earned", "$" .. commas(total))
+    setV("Deposited", "$" .. commas(BANK.total))
 end
 task.spawn(function()
     while alive() do
