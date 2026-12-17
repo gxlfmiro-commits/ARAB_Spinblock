@@ -186,7 +186,7 @@ infoTab:Button({
     end,
 })
 
--- JOBFARM (ฟาร์มทั้งหมด แก้ไปเก็บเงิน ATM ให้บินเรียบแล้ว) | วางต่อท้ายฮับ แบ่ง 3 ส่วน วางต่อกันตามลำดับ ห้ามมีอะไรคั่น
+-- JOBFARM 1/2 (ระบบหลัก + นับกล่อง + Anti AFK) | วางต่อท้ายฮับก่อน แล้ววาง 2/2 ต่อทันที
 do
     local Players = game:GetService("Players")
     local RS = game:GetService("ReplicatedStorage")
@@ -207,7 +207,7 @@ do
         KeepCash = 0, -- เงินที่เก็บติดตัว
         LineWidth = 0.6, -- ความกว้างเส้นนำทาง
         LineColor = Color3.fromRGB(195, 160, 255),
-        FlySpeed = 23, -- studs ต่อวินาที ถ้าโดนดึงกลับให้ลดลง
+        FlySpeed = 30, -- studs ต่อวินาที ถ้าโดนดึงกลับให้ลดลง
         MaxCarry = 6, -- เพดานกล่องที่จะลองหยิบ (ใช้ตอนเกมยังไม่บอกความจุ)
         AntiAfk = true, -- กันโดนเตะตอนไม่มี input 20 นาที
     }
@@ -379,24 +379,12 @@ do
         return n
     end
     local function capacity() return jobState.capacity or S.learned end
-    local function reallyVisible(obj, pg) -- ปุ่มต้องมองเห็นจริงทั้งสายพาเรนต์ (กันเมนูที่ซ่อนอยู่แต่ Visible=true)
-        local o = obj
-        while o and o ~= pg do
-            if o:IsA("GuiObject") and not o.Visible then return false end
-            if o:IsA("LayerCollector") and not o.Enabled then return false end
-            o = o.Parent
-        end
-        return true
-    end
     local function working()
         if S.currentJob == "market" then return true end
         local pg = lp:FindFirstChild("PlayerGui")
         if not pg then return false end
         for _, d in ipairs(pg:GetDescendants()) do
-            if d:IsA("TextButton") then
-                local t = (d.Text or ""):lower():match("^%s*(.-)%s*$")
-                if (t == "quit job" or t == "remove job") and d.AbsoluteSize.X > 0 and reallyVisible(d, pg) then return true end
-            end
+            if d:IsA("TextButton") and d.Visible and d.Text == "Remove job" then return true end
         end
         return false
     end
@@ -643,59 +631,9 @@ do
         return flat(root.Position, target) <= stop + 5
     end
 
-    -- ไปรับงานแบบติดพื้น: ไม่ข้ามรั้ว ไม่ดันตัวขึ้น ไม่ขึ้นหลังคา
-    local function groundTo(target, stop, timeout)
-        local char = lp.Character
-        local hum = char and char:FindFirstChildOfClass("Humanoid")
-        local root = char and char:FindFirstChild("HumanoidRootPart")
-        if not (hum and root and target) then return false end
-        local height = hum.RigType == Enum.HumanoidRigType.R6 and 3 or hum.HipHeight + root.Size.Y / 2
-        local down = workspace:Raycast(target + Vector3.new(0, 1, 0), Vector3.new(0, -20, 0), castParams())
-        local floorY = down and (down.Position.Y + height) or target.Y
-        if math.abs(root.Position.Y - floorY) < 5 then floorY = math.min(floorY, root.Position.Y) end -- กันปีนขึ้นชั้นวาง
-        if flat(root.Position, target) <= stop and math.abs(root.Position.Y - floorY) < 3 then return true end
-
-        local points = {}
-        if root.Position.Y - floorY < 5 then -- ถ้าอยู่บนหลังคาแล้ว ให้ลงตรง ๆ เลย
-            local route = findRoute(root.Position, target)
-            if route then
-                for i = 2, #route do
-                    local p = route[i].Position
-                    points[#points + 1] = Vector3.new(p.X, math.min(p.Y + height, floorY + 4), p.Z)
-                end
-            end
-        end
-        local from = points[#points] or root.Position
-        local back = Vector3.new(from.X - target.X, 0, from.Z - target.Z)
-        if back.Magnitude > stop then back = back.Unit * stop * 0.8 end
-        points[#points + 1] = Vector3.new(target.X + back.X, floorY, target.Z + back.Z)
-
-        local saved = {}
-        local noclip = RunService.Stepped:Connect(function()
-            for _, part in ipairs(char:GetDescendants()) do
-                if part:IsA("BasePart") and part.CanCollide then
-                    saved[part] = true
-                    part.CanCollide = false
-                end
-            end
-        end)
-        local deadline = os.clock() + timeout
-        drawLine(root.Position, points, height)
-        for _, point in ipairs(points) do
-            if not glide(root, point, deadline) then break end
-        end
-        clearLine()
-        noclip:Disconnect()
-        for part in pairs(saved) do part.CanCollide = true end
-        if not root.Parent then return false end
-        root.AssemblyLinearVelocity = Vector3.zero
-        return flat(root.Position, target) <= stop + 3
-    end
-
     JF.flat, JF.promptPos, JF.hasBox, JF.boxCount, JF.working, JF.capacity = flat, promptPos, hasBox, boxCount, working, capacity
     JF.findPrompt, JF.targetPos, JF.firePrompt = findPrompt, targetPos, firePrompt
     JF.settleOnGround, JF.flyTo, JF.clearLine = settleOnGround, flyTo, clearLine
-    JF.groundTo = groundTo
 
     function JF.unload()
         JF.alive = false
@@ -717,7 +655,7 @@ do
     env.jobfarm = { stop = JF.unload }
     print("[jobfarm] engine พร้อม")
 end
--- ---------- JOBFARM: งาน + UI ----------
+-- JOBFARM 2/2 (งาน + UI) | วางต่อจาก 1/2 ทันที
 do
     local env = getgenv()
     local JF = env.JF
@@ -729,60 +667,19 @@ do
     local remotes = JF.remotes
     local flat, promptPos, hasBox, boxCount, working, capacity = JF.flat, JF.promptPos, JF.hasBox, JF.boxCount, JF.working, JF.capacity
     local findPrompt, targetPos, firePrompt = JF.findPrompt, JF.targetPos, JF.firePrompt
-    local settleOnGround, flyTo, groundTo = JF.settleOnGround, JF.flyTo, JF.groundTo
+    local settleOnGround, flyTo = JF.settleOnGround, JF.flyTo
     local lp = game:GetService("Players").LocalPlayer
 
     local function notify(msg)
         pcall(function() WindUI:Notify({ Title = "Job Farm", Content = msg, Duration = 3 }) end)
     end
 
-    local function goStore(pos, stop, timeout) -- นอกร้านบินข้ามรั้ว, ในร้านติดพื้น (ทะลุประตู)
-        if not pos then return false end
-        local town = workspace:FindFirstChild("Town")
-        local buildings = town and town:FindFirstChild("Edificios")
-        local store = buildings and buildings:FindFirstChild("Minimercado")
-        local char = lp.Character
-        local root = char and char:FindFirstChild("HumanoidRootPart")
-        if store and root then
-            local cf, size = store:GetBoundingBox()
-            local radius = math.max(size.X, size.Z) / 2 + 6
-            local out = Vector3.new(root.Position.X - cf.Position.X, 0, root.Position.Z - cf.Position.Z)
-            if out.Magnitude > radius + 3 then
-                local edge = cf.Position + out.Unit * radius
-                flyTo(Vector3.new(edge.X, pos.Y, edge.Z), 3, 60)
-                settleOnGround()
-            end
-        end
-        return groundTo(pos, stop, timeout)
-    end
-
     ---------------------------------------------------------------- งาน Market (ยกกล่อง)
-    local function findTakePrompt() -- หา prompt รับงาน: ข้อความตรงก่อน ไม่เจอค่อยหาที่มีคำว่า job (ไม่ใช่ quit/remove/grab)
-        local p = findPrompt("Take the job")
-        if p then return p end
-        local root = workspace:FindFirstChild("Town")
-        root = root and root:FindFirstChild("Edificios")
-        root = root and root:FindFirstChild("Minimercado")
-        if not root then return nil end
-        local seen, found = {}, nil
-        for _, d in ipairs(root:GetDescendants()) do
-            if d:IsA("ProximityPrompt") then
-                local a = d.ActionText:lower()
-                seen[#seen + 1] = d.ActionText
-                if not found and a:find("job", 1, true) and not (a:find("quit", 1, true) or a:find("remove", 1, true) or a:find("grab", 1, true)) then
-                    found = d
-                end
-            end
-        end
-        if not found then print("[jobfarm] prompts ในร้าน: " .. table.concat(seen, " | ")) end
-        return found
-    end
-
     local function takeJob()
-        local p = findTakePrompt()
+        local p = findPrompt("Take the job")
         if not p then print("[jobfarm] hire prompt not found") return false end
         local pos = promptPos(p)
-        if pos then print("[jobfarm] hire spot arrived=" .. tostring(goStore(pos, 2, 60))) end
+        if pos then print("[jobfarm] hire spot arrived=" .. tostring(flyTo(pos, 2, 60))) end
         settleOnGround()
         for _ = 1, 4 do
             if not S.running then return false end
@@ -798,7 +695,7 @@ do
     local function grab() -- หยิบจนเต็มความจุ (เกมบอก/เรียนรู้เอง) ไม่หยุดที่กล่องแรกอีกต่อไป
         local p = findPrompt("Grab a box")
         if not p then print("[jobfarm] grab prompt not found") return false end
-        goStore(promptPos(p), 3, 40)
+        flyTo(promptPos(p), 3, 40)
         settleOnGround()
         local misses = 0
         while S.running and misses < 2 do
@@ -836,7 +733,7 @@ do
                     print("[jobfarm] target " .. tostring(jobState.target) .. " at " .. tostring(spot))
                 end
                 if changed or flat(root.Position, spot) > 2 then
-                    goStore(spot, 1.2, 40)
+                    flyTo(spot, 1.2, 40)
                     settleOnGround()
                 end
             end
@@ -862,21 +759,7 @@ do
     end
 
     local function marketCycle() -- 1 รอบ: รับงาน > หยิบให้เต็ม > ส่งทุกกล่อง
-        if not working() then
-            local engaged = false
-            for _ = 1, 3 do -- ลองรับงานสูงสุด 3 ครั้ง ไม่รับก็ไม่ไปหยิบกล่องลอย ๆ
-                if not S.running then return false end
-                if takeJob() then engaged = true break end
-                -- เกมอาจบอกว่ามีงานอยู่แล้ว (ได้คำสั่ง/ถือกล่องอยู่) แม้ตรวจปุ่มไม่เจอ
-                if working() or jobState.instruction ~= nil or hasBox() then engaged = true break end
-                task.wait(1)
-            end
-            if not engaged then
-                print("[jobfarm] รับงานไม่สำเร็จ ข้ามรอบนี้ (ไม่ไปหยิบกล่อง)")
-                task.wait(2)
-                return false
-            end
-        end
+        if not working() then takeJob() end
         S.cycles = S.cycles + 1
         if not jobState.capacity and S.cycles % 8 == 0 then S.learned = nil end -- สุ่มลองความจุใหม่เป็นระยะ
         local cap, n = capacity(), boxCount()
@@ -912,81 +795,15 @@ do
         return list
     end
 
-    -- [แก้ไปเก็บเงิน] nearStore + cruiseTo: ใกล้ร้านบินเรียบไป ATM ไม่ขึ้นข้ามรั้ว | ไกลร้านใช้ flyTo เดิม
-    -- ใกล้ร้าน: ไปเก็บเงินแบบบินเรียบ เส้นตรง ระดับเดิม (ไม่ขึ้นข้ามรั้ว ไม่ดันตัวขึ้น) | ไกลร้าน: ใช้ระบบลอยเดิม (flyTo)
-    local function nearStore(pos) -- ใช้รัศมีเดียวกับ goStore
-        local town = workspace:FindFirstChild("Town")
-        local buildings = town and town:FindFirstChild("Edificios")
-        local store = buildings and buildings:FindFirstChild("Minimercado")
-        if not store then return false end
-        local ok, cf, size = pcall(function() return store:GetBoundingBox() end)
-        if not ok then return false end
-        local radius = math.max(size.X, size.Z) / 2 + 6
-        return Vector3.new(pos.X - cf.Position.X, 0, pos.Z - cf.Position.Z).Magnitude <= radius + 3
-    end
-
-    local function cruiseTo(target, stop, timeout)
-        local char = lp.Character
-        local root = char and char:FindFirstChild("HumanoidRootPart")
-        if not (root and target) then return false end
-        local start = root.Position
-        -- ความสูง: ถ้าเป้าอยู่ระดับเดียวกัน (ต่าง < 6) ค้างที่ความสูงเดิม ไม่ลอยขึ้น
-        local y = math.abs(target.Y - start.Y) < 6 and start.Y or target.Y
-        local back = Vector3.new(start.X - target.X, 0, start.Z - target.Z)
-        if back.Magnitude > stop then back = back.Unit * stop * 0.8 end
-        local dest = Vector3.new(target.X + back.X, y, target.Z + back.Z)
-
-        local RunService = game:GetService("RunService")
-        local saved = {}
-        local noclip = RunService.Stepped:Connect(function()
-            for _, part in ipairs(char:GetDescendants()) do
-                if part:IsA("BasePart") and part.CanCollide then
-                    saved[part] = true
-                    part.CanCollide = false
-                end
-            end
-        end)
-        local deadline = os.clock() + timeout
-        local reached = false
-        while S.running and root.Parent and os.clock() < deadline do
-            local dt = RunService.Heartbeat:Wait()
-            local delta = dest - root.Position
-            if delta.Magnitude <= 1 then reached = true break end
-            root.CFrame = root.CFrame + delta.Unit * math.min(delta.Magnitude, CFG.FlySpeed * dt)
-            root.AssemblyLinearVelocity = Vector3.zero
-        end
-        noclip:Disconnect()
-        for part in pairs(saved) do part.CanCollide = true end
-        if not root.Parent then return false end
-        root.AssemblyLinearVelocity = Vector3.zero
-        return reached or flat(root.Position, target) <= stop + 3
-    end
-
-    -- ฝากเงิน ATM: ใกล้ร้านบินเรียบไป-กลับ, ไกลร้านใช้ระบบลอยเดิม
     local function doDeposit()
         if not CFG.AutoDeposit or not S.cash or os.clock() < S.nextDeposit or not remotes then return end
         if math.floor(S.cash - CFG.KeepCash) < math.max(CFG.MinDeposit, 1) then return end
         S.nextDeposit = os.clock() + 60 -- ถ้าพลาด รอก่อนค่อยลองใหม่
         local atms = findATMs()
-        local char = lp.Character
-        local root = char and char:FindFirstChild("HumanoidRootPart")
-        if not root then return end
-        local origin = root.Position
-        local near = nearStore(origin) -- ใกล้ร้านหรือไม่ (ตอนเริ่มไปฝาก)
-        local function go(pos, stop, timeout)
-            if near then return cruiseTo(pos, stop, timeout) end -- ใกล้ร้าน: บินเรียบ
-            return flyTo(pos, stop, timeout) -- ไกลร้าน: ระบบลอยเดิม
-        end
-        local function backToWork() -- ฝากเสร็จ กลับจุดเดิมแบบเรียบ แล้ววนงานต่อ
-            if near and S.running then
-                cruiseTo(origin, 1.5, 40)
-                settleOnGround()
-            end
-        end
         for i = 1, math.min(#atms, 3) do
             if not S.running then return end
             local p = atms[i]
-            if go(promptPos(p), 3, 60) then
+            if flyTo(promptPos(p), 3, 60) then
                 settleOnGround()
                 S.bankOpened = false
                 firePrompt(p, true)
@@ -1008,14 +825,12 @@ do
                     else
                         print("[jobfarm] deposit not confirmed " .. tostring(res))
                     end
-                    backToWork()
                     return
                 end
                 print("[jobfarm] bank screen did not open")
             end
         end
         print("[jobfarm] deposit failed, ATMs found " .. #atms)
-        backToWork()
     end
     local function deposit()
         S.depositing = true -- กันไม่ให้นับเงินที่ฝาก/ถอนเป็นรายได้
@@ -1137,6 +952,7 @@ FarmTab:Section({ Title = "Auto Farm :" })
         end
     end)
 end
+
 
 -- Server tab (XXSpin) | วางหลังประกาศ MainSection / ConfigTab / Window ของฮับ
 do
