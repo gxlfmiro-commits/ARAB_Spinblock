@@ -207,7 +207,7 @@ do
         KeepCash = 0, -- เงินที่เก็บติดตัว
         LineWidth = 0.6, -- ความกว้างเส้นนำทาง
         LineColor = Color3.fromRGB(195, 160, 255),
-        FlySpeed = 30, -- studs ต่อวินาที ถ้าโดนดึงกลับให้ลดลง
+        FlySpeed = 23, -- studs ต่อวินาที ถ้าโดนดึงกลับให้ลดลง
         MaxCarry = 6, -- เพดานกล่องที่จะลองหยิบ (ใช้ตอนเกมยังไม่บอกความจุ)
         AntiAfk = true, -- กันโดนเตะตอนไม่มี input 20 นาที
     }
@@ -515,49 +515,6 @@ do
         end
     end
 
-    local function partTop(part) -- ยอดสูงสุดของชิ้นส่วน (รวมกรณีหมุน)
-        local c, z = part.CFrame, part.Size
-        return part.Position.Y + (math.abs(c.UpVector.Y) * z.Y + math.abs(c.RightVector.Y) * z.X + math.abs(c.LookVector.Y) * z.Z) / 2
-    end
-    local function freeSpot(root, pos) -- ตำแหน่งนี้ไม่ซ้อนกับสิ่งที่ชนได้
-        local op = OverlapParams.new()
-        op.FilterType = Enum.RaycastFilterType.Exclude
-        op.FilterDescendantsInstances = { lp.Character }
-        pcall(function() op.RespectCanCollide = true op.CollisionGroup = root.CollisionGroup end)
-        for _, part in ipairs(workspace:GetPartBoundsInBox(CFrame.new(pos), Vector3.new(3, 5, 3), op)) do
-            if part.CanCollide then return false end -- นับเฉพาะชิ้นที่ชนได้จริง (ไม่นับโซน/ทริกเกอร์)
-        end
-        return true
-    end
-    -- ถ้าลงมาแล้วซ้อนอยู่ในรั้ว/กำแพง ให้ดันขึ้นจนพ้นก่อนคืนการชน (กันติด)
-    local function unstick(root)
-        for _ = 1, 20 do
-            if freeSpot(root, root.Position) then return end
-            root.CFrame = root.CFrame + Vector3.new(0, 2, 0)
-        end
-    end
-    -- กระโดดข้ามเฉพาะรั้วที่ขวางตรงหน้า: ขึ้นแค่พอพ้นยอดรั้ว > ข้าม > ลงฝั่งตรงข้ามทันที (ไม่ลอยไปเหนือบ้าน/ตึก)
-    local function hopOver(root, height, start, direct, hit)
-        local part = hit.Instance
-        if not (part and part:IsA("BasePart")) then return nil end
-        local hopY = math.max(start.Y, partTop(part) + 2.5)
-        if hopY - start.Y > 14 then return nil end -- สูงเกิน ไม่ใช่รั้ว: ใช้เส้นทางเดินแทน
-        local flatDir = Vector3.new(direct.X - start.X, 0, direct.Z - start.Z)
-        if flatDir.Magnitude < 1 then return nil end
-        local dir = flatDir.Unit
-        local face = math.max((hit.Position - start):Dot(dir), 0) -- ระยะถึงผิวรั้ว
-        for d = face + 1, face + 16, 1.5 do -- หาจุดโล่งจุดแรกหลังรั้ว
-            local cand = Vector3.new(start.X + dir.X * d, start.Y, start.Z + dir.Z * d)
-            if freeSpot(root, cand) then
-                local over = Vector3.new(cand.X, hopY, cand.Z)
-                local down = workspace:Raycast(over, Vector3.new(0, -(hopY - start.Y) - 25, 0), castParams())
-                local landY = down and (down.Position.Y + height) or start.Y
-                return { Vector3.new(start.X, hopY, start.Z), over, Vector3.new(cand.X, landY, cand.Z) }
-            end
-        end
-        return nil
-    end
-
     local function flyTo(target, stop, timeout)
         local char = lp.Character
         local hum = char and char:FindFirstChildOfClass("Humanoid")
@@ -565,7 +522,34 @@ do
         if not (hum and root and target) then return false end
         if flat(root.Position, target) <= stop and math.abs(root.Position.Y - target.Y) < 6 then return true end
 
+        local start = root.Position
         local height = hum.RigType == Enum.HumanoidRigType.R6 and 3 or hum.HipHeight + root.Size.Y / 2
+        local points
+
+        local back = Vector3.new(start.X - target.X, 0, start.Z - target.Z)
+        if back.Magnitude > stop then back = back.Unit * stop * 0.8 end
+        local direct = Vector3.new(target.X + back.X, start.Y, target.Z + back.Z)
+        local blocker = obstacle(start, direct)
+
+        if not blocker and math.abs(target.Y - start.Y) < 6 then
+            points = { direct }
+        else
+            local route = findRoute(start, target)
+            if not route then
+                print("[jobfarm] no route, blocked by " .. (blocker and blocker:GetFullName() or "height"))
+                return false
+            end
+            points = {}
+            for i = 2, #route do
+                points[#points + 1] = route[i].Position + Vector3.new(0, height, 0)
+            end
+            local last = points[#points]
+            if last then
+                local final = Vector3.new(direct.X, last.Y, direct.Z)
+                if not obstacle(last, final) then points[#points + 1] = final end
+            end
+        end
+
         local saved = {}
         local noclip = RunService.Stepped:Connect(function()
             for _, part in ipairs(char:GetDescendants()) do
@@ -575,55 +559,18 @@ do
                 end
             end
         end)
+
         local deadline = os.clock() + timeout
-        local function run(points) -- วาดเส้น + ลอยไปตามจุด
-            drawLine(root.Position, points, height)
-            for i, point in ipairs(points) do
-                if not glide(root, point, deadline) then return false end
-                if lineParts[i] then -- ลบช่วงที่ผ่านแล้ว
-                    lineParts[i]:Destroy()
-                    lineParts[i] = nil
-                end
+        drawLine(root.Position, points, height)
+        for i, point in ipairs(points) do
+            if not glide(root, point, deadline) then break end
+            if lineParts[i] then
+                lineParts[i]:Destroy()
+                lineParts[i] = nil
             end
-            return true
         end
 
-        for _ = 1, 6 do -- ข้ามรั้วได้หลายชั้น (สูงสุด 6 ครั้ง)
-            if not (S.running and root.Parent and os.clock() < deadline) then break end
-            local start = root.Position
-            if flat(start, target) <= stop and math.abs(start.Y - target.Y) < 6 then break end
-            local back = Vector3.new(start.X - target.X, 0, start.Z - target.Z)
-            if back.Magnitude > stop then back = back.Unit * stop * 0.8 end
-            local direct = Vector3.new(target.X + back.X, start.Y, target.Z + back.Z)
-            local hit = firstHit(start, direct)
-            local level = math.abs(target.Y - start.Y) < 6
-            if not hit and level then
-                run({ direct })
-                break
-            end
-            local points = hit and hopOver(root, height, start, direct, hit)
-            if points then
-                print("[jobfarm] hop over " .. hit.Instance.Name)
-                if not run(points) then break end
-            else
-                local route = findRoute(start, target) -- กำแพงสูง/ต่างระดับ: ใช้เส้นทางเดิม (ผ่านประตู)
-                if not route then
-                    print("[jobfarm] no route, blocked by " .. (hit and hit.Instance:GetFullName() or "height"))
-                else
-                    local pts = {}
-                    for i = 2, #route do pts[#pts + 1] = route[i].Position + Vector3.new(0, height, 0) end
-                    local last = pts[#pts]
-                    if last then
-                        local final = Vector3.new(direct.X, last.Y, direct.Z)
-                        if not obstacle(last, final) then pts[#pts + 1] = final end
-                    end
-                    run(pts)
-                end
-                break
-            end
-        end
         clearLine()
-        pcall(unstick, root) -- ถ้าลงมาทับรั้ว/กำแพง ดันขึ้นจนพ้นก่อนคืนการชน
         noclip:Disconnect()
         for part in pairs(saved) do part.CanCollide = true end
         if not root.Parent then return false end
@@ -655,6 +602,7 @@ do
     env.jobfarm = { stop = JF.unload }
     print("[jobfarm] engine พร้อม")
 end
+
 -- JOBFARM 2/2 (งาน + UI) | วางต่อจาก 1/2 ทันที
 do
     local env = getgenv()
