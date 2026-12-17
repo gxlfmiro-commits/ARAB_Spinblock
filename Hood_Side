@@ -185,6 +185,7 @@ infoTab:Button({
         copyLink("TikTok", "tiktok.com/@gxlfmhenmht")
     end,
 })
+ 
 -- JOBFARM 1/2 (ระบบหลัก + นับกล่อง + Anti AFK) | วางต่อท้ายฮับก่อน แล้ววาง 2/2 ต่อทันที
 do
     local Players = game:GetService("Players")
@@ -206,7 +207,7 @@ do
         KeepCash = 0, -- เงินที่เก็บติดตัว
         LineWidth = 0.6, -- ความกว้างเส้นนำทาง
         LineColor = Color3.fromRGB(195, 160, 255),
-        FlySpeed = 25, -- studs ต่อวินาที ถ้าโดนดึงกลับให้ลดลง
+        FlySpeed = 30, -- studs ต่อวินาที ถ้าโดนดึงกลับให้ลดลง
         MaxCarry = 6, -- เพดานกล่องที่จะลองหยิบ (ใช้ตอนเกมยังไม่บอกความจุ)
         AntiAfk = true, -- กันโดนเตะตอนไม่มี input 20 นาที
     }
@@ -951,7 +952,6 @@ FarmTab:Section({ Title = "Auto Farm :" })
         end
     end)
 end
-
 
 
 -- Server tab (XXSpin) | วางหลังประกาศ MainSection / ConfigTab / Window ของฮับ
