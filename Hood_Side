@@ -512,19 +512,21 @@ do
         end
     end
 
-    -- บินขึ้นเหนือสิ่งกีดขวาง ข้าม แล้วลงเหนือเป้าหมาย (ไม่ลากตรงทะลุรั้ว)
+    -- กระโดดข้ามสิ่งกีดขวาง: ขึ้นแค่พอพ้นยอดรั้ว (ไม่ลอยสูง) ข้าม แล้วลงเหนือเป้าหมาย
     local function vault(start, direct, landY)
-        local top, limit = math.max(start.Y, landY) + 10, start.Y + 150
-        for _ = 1, 6 do
+        local base = math.max(start.Y, landY)
+        local top = base + 4 -- เริ่มต่ำ: พอข้ามรั้วเตี้ยได้เลย
+        for _ = 1, 10 do
             local up, over = Vector3.new(start.X, top, start.Z), Vector3.new(direct.X, top, direct.Z)
-            local hit = obstacle(up, over)
+            local hit = obstacle(up, over, 1)
             if not hit then return { up, over, Vector3.new(direct.X, landY, direct.Z) } end
-            local ty = top + 10 -- ยังชน: ขึ้นให้สูงกว่ายอดสิ่งที่ชนอีกหน่อย
+            local ty = top + 2 -- ยังชน: ขึ้นทีละนิด
             if hit:IsA("BasePart") and hit.CFrame.UpVector.Y > 0.7 then
-                ty = math.max(ty, hit.Position.Y + hit.Size.Y / 2 + 6)
+                local topY = hit.Position.Y + hit.Size.Y / 2 + 3.5 -- ยอดสิ่งที่ชน + ให้เท้าพ้น
+                if topY > top and topY - base < 40 then ty = topY end
             end
-            if ty > limit then return nil end
             top = ty
+            if top - base > 40 then return nil end -- สูงเกิน 40 ไม่ใช่รั้ว: ให้ใช้เส้นทางเดินแทน
         end
         return nil
     end
