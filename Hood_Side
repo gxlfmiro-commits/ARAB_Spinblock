@@ -184,7 +184,7 @@ infoTab:Button({
     Callback = function()
         copyLink("TikTok", "tiktok.com/@gxlfmhenmht")
     end,
-
+})
 -- JOBFARM 1/2 (ระบบหลัก + นับกล่อง + Anti AFK) | วางต่อท้ายฮับก่อน แล้ววาง 2/2 ต่อทันที
 do
     local Players = game:GetService("Players")
