@@ -646,7 +646,7 @@ do
         return false
     end
     local function grab()
-        local p = findPrompt("local p = findPrompt("Coger caja")
+        local p = findPrompt("Coger caja")
         if not p then print("[jobfarm] grab prompt not found") return false end
         flyTo(promptPos(p), 3, 40)
         settleOnGround()
