@@ -952,11 +952,38 @@ do
         end
         return h.Health <= 0 or c:GetAttribute("Ragdolled") == true
     end
-    local function findButton()
-        local pg = lp:FindFirstChild("PlayerGui")
-        local g = pg and pg:FindFirstChild("Death")
-        return g and g:FindFirstChild("Reaparecer", true)
+
+local function findButton()
+    local pg = lp:FindFirstChild("PlayerGui")
+    if not pg then return nil end
+
+    for _, obj in ipairs(pg:GetDescendants()) do
+        if obj:IsA("TextButton") or obj:IsA("ImageButton") then
+            local text = ""
+
+            if obj:IsA("TextButton") then
+                text = obj.Text or ""
+            end
+
+            for _, child in ipairs(obj:GetDescendants()) do
+                if child:IsA("TextLabel") then
+                    text = text .. " " .. (child.Text or "")
+                end
+            end
+
+            text = text:lower()
+
+            if text:find("เกิดใหม่", 1, true)
+                or text:find("respawn", 1, true)
+                or text:find("reaparecer", 1, true) then
+                return obj
+            end
+        end
     end
+
+    return nil
+end
+
     local function ready(btn)
         local lbl = btn:FindFirstChild("Texto", true)
         if not (lbl and lbl:IsA("TextLabel")) then
