@@ -948,149 +948,144 @@ end
 
 do
     local Players = game:GetService("Players")
-    local RS = game:GetService("ReplicatedStorage")
+    local GuiService = game:GetService("GuiService")
     local env = getgenv()
     local lp = Players.LocalPlayer
     local JF = env.JF
 
-    local STUCK_SECONDS = 5
-    local MOVE_MIN = 2
-    local COOLDOWN = 6
-    local MAX_RESETS = 3
-    local RESET_WINDOW = 180
-    local WORK_GRACE = 4.5
-    local PULL_LIMIT = 3
-    local PULL_WINDOW = 25
-    local PULL_COOLDOWN = 8
-
-    if env.JFStuck and env.JFStuck.stop then
-        pcall(env.JFStuck.stop)
+    if env.JFRespawn and env.JFRespawn.stop then
+        pcall(env.JFRespawn.stop)
     end
 
-    local alive = true
     local enabled = true
-    local lastWork = 0
-    local anchor = nil
-    local anchorAt = os.clock()
-    local lastReset = 0
-    local resets = {}
-    local conns = {}
-
-    local remotes = RS:FindFirstChild("Remotes")
-    local ev = remotes and remotes:FindFirstChild("Event")
-    if ev then
-        conns[#conns + 1] = ev.OnClientEvent:Connect(function(kind, data)
-            if kind == "job" and type(data) == "table" and data.work then
-                lastWork = os.clock()
-            end
-        end)
-    end
+    local alive = true
+    local deathAt = nil
+    local lastClick = 0
+    local clicks = 0
 
     local function isDead()
-        return env.JFDead and env.JFDead() or false
-    end
-
-    local function killSelf()
         local c = lp.Character
         local h = c and c:FindFirstChildOfClass("Humanoid")
         if not h then
+            return true
+        end
+        return h.Health <= 0 or c:GetAttribute("Ragdolled") == true
+    end
+
+    local function findButton()
+        local pg = lp:FindFirstChild("PlayerGui")
+        local g = pg and pg:FindFirstChild("Death")
+        return g and g:FindFirstChild("Reaparecer", true)
+    end
+
+    local function ready(btn)
+        local lbl = btn:FindFirstChild("Texto", true)
+        if not (lbl and lbl:IsA("TextLabel")) then
+            return deathAt ~= nil and os.clock() - deathAt > 3.6
+        end
+        return lbl.Text:gsub("%s+", ""):upper() == "RESPAWN"
+    end
+
+    local function fire(sig)
+        if firesignal and pcall(firesignal, sig) then
+            return true
+        end
+        if getconnections then
+            local ok, list = pcall(getconnections, sig)
+            if ok then
+                local n = 0
+                for _, c in ipairs(list) do
+                    if pcall(function() c:Fire() end) then
+                        n = n + 1
+                    end
+                end
+                return n > 0
+            end
+        end
+        return false
+    end
+
+    local function tap(btn)
+        local sg = btn:FindFirstAncestorWhichIsA("ScreenGui")
+        local inset = (sg and sg.IgnoreGuiInset) and Vector2.zero or GuiService:GetGuiInset()
+        local x = btn.AbsolutePosition.X + btn.AbsoluteSize.X / 2
+        local y = btn.AbsolutePosition.Y + btn.AbsoluteSize.Y / 2 + inset.Y
+        local ok, vim = pcall(function()
+            return game:GetService("VirtualInputManager")
+        end)
+        if not ok then
             return false
         end
         pcall(function()
-            h.Health = 0
+            vim:SendMouseButtonEvent(x, y, 0, true, game, 0)
+            task.wait(0.05)
+            vim:SendMouseButtonEvent(x, y, 0, false, game, 0)
         end)
-        task.wait(1)
-        if h.Health > 0 and not isDead() then
-            pcall(function()
-                c:BreakJoints()
-            end)
-            task.wait(1)
-        end
-        if h.Health > 0 and not isDead() then
-            pcall(function()
-                h:ChangeState(Enum.HumanoidStateType.Dead)
-            end)
-            task.wait(1)
-        end
-        return isDead() or h.Health <= 0
+        return true
     end
 
-    local function trigger(S, reason)
-        local now = os.clock()
-        lastReset = now
-        local recent = {}
-        for _, t in ipairs(resets) do
-            if now - t < RESET_WINDOW then
-                recent[#recent + 1] = t
-            end
+    local function press(btn, attempt)
+        local mode = (attempt - 1) % 3
+        if mode == 0 then
+            return fire(btn.Activated) and "Activated" or "Activated(failed)"
+        elseif mode == 1 then
+            return fire(btn.MouseButton1Click) and "MouseButton1Click" or "MouseButton1Click(failed)"
         end
-        resets = recent
-        if #resets >= MAX_RESETS then
-            print("[stuck] too many resets, stopping farm")
-            S.running = false
-            pcall(function()
-                WindUI:Notify({Title = "Auto Farm", Content = "รีเซ็ตซ้ำหลายรอบ หยุดฟาร์มให้แล้ว", Duration = 4})
-            end)
-            return
+        return tap(btn) and "tap" or "tap(failed)"
+    end
+
+    env.JFDead = isDead
+
+    env.JFWaitAlive = function()
+        local t = os.clock()
+        while alive and isDead() and (not JF or JF.S.running) and os.clock() - t < 90 do
+            task.wait(0.25)
         end
-        resets[#resets + 1] = now
-        print("[stuck] " .. reason .. ", resetting")
-        anchor = nil
-        JF.pullLog = {}
-        local ok = killSelf()
-        print("[stuck] reset " .. (ok and "ok" or "failed"))
+        if os.clock() - t > 0.5 then
+            task.wait(1.5)
+        end
     end
 
     task.spawn(function()
-        while alive and (not JF or JF.alive) do
-            task.wait(0.4)
-            local c = lp.Character
-            local root = c and c:FindFirstChild("HumanoidRootPart")
-            local S = JF and JF.S
-            if isDead() then
-                anchor = nil
-                JF.pullLog = {}
-            elseif enabled and S and S.running and root then
-                local now = os.clock()
-                local pulls = {}
-                for _, t in ipairs(JF.pullLog or {}) do
-                    if now - t < PULL_WINDOW then
-                        pulls[#pulls + 1] = t
-                    end
+        local wasDead = false
+        while alive do
+            local dead = isDead()
+            if dead and not wasDead then
+                wasDead = true
+                deathAt = os.clock()
+                clicks = 0
+                print("[respawn] dead")
+            elseif not dead and wasDead then
+                wasDead = false
+                deathAt = nil
+                if JF and JF.S and JF.S.jobState then
+                    JF.S.jobState.boxes = nil
                 end
-                JF.pullLog = pulls
-                if #pulls >= PULL_LIMIT and now - lastReset >= PULL_COOLDOWN then
-                    trigger(S, "pulled back " .. #pulls .. " times")
-                else
-                    local pos = root.Position
-                    local busy = now - lastWork < WORK_GRACE
-                    if not anchor or (pos - anchor).Magnitude > MOVE_MIN or busy or not JF.working() then
-                        anchor = pos
-                        anchorAt = now
-                    elseif now - anchorAt >= STUCK_SECONDS and now - lastReset >= COOLDOWN then
-                        trigger(S, "no movement " .. STUCK_SECONDS .. "s")
-                    end
-                end
-            else
-                anchor = nil
+                print("[respawn] alive again")
             end
+            if dead and enabled then
+                local btn = findButton()
+                if btn and ready(btn) and os.clock() - lastClick >= 1.6 then
+                    lastClick = os.clock()
+                    clicks = clicks + 1
+                    task.wait(0.3)
+                    print("[respawn] click " .. clicks .. " via " .. tostring(press(btn, clicks)))
+                end
+            end
+            task.wait(0.25)
         end
     end)
 
-    env.JFStuck = {
+    env.JFRespawn = {
         stop = function()
             alive = false
-            for _, c in ipairs(conns) do
-                c:Disconnect()
-            end
-            conns = {}
         end,
     }
 
     if ConfigTab then
         ConfigTab:Toggle({
-            Title = "Reset When Stuck",
-            Flag = "JobFarmStuck",
+            Title = "Auto Respawn",
+            Flag = "JobFarmRespawn",
             Value = true,
             Callback = function(v)
                 enabled = v
@@ -1098,7 +1093,6 @@ do
         })
     end
 end
-
 -- Server tab (XXSpin) | วางหลังประกาศ MainSection / ConfigTab / Window ของฮับ
 do
     local Players = game:GetService("Players")
