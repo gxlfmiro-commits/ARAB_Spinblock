@@ -473,13 +473,23 @@ do
         end
         return nil
     end
+    local PULL_DIST = 4
     local function glide(root, dest, deadline)
-        while S.running and root.Parent and os.clock() < deadline do
+        local lastSet = nil
+        while S.running and root.Parent and os.clock() < deadline and not (getgenv().JFDead and getgenv().JFDead()) do
             local dt = RunService.Heartbeat:Wait()
+            if lastSet and (root.Position - lastSet).Magnitude > PULL_DIST then
+                JF.pullLog = JF.pullLog or {}
+                JF.pullLog[#JF.pullLog + 1] = os.clock()
+                print("[jobfarm] pulled back " .. #JF.pullLog)
+                return false
+            end
             local delta = dest - root.Position
             if delta.Magnitude <= 1 then return true end
-            root.CFrame = root.CFrame + delta.Unit * math.min(delta.Magnitude, CFG.FlySpeed * dt)
+            local pos = root.Position + delta.Unit * math.min(delta.Magnitude, CFG.FlySpeed * dt)
+            root.CFrame = root.CFrame + (pos - root.Position)
             root.AssemblyLinearVelocity = Vector3.zero
+            lastSet = root.Position
         end
         return false
     end
