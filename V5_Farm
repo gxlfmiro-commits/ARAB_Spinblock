@@ -45,7 +45,7 @@ local Window = WindUI:CreateWindow({
     -- !  ↓  if you DON'T need the key system
     KeySystem = { 
         -- ↓ Optional. You can remove it.
-        Key = { "DEKHOI-LOVE-FEMBOY-OXAS-DY", "DEKHOI-LOVE-FEMBOY-ZXXXE-REASS" },
+        Key = { "RYJN-GGDS-GGRH-ZAWT-DGEY", "DEKHOI-LOVE-FEMBOY-ZXXXE-REASS" },
         
         Note = "Key Purchase Channel. (TikTok)",
         
