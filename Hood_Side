@@ -186,7 +186,6 @@ infoTab:Button({
     end,
 })
 
--- JOBFARM 1/2 (ระบบหลัก + นับกล่อง + Anti AFK) | วางต่อท้ายฮับก่อน แล้ววาง 2/2 ต่อทันที
 do
     local Players = game:GetService("Players")
     local RS = game:GetService("ReplicatedStorage")
@@ -203,19 +202,19 @@ do
         DeliverPerBox = 4,
         MaxFails = 5,
         AutoDeposit = true,
-        MinDeposit = 200, -- มีเงินส่วนเกินถึงเท่านี้ค่อยไปฝาก
-        KeepCash = 0, -- เงินที่เก็บติดตัว
-        LineWidth = 0.6, -- ความกว้างเส้นนำทาง
+        MinDeposit = 200,
+        KeepCash = 0,
+        LineWidth = 0.6,
         LineColor = Color3.fromRGB(195, 160, 255),
-        FlySpeed = 23, -- studs ต่อวินาที ถ้าโดนดึงกลับให้ลดลง
-        MaxCarry = 6, -- เพดานกล่องที่จะลองหยิบ (ใช้ตอนเกมยังไม่บอกความจุ)
-        AntiAfk = true, -- กันโดนเตะตอนไม่มี input 20 นาที
+        FlySpeed = 23,
+        MaxCarry = 6,
+        AntiAfk = true,
     }
     local lp = Players.LocalPlayer
     local S = {
         running = false, currentJob = nil, cash = nil,
         bankOpened = false, depositing = false, nextDeposit = 0, learned = nil, cycles = 0,
-        jobState = { instruction = nil, target = nil, boxes = nil, capacity = nil }, -- capacity=nil จนกว่าเกมจะบอก
+        jobState = { instruction = nil, target = nil, boxes = nil, capacity = nil },
     }
     local stats = { income = 0, delivered = 0, missed = 0, bank = nil, deposited = 0 }
     local conns = {}
@@ -234,7 +233,6 @@ do
         return part and part.Position or nil
     end
 
-    -- ค้นหาตัวเลขยอดธนาคารใน payload (ชื่อฟิลด์มี bank/balance/saldo/saving)
     local function scanBank(t, depth)
         if type(t) ~= "table" or depth > 2 then return nil end
         for k, v in pairs(t) do
@@ -254,7 +252,7 @@ do
         return nil
     end
     local printed = {}
-    local function dumpKeys(tag, t) -- พิมพ์ชื่อฟิลด์ครั้งเดียว ไว้ดูว่ายอดธนาคารอยู่ฟิลด์ไหน
+    local function dumpKeys(tag, t)
         if printed[tag] or type(t) ~= "table" then return end
         printed[tag] = true
         local ks = {}
@@ -263,12 +261,11 @@ do
     end
     JF.scanBank, JF.dumpKeys = scanBank, dumpKeys
 
-    -- ประตู: ไม่นับเป็นสิ่งกีดขวาง (เปิดเฉพาะตอนฟาร์มทำงาน)
     local doorParts, doorConn = {}, nil
     local function isDoorPart(part)
         if not part:IsA("BasePart") then return false end
         local s = part.Size
-        if math.max(s.X, s.Y, s.Z) > 14 or s.Y < 2 then return false end -- กันพื้น/ผนังใหญ่
+        if math.max(s.X, s.Y, s.Z) > 14 or s.Y < 2 then return false end
         local node = part
         while node and node ~= workspace do
             local n = node.Name:lower():gsub("outdoor", ""):gsub("indoor", "")
@@ -303,7 +300,6 @@ do
         doorParts = {}
     end
 
-    -- ฟังข้อมูลเกม (ทำงานตลอด แม้ยังไม่เปิดฟาร์ม เพื่อให้สถานะอัปเดต)
     local remotes = RS:WaitForChild("Remotes", 10)
     JF.remotes = remotes
     if remotes then
@@ -316,7 +312,6 @@ do
                     if type(data.cash) == "number" then
                         local prev = S.cash
                         S.cash = data.cash
-                        -- นับรายได้เฉพาะตอนเงินเพิ่ม (ไม่นับตอนถอน/ฝากธนาคารของสคริปต์)
                         if prev and data.cash > prev and not S.depositing then
                             stats.income = stats.income + (data.cash - prev)
                         end
@@ -326,6 +321,7 @@ do
                 end
                 if kind == "jobs" and type(data) == "table" then
                     S.currentJob = data.working
+                    if data.working then S.jobLost = false end
                     if not data.working then jobState.boxes, jobState.instruction = nil, nil end
                 end
             end)
@@ -339,7 +335,7 @@ do
                     if b then stats.bank = b end
                 end
                 if kind == "job" and type(data) == "table" then
-                    do -- พิมพ์ payload ครั้งเดียวต่อคำสั่ง ไว้ตรวจว่าเกมรายงานจำนวนกล่องยังไง
+                    do
                         local tag = "job:" .. tostring(data.instruction)
                         if not printed[tag] then
                             printed[tag] = true
@@ -362,7 +358,6 @@ do
         warn("[jobfarm] ไม่เจอ ReplicatedStorage.Remotes (แมพนี้ไม่รองรับ)")
     end
 
-    -- นับกล่อง: เกมบอกตรงๆ > กล่องจริงบนตัวละคร > คำใบ้ "หลายกล่อง" (เดิมนับได้สูงสุด 1 ถ้าเกมไม่ส่งตัวเลข)
     local function physical()
         local c, n = lp.Character, 0
         if not c then return 0 end
@@ -380,6 +375,7 @@ do
     end
     local function capacity() return jobState.capacity or S.learned end
     local function working()
+        if S.jobLost then return false end
         if S.currentJob == "market" then return true end
         local pg = lp:FindFirstChild("PlayerGui")
         if not pg then return false end
@@ -436,9 +432,8 @@ do
     local function castParams()
         local params = RaycastParams.new()
         params.FilterType = Enum.RaycastFilterType.Exclude
-        params.RespectCanCollide = true -- ประตูถูกปิดชนไว้แล้ว จึงไม่นับ
+        params.RespectCanCollide = true
         local root = lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
-        -- ตรวจตามกลุ่มชนของตัวละคร: รั้ว/กำแพงที่กั้นเฉพาะผู้เล่นจะถูกนับด้วย (เดิมใช้กลุ่ม Default เลยมองไม่เห็นแล้วบินทะลุ)
         if root then pcall(function() params.CollisionGroup = root.CollisionGroup end) end
         local ignore = {}
         for _, plr in ipairs(Players:GetPlayers()) do
@@ -447,10 +442,10 @@ do
         params.FilterDescendantsInstances = ignore
         return params
     end
-    local function firstHit(from, to, radius) -- ผลชนแรกบนเส้นทาง (มีตำแหน่งที่ชน)
+    local function firstHit(from, to, radius)
         local dir = to - from
         if dir.Magnitude < 0.1 then return nil end
-        local back = dir.Unit * 1.6 -- เริ่มถอยหลังนิด กันกรณียืนชิดรั้วจนทรงกลมเริ่มซ้อนทับแล้วตรวจไม่เจอ
+        local back = dir.Unit * 1.6
         return workspace:Spherecast(from - back, radius or 1.5, dir + back, castParams())
     end
     local function obstacle(from, to, radius)
@@ -600,7 +595,6 @@ do
         JF.disableDoors()
         clearLine()
     end
-    -- Anti AFK: ปิดตัวฟัง Idled เดิมถ้า executor รองรับ แล้วคลิกจำลองทุกครั้งที่เกมจะเตะ (ทำงานแม้ปิดหน้าต่างฮับ)
     pcall(function() for _, c in ipairs(getconnections(lp.Idled)) do c:Disable() end end)
     conns[#conns + 1] = lp.Idled:Connect(function()
         if not CFG.AntiAfk then return end
@@ -612,8 +606,6 @@ do
     env.jobfarm = { stop = JF.unload }
     print("[jobfarm] engine พร้อม")
 end
-
--- JOBFARM 2/2 (งาน + UI) | วางต่อจาก 1/2 ทันที
 do
     local env = getgenv()
     local JF = env.JF
@@ -632,7 +624,19 @@ do
         pcall(function() WindUI:Notify({ Title = "Job Farm", Content = msg, Duration = 3 }) end)
     end
 
-    ---------------------------------------------------------------- งาน Market (ยกกล่อง)
+    CFG.GrabTimeout = CFG.GrabTimeout or 8
+    CFG.DepositEveryBoxes = CFG.DepositEveryBoxes or 6
+
+    local notifyRemote = remotes and remotes:FindFirstChild("Notify")
+    if env.JFNotifyConn then pcall(function() env.JFNotifyConn:Disconnect() end) end
+    if notifyRemote then
+        env.JFNotifyConn = notifyRemote.OnClientEvent:Connect(function(kind)
+            if type(kind) == "string" and kind:find("job_started", 1, true) then
+                S.jobLost = false
+            end
+        end)
+    end
+
     local function takeJob()
         local p = findPrompt("Take the job")
         if not p then print("[jobfarm] hire prompt not found") return false end
@@ -650,22 +654,40 @@ do
         return false
     end
 
-    local function grab() -- หยิบจนเต็มความจุ (เกมบอก/เรียนรู้เอง) ไม่หยุดที่กล่องแรกอีกต่อไป
+    local function grab()
         local p = findPrompt("Grab a box")
         if not p then print("[jobfarm] grab prompt not found") return false end
         flyTo(promptPos(p), 3, 40)
         settleOnGround()
         local misses = 0
-        while S.running and misses < 2 do
+        local startedAt = os.clock()
+        while S.running and not (getgenv().JFDead and getgenv().JFDead()) do
             local cap, before = capacity(), boxCount()
             if (cap and before >= cap) or before >= CFG.MaxCarry then break end
             firePrompt(p)
             local t = os.clock()
             while os.clock() - t < 1.2 and boxCount() <= before do task.wait(0.1) end
-            if boxCount() > before then misses = 0 else misses = misses + 1 end
+            if boxCount() > before then
+                misses = 0
+                startedAt = os.clock()
+                S.jobLost = false
+            else
+                misses = misses + 1
+                if boxCount() == 0 then
+                    if os.clock() - startedAt >= CFG.GrabTimeout then
+                        S.jobLost = true
+                        S.currentJob = nil
+                        jobState.boxes, jobState.instruction = nil, nil
+                        print("[jobfarm] cannot grab for " .. CFG.GrabTimeout .. "s, job lost, rehiring")
+                        return false
+                    end
+                elseif misses >= 2 then
+                    break
+                end
+            end
         end
         local n = boxCount()
-        if n > 0 and not jobState.capacity then S.learned = math.max(S.learned or 0, n) end -- จำความจุไว้ใช้รอบถัดไป
+        if n > 0 and not jobState.capacity then S.learned = math.max(S.learned or 0, n) end
         print("[jobfarm] carrying " .. n .. "/" .. tostring(capacity() or "?"))
         return n > 0 or hasBox()
     end
@@ -679,7 +701,7 @@ do
         local lastCount = boxCount()
         local limit = CFG.DeliverBase + CFG.DeliverPerBox * math.max(lastCount, 1)
         local lastSpot = nil
-        while S.running and (boxCount() > 0 or hasBox()) and os.clock() - lastProgress < limit do
+        while S.running and (boxCount() > 0 or hasBox()) and os.clock() - lastProgress < limit and not (getgenv().JFDead and getgenv().JFDead()) do
             local spot = targetPos()
             local char = lp.Character
             local root = char and char:FindFirstChild("HumanoidRootPart")
@@ -697,7 +719,7 @@ do
             end
             local now = boxCount()
             if now < lastCount then
-                stats.delivered = stats.delivered + (lastCount - now) -- วางกล่องสำเร็จ
+                stats.delivered = stats.delivered + (lastCount - now)
                 lastCount = now
                 lastProgress = os.clock()
                 print("[jobfarm] placed, left " .. lastCount)
@@ -705,21 +727,20 @@ do
             task.wait(0.2)
         end
         if not lastSpot then print("[jobfarm] no target position, instruction=" .. tostring(jobState.instruction)) end
-        -- กล่องสุดท้ายหายแล้วลูปจบก่อนนับ: ต้องนับตรงนี้ (เดิมตกหล่น ทำให้ได้รอบละ 1 กล่อง)
         local final = boxCount()
         if final < lastCount then stats.delivered = stats.delivered + (lastCount - final) end
         local left = final
         if left == 0 and hasBox() then left = 1 end
         if S.running and left > 0 then
-            stats.missed = stats.missed + left -- ส่งไม่ทัน/วางไม่สำเร็จ
+            stats.missed = stats.missed + left
         end
         return boxCount() == 0 and not hasBox()
     end
 
-    local function marketCycle() -- 1 รอบ: รับงาน > หยิบให้เต็ม > ส่งทุกกล่อง
+    local function marketCycle()
         if not working() then takeJob() end
         S.cycles = S.cycles + 1
-        if not jobState.capacity and S.cycles % 8 == 0 then S.learned = nil end -- สุ่มลองความจุใหม่เป็นระยะ
+        if not jobState.capacity and S.cycles % 8 == 0 then S.learned = nil end
         local cap, n = capacity(), boxCount()
         if n == 0 or not cap or n < cap then grab() end
         local ok = boxCount() > 0 or hasBox()
@@ -727,7 +748,6 @@ do
         return ok
     end
 
-    -- เพิ่มงานใหม่: ใส่ชื่อ + cycle() ที่คืน true เมื่อทำรอบนั้นสำเร็จ
     local Jobs = {
         ["Market - ยกกล่อง"] = { cycle = marketCycle },
     }
@@ -736,7 +756,6 @@ do
     table.sort(jobNames)
     local selected = jobNames[1]
 
-    ---------------------------------------------------------------- ATM
     local function findATMs()
         local node = workspace:FindFirstChild("Town")
         node = node and node:FindFirstChild("Publico")
@@ -754,9 +773,14 @@ do
     end
 
     local function doDeposit()
+        local every = CFG.DepositEveryBoxes or 6
         if not CFG.AutoDeposit or not S.cash or os.clock() < S.nextDeposit or not remotes then return end
-        if math.floor(S.cash - CFG.KeepCash) < math.max(CFG.MinDeposit, 1) then return end
-        S.nextDeposit = os.clock() + 60 -- ถ้าพลาด รอก่อนค่อยลองใหม่
+        if stats.delivered - (S.depositMark or 0) < every then return end
+        if math.floor(S.cash - CFG.KeepCash) < 1 then
+            S.depositMark = stats.delivered
+            return
+        end
+        S.nextDeposit = os.clock() + 20
         local atms = findATMs()
         for i = 1, math.min(#atms, 3) do
             if not S.running then return end
@@ -775,6 +799,7 @@ do
                     task.wait(0.5)
                     if ok and S.cash <= CFG.KeepCash + 1 then
                         S.nextDeposit = 0
+                        S.depositMark = stats.delivered
                         stats.deposited = stats.deposited + amount
                         JF.dumpKeys("deposit-result", res)
                         local b = JF.scanBank(res, 0)
@@ -791,13 +816,12 @@ do
         print("[jobfarm] deposit failed, ATMs found " .. #atms)
     end
     local function deposit()
-        S.depositing = true -- กันไม่ให้นับเงินที่ฝาก/ถอนเป็นรายได้
+        S.depositing = true
         local ok, err = pcall(doDeposit)
         S.depositing = false
         if not ok then warn("[jobfarm] deposit error: " .. tostring(err)) end
     end
 
-    ---------------------------------------------------------------- เริ่ม/หยุดฟาร์ม
     local autoToggle
     local busy = false
     local function stopFarm()
@@ -821,21 +845,32 @@ do
         JF.enableDoors()
         busy = true
         task.spawn(function()
-            local fails = 0
+            local fails, lost = 0, 0
             while S.running and JF.alive do
+                if getgenv().JFWaitAlive then getgenv().JFWaitAlive() end
                 local job = Jobs[selected]
                 local ok = job and job.cycle()
                 if ok then
-                    fails = 0
+                    fails, lost = 0, 0
                     print("[jobfarm] cycle ok, boxes " .. stats.delivered .. " / missed " .. stats.missed)
                     deposit()
                 elseif S.running then
-                    fails = fails + 1
-                    print("[jobfarm] fail " .. fails .. "/" .. CFG.MaxFails .. " boxes=" .. boxCount() .. " working=" .. tostring(working()))
-                    if fails >= CFG.MaxFails then
-                        stopFarm()
-                        notify("หยุดอัตโนมัติ: พลาดติดกัน " .. CFG.MaxFails .. " รอบ")
-                        pcall(function() autoToggle:Set(false) end)
+                    if S.jobLost then
+                        lost = lost + 1
+                        print("[jobfarm] job lost " .. lost .. "/6")
+                        if lost >= 6 then
+                            stopFarm()
+                            notify("หยุดอัตโนมัติ: รับงานกลับไม่ได้ 6 รอบ")
+                            pcall(function() autoToggle:Set(false) end)
+                        end
+                    else
+                        fails = fails + 1
+                        print("[jobfarm] fail " .. fails .. "/" .. CFG.MaxFails .. " boxes=" .. boxCount() .. " working=" .. tostring(working()))
+                        if fails >= CFG.MaxFails then
+                            stopFarm()
+                            notify("หยุดอัตโนมัติ: พลาดติดกัน " .. CFG.MaxFails .. " รอบ")
+                            pcall(function() autoToggle:Set(false) end)
+                        end
                     end
                 end
                 task.wait(0.3)
@@ -1063,6 +1098,7 @@ do
         })
     end
 end
+
 -- Server tab (XXSpin) | วางหลังประกาศ MainSection / ConfigTab / Window ของฮับ
 do
     local Players = game:GetService("Players")
