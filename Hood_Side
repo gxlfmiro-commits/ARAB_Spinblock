@@ -1056,6 +1056,301 @@ do
     end
 end
 
+-- ===== AUTO BUY ขั้น 2: ถึงเลเวลแล้วบินไปร้านฮาร์ดแวร์ ซื้อของอัปเกรดงาน แล้วกลับมาฟาร์มต่อ =====
+-- วางต่อท้ายส่วนฟาร์มทั้งหมด (หลัง FARM PART 3 / Auto Respawn) ไม่ต้องแก้โค้ดฟาร์ม
+-- มันครอบ JFWaitAlive ซึ่งฟาร์มเรียกก่อนเริ่มทุกรอบ จึงซื้อได้ตอนรอบก่อนจบแล้ว ไม่ชนกับตอนถือกล่อง
+do
+    -- ===== ตั้งค่า =====
+    local ROLE = "reponedor"          -- role ของงาน Stocker ใน payload (จาก log)
+    local PROGRESS_KEY = "rep"        -- Data kind=progress -> data.rep.level
+    local FORCE_TEST = false          -- true = ไม่สนเลเวล ลองซื้อตัวแรกทันที (ไว้ทดสอบ)
+    local UPGRADES = {
+        -- key "diablito" ยืนยันจาก spy ตอนซื้อ Basic dolly ด้วยมือ (ถอน 6,000 = ซื้อ 4 x 1,500)
+        { name = "Basic dolly", level = 10, price = 1500, key = "diablito" },
+        -- Golden dolly ($6,000, เลเวล 25) ยังไม่รู้ key: เปิด probe/spy แล้วซื้อด้วยมือ 1 ครั้ง ส่ง log มาให้
+        -- { name = "Golden dolly", level = 25, price = 6000, key = "???" },
+    }
+    -- ===================
+
+    local Players = game:GetService("Players")
+    local StarterGui = game:GetService("StarterGui")
+    local HttpService = game:GetService("HttpService")
+    local env = getgenv()
+    local JF = env.JF
+    if not (JF and JF.alive and JF.remotes) then warn("[buy] ต้องวางหลังโค้ดฟาร์ม (ไม่เจอ JF/remotes)") return end
+    if env.JFBuy and env.JFBuy.stop then pcall(env.JFBuy.stop) end
+
+    local S, remotes = JF.S, JF.remotes
+    local lp = Players.LocalPlayer
+    local lvl, shopCounter, shopAt = nil, 3, 0
+    local conns, warned = {}, {}
+    local busy, cooldownUntil, fails = false, 0, {}
+
+    local FILE = "JF_bought_" .. tostring(lp.UserId) .. ".json"
+    local bought = {}
+    if typeof(isfile) == "function" and typeof(readfile) == "function" then
+        pcall(function()
+            if isfile(FILE) then
+                local t = HttpService:JSONDecode(readfile(FILE))
+                if type(t) == "table" then bought = t end
+            end
+        end)
+    end
+    local function saveBought()
+        if typeof(writefile) == "function" then pcall(function() writefile(FILE, HttpService:JSONEncode(bought)) end) end
+    end
+
+    local function log(msg, toast)
+        print("[buy] " .. msg)
+        if toast then
+            pcall(function() StarterGui:SetCore("SendNotification", { Title = "Auto Buy", Text = msg, Duration = 5 }) end)
+        end
+    end
+    local function once(tag, msg)
+        if warned[tag] then return end
+        warned[tag] = true
+        log(msg)
+    end
+    local function dump(v, depth)
+        depth = depth or 0
+        if type(v) ~= "table" then return tostring(v) end
+        if depth >= 2 then return "{...}" end
+        local parts, n = {}, 0
+        for k, x in pairs(v) do
+            n = n + 1
+            if n > 12 then parts[#parts + 1] = "..." break end
+            parts[#parts + 1] = tostring(k) .. "=" .. dump(x, depth + 1)
+        end
+        return "{" .. table.concat(parts, ", ") .. "}"
+    end
+
+    -- ===== อ่านเลเวลงาน + จับตอนเกมเปิดหน้าร้าน (counter) จากอีเวนต์ =====
+    local function setLevel(n, src)
+        if type(n) == "number" and n ~= lvl then
+            lvl = n
+            log("level งาน (" .. src .. ") = " .. n)
+        end
+    end
+    local Data = remotes:FindFirstChild("Data")
+    local Event = remotes:FindFirstChild("Event")
+    if Data then
+        conns[#conns + 1] = Data.OnClientEvent:Connect(function(kind, data)
+            if type(data) ~= "table" then return end
+            if kind == "progress" and type(data[PROGRESS_KEY]) == "table" then
+                setLevel(data[PROGRESS_KEY].level, "progress")
+            elseif kind == "jobs" and type(data.levels) == "table" and type(data.levels[ROLE]) == "table" then
+                local r = data.levels[ROLE]
+                once("jobs.levels", "jobs.levels." .. ROLE .. " = " .. dump(r))
+                setLevel(r.level or r.lvl or r.Level, "jobs")
+            end
+        end)
+    end
+    if Event then
+        conns[#conns + 1] = Event.OnClientEvent:Connect(function(kind, data)
+            if type(data) ~= "table" then return end
+            if (kind == "job" or kind == "jobLevel") and data.role == ROLE then
+                setLevel(data.level, kind)
+            elseif kind == "open" and data.screen == "shop" then
+                if type(data.counter) == "number" then shopCounter = data.counter end
+                shopAt = os.clock()
+                log("เกมเปิดหน้าร้าน type=" .. tostring(data.shopType) .. " counter=" .. tostring(data.counter))
+            end
+        end)
+    end
+
+    -- ===== ตัวช่วย =====
+    local function dead() return env.JFDead and env.JFDead() end
+    local function cancelled() return (not S.running) or dead() or not JF.alive end
+
+    local function owns(up)
+        local a, b = up.key:lower(), up.name:lower()
+        for _, holder in ipairs({ lp:FindFirstChild("Backpack"), lp.Character }) do
+            if holder then
+                for _, t in ipairs(holder:GetChildren()) do
+                    if t:IsA("Tool") then
+                        local n = t.Name:lower()
+                        if n:find(a, 1, true) or n:find(b, 1, true) then return true end
+                    end
+                end
+            end
+        end
+        return false
+    end
+
+    local function pending()
+        for _, up in ipairs(UPGRADES) do
+            if (FORCE_TEST or (lvl and lvl >= up.level)) and not bought[up.key] and (fails[up.key] or 0) < 3 then
+                if owns(up) then
+                    bought[up.key] = true
+                    saveBought()
+                    log(up.name .. " มีอยู่แล้ว ข้าม")
+                else
+                    return up
+                end
+            end
+        end
+        return nil
+    end
+
+    local function findATMs()
+        local node = workspace:FindFirstChild("Town")
+        node = node and node:FindFirstChild("Publico")
+        node = node and node:FindFirstChild("Cajeros")
+        local list = {}
+        local root = lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
+        if not (node and root) then return list end
+        for _, d in ipairs(node:GetDescendants()) do
+            if d:IsA("ProximityPrompt") and d.Parent.Name == "ATMSpot" and JF.promptPos(d) then list[#list + 1] = d end
+        end
+        local from = root.Position
+        table.sort(list, function(a, b) return (JF.promptPos(a) - from).Magnitude < (JF.promptPos(b) - from).Magnitude end)
+        return list
+    end
+
+    local function withdraw(amount)
+        local atms = findATMs()
+        for i = 1, math.min(#atms, 3) do
+            if cancelled() then return false end
+            local p = atms[i]
+            if JF.flyTo(JF.promptPos(p), 3, 60) then
+                JF.settleOnGround()
+                S.bankOpened = false
+                JF.firePrompt(p, true)
+                local t = os.clock()
+                while not S.bankOpened and os.clock() - t < 3 do task.wait(0.1) end
+                if S.bankOpened then
+                    local before = S.cash or 0
+                    S.depositing = true -- กันสคริปต์นับเงินที่ถอนเป็นรายได้
+                    local ok, res = pcall(function()
+                        return remotes.Request:InvokeServer("bank.transfer", { amount = amount, op = "withdraw" })
+                    end)
+                    task.wait(0.6)
+                    S.depositing = false
+                    log("ถอน " .. amount .. " ok=" .. tostring(ok) .. " res=" .. dump(res))
+                    if ok and (S.cash or 0) > before then return true end
+                end
+            end
+        end
+        log("ถอนเงินไม่สำเร็จ (ATM ที่เจอ " .. #atms .. " ตัว)")
+        return false
+    end
+
+    local function findShopPrompt(store, pivot)
+        local best, bestScore
+        for _, d in ipairs(workspace:GetDescendants()) do
+            if d:IsA("ProximityPrompt") and d.Enabled then
+                local pn = d.Parent and d.Parent.Name or ""
+                if pn ~= "ATMSpot" and pn ~= "JobSpot" then
+                    local pos = JF.promptPos(d)
+                    local inside = d:IsDescendantOf(store)
+                    if pos and (inside or (pos - pivot).Magnitude <= 70) then
+                        local score = (pos - pivot).Magnitude - (inside and 1000 or 0)
+                        if not bestScore or score < bestScore then best, bestScore = d, score end
+                    end
+                end
+            end
+        end
+        return best
+    end
+
+    local function openShop()
+        local town = workspace:FindFirstChild("Town")
+        local ed = town and town:FindFirstChild("Edificios")
+        local store = ed and ed:FindFirstChild("Ferreteria")
+        if not (store and store:IsA("PVInstance")) then log("ไม่เจอ Town.Edificios.Ferreteria") return false end
+        local pivot = store:GetPivot().Position
+        log("บินไปร้านฮาร์ดแวร์ " .. tostring(pivot))
+        JF.flyTo(pivot, 8, 60)
+        JF.settleOnGround()
+        local p
+        for _ = 1, 6 do -- ร้านอาจเพิ่งโหลดตอนเข้าใกล้ (StreamingEnabled)
+            if cancelled() then return false end
+            p = findShopPrompt(store, pivot)
+            if p then break end
+            task.wait(0.5)
+        end
+        if not p then log("ไม่เจอ prompt เปิดร้านรอบร้านฮาร์ดแวร์") return false end
+        log("prompt ร้าน: action='" .. p.ActionText .. "' obj='" .. p.ObjectText .. "' " .. p:GetFullName())
+        local pos = JF.promptPos(p)
+        if pos then JF.flyTo(pos, 3, 40) end
+        JF.settleOnGround()
+        for _ = 1, 3 do
+            if cancelled() then return false end
+            local mark = shopAt
+            JF.firePrompt(p, true)
+            local t = os.clock()
+            while shopAt == mark and os.clock() - t < 3 do task.wait(0.1) end
+            if shopAt ~= mark then return true end
+        end
+        log("หน้าร้านไม่เปิดจาก prompt ลองซื้อด้วย counter เดิม=" .. tostring(shopCounter))
+        return true
+    end
+
+    local function doBuy(up)
+        log("เริ่มซื้อ " .. up.name .. " ($" .. up.price .. ") level=" .. tostring(lvl))
+        if (S.cash or 0) < up.price then
+            if not withdraw(math.ceil(up.price - (S.cash or 0))) then cooldownUntil = os.clock() + 60 return end
+            if (S.cash or 0) < up.price then
+                log("เงินในมือยังไม่พอ (" .. tostring(S.cash) .. ") รอเก็บเงินเพิ่ม", true)
+                cooldownUntil = os.clock() + 60
+                return
+            end
+        end
+        if not openShop() then fails[up.key] = (fails[up.key] or 0) + 1 cooldownUntil = os.clock() + 30 return end
+        local before = S.cash or 0
+        local ok, res = pcall(function()
+            return remotes.Request:InvokeServer("shop.buy", { qty = 1, kind = "tool", key = up.key, counter = shopCounter })
+        end)
+        task.wait(0.8)
+        log("shop.buy ok=" .. tostring(ok) .. " res=" .. dump(res))
+        local spent = before - (S.cash or before)
+        if ok and (spent >= up.price * 0.9 or owns(up)) then
+            bought[up.key] = true
+            saveBought()
+            log("ซื้อ " .. up.name .. " สำเร็จ (จ่าย " .. spent .. ")", true)
+        else
+            fails[up.key] = (fails[up.key] or 0) + 1
+            cooldownUntil = os.clock() + 90
+            log("ซื้อ " .. up.name .. " ไม่สำเร็จ ครั้งที่ " .. fails[up.key] .. "/3", true)
+        end
+    end
+
+    local function tick()
+        if busy or os.clock() < cooldownUntil or cancelled() then return end
+        local up = pending()
+        if not up then return end
+        busy = true
+        local ok, err = pcall(doBuy, up)
+        busy = false
+        if not ok then
+            warn("[buy] error: " .. tostring(err))
+            cooldownUntil = os.clock() + 60
+        end
+    end
+
+    -- ครอบ JFWaitAlive (ฟาร์มเรียกก่อนเริ่มทุกรอบ) ถ้ารันซ้ำจะไม่ครอบซ้อน
+    local base = (env.JFBuy_wrapper and env.JFWaitAlive == env.JFBuy_wrapper) and env.JFBuy_base or env.JFWaitAlive
+    local function wrapper()
+        if base then base() end
+        tick()
+    end
+    env.JFBuy_base, env.JFBuy_wrapper = base, wrapper
+    env.JFWaitAlive = wrapper
+
+    env.JFBuy = {
+        tick = tick,
+        state = function() return { level = lvl, counter = shopCounter, bought = bought, fails = fails } end,
+        reset = function() bought, fails = {}, {} saveBought() end,
+        stop = function()
+            for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
+            conns = {}
+            if env.JFWaitAlive == wrapper then env.JFWaitAlive = base end
+        end,
+    }
+    log("พร้อมแล้ว: ซื้อ " .. #UPGRADES .. " รายการเมื่อเลเวลถึง (ตอนนี้ level=" .. tostring(lvl) .. ")")
+end
+
+
 -- Server tab (XXSpin) | วางหลังประกาศ MainSection / ConfigTab / Window ของฮับ
 do
     local Players = game:GetService("Players")
