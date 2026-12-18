@@ -955,7 +955,7 @@ do
 
     local STUCK_SECONDS = 5
     local MOVE_MIN = 2
-    local COOLDOWN = 25
+    local COOLDOWN = 6
     local MAX_RESETS = 3
     local RESET_WINDOW = 180
     local WORK_GRACE = 4.5
