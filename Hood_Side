@@ -186,6 +186,7 @@ infoTab:Button({
     end,
 })
 
+-- ===== FARM PART 1/3 : engine (วางหลังประกาศ FarmTab / ConfigTab / Window ของฮับ) =====
 do
     local Players = game:GetService("Players")
     local RS = game:GetService("ReplicatedStorage")
@@ -195,20 +196,10 @@ do
     local env = getgenv()
     if env.JF and env.JF.unload then pcall(env.JF.unload) end
     if env.jobfarm and env.jobfarm.stop then pcall(env.jobfarm.stop) end
-
     local CFG = {
-        BoxName = "CajaTrabajo_blender",
-        DeliverBase = 15,
-        DeliverPerBox = 4,
-        MaxFails = 5,
-        AutoDeposit = true,
-        MinDeposit = 200,
-        KeepCash = 0,
-        LineWidth = 0.6,
-        LineColor = Color3.fromRGB(195, 160, 255),
-        FlySpeed = 23,
-        MaxCarry = 6,
-        AntiAfk = true,
+        BoxName = "CajaTrabajo_blender", DeliverBase = 15, DeliverPerBox = 4, MaxFails = 5,
+        AutoDeposit = true, MinDeposit = 200, KeepCash = 0, LineWidth = 0.6,
+        LineColor = Color3.fromRGB(195, 160, 255), FlySpeed = 23, MaxCarry = 6, AntiAfk = true,
     }
     local lp = Players.LocalPlayer
     local S = {
@@ -221,7 +212,6 @@ do
     local JF = { CFG = CFG, S = S, stats = stats, alive = true }
     env.JF = JF
     local jobState = S.jobState
-
     local function flat(a, b)
         return Vector3.new(a.X - b.X, 0, a.Z - b.Z).Magnitude
     end
@@ -232,7 +222,6 @@ do
         local part = par and par:FindFirstAncestorWhichIsA("BasePart")
         return part and part.Position or nil
     end
-
     local function scanBank(t, depth)
         if type(t) ~= "table" or depth > 2 then return nil end
         for k, v in pairs(t) do
@@ -260,7 +249,6 @@ do
         print("[jobfarm] " .. tag .. " keys: " .. table.concat(ks, ", "))
     end
     JF.scanBank, JF.dumpKeys = scanBank, dumpKeys
-
     local doorParts, doorConn = {}, nil
     local function isDoorPart(part)
         if not part:IsA("BasePart") then return false end
@@ -299,7 +287,6 @@ do
         end
         doorParts = {}
     end
-
     local remotes = RS:WaitForChild("Remotes", 10)
     JF.remotes = remotes
     if remotes then
@@ -357,7 +344,6 @@ do
     else
         warn("[jobfarm] ไม่เจอ ReplicatedStorage.Remotes (แมพนี้ไม่รองรับ)")
     end
-
     local function physical()
         local c, n = lp.Character, 0
         if not c then return 0 end
@@ -428,7 +414,6 @@ do
         local t = os.clock()
         while os.clock() - t < 1.5 and hum.FloorMaterial == Enum.Material.Air do task.wait(0.05) end
     end
-
     local function castParams()
         local params = RaycastParams.new()
         params.FilterType = Enum.RaycastFilterType.Exclude
@@ -488,7 +473,6 @@ do
         end
         return false
     end
-
     local lineParts = {}
     local function clearLine()
         for _, p in pairs(lineParts) do p:Destroy() end
@@ -519,23 +503,19 @@ do
             prev = nextPos
         end
     end
-
     local function flyTo(target, stop, timeout)
         local char = lp.Character
         local hum = char and char:FindFirstChildOfClass("Humanoid")
         local root = char and char:FindFirstChild("HumanoidRootPart")
         if not (hum and root and target) then return false end
         if flat(root.Position, target) <= stop and math.abs(root.Position.Y - target.Y) < 6 then return true end
-
         local start = root.Position
         local height = hum.RigType == Enum.HumanoidRigType.R6 and 3 or hum.HipHeight + root.Size.Y / 2
         local points
-
         local back = Vector3.new(start.X - target.X, 0, start.Z - target.Z)
         if back.Magnitude > stop then back = back.Unit * stop * 0.8 end
         local direct = Vector3.new(target.X + back.X, start.Y, target.Z + back.Z)
         local blocker = obstacle(start, direct)
-
         if not blocker and math.abs(target.Y - start.Y) < 6 then
             points = { direct }
         else
@@ -554,7 +534,6 @@ do
                 if not obstacle(last, final) then points[#points + 1] = final end
             end
         end
-
         local saved = {}
         local noclip = RunService.Stepped:Connect(function()
             for _, part in ipairs(char:GetDescendants()) do
@@ -564,7 +543,6 @@ do
                 end
             end
         end)
-
         local deadline = os.clock() + timeout
         drawLine(root.Position, points, height)
         for i, point in ipairs(points) do
@@ -574,7 +552,6 @@ do
                 lineParts[i] = nil
             end
         end
-
         clearLine()
         noclip:Disconnect()
         for part in pairs(saved) do part.CanCollide = true end
@@ -582,11 +559,9 @@ do
         root.AssemblyLinearVelocity = Vector3.zero
         return flat(root.Position, target) <= stop + 5
     end
-
     JF.flat, JF.promptPos, JF.hasBox, JF.boxCount, JF.working, JF.capacity = flat, promptPos, hasBox, boxCount, working, capacity
     JF.findPrompt, JF.targetPos, JF.firePrompt = findPrompt, targetPos, firePrompt
     JF.settleOnGround, JF.flyTo, JF.clearLine = settleOnGround, flyTo, clearLine
-
     function JF.unload()
         JF.alive = false
         S.running = false
@@ -606,12 +581,12 @@ do
     env.jobfarm = { stop = JF.unload }
     print("[jobfarm] engine พร้อม")
 end
+-- ===== FARM PART 2/3 : วางต่อจาก PART 1 =====
 do
     local env = getgenv()
     local JF = env.JF
     if not (JF and JF.alive) then warn("[jobfarm] วางส่วน 1/2 ก่อน") return end
     if not (WindUI and MainSection) then warn("[jobfarm] ต้องวางต่อท้ายโค้ด WindUI ของฮับ") return end
-
     local S, CFG, stats = JF.S, JF.CFG, JF.stats
     local jobState = S.jobState
     local remotes = JF.remotes
@@ -619,14 +594,11 @@ do
     local findPrompt, targetPos, firePrompt = JF.findPrompt, JF.targetPos, JF.firePrompt
     local settleOnGround, flyTo = JF.settleOnGround, JF.flyTo
     local lp = game:GetService("Players").LocalPlayer
-
     local function notify(msg)
         pcall(function() WindUI:Notify({ Title = "Job Farm", Content = msg, Duration = 3 }) end)
     end
-
     CFG.GrabTimeout = CFG.GrabTimeout or 8
     CFG.DepositEveryBoxes = CFG.DepositEveryBoxes or 6
-
     local notifyRemote = remotes and remotes:FindFirstChild("Notify")
     if env.JFNotifyConn then pcall(function() env.JFNotifyConn:Disconnect() end) end
     if notifyRemote then
@@ -636,7 +608,6 @@ do
             end
         end)
     end
-
     local function takeJob()
         local p = findPrompt("Take the job")
         if not p then print("[jobfarm] hire prompt not found") return false end
@@ -653,7 +624,6 @@ do
         print("[jobfarm] take job failed")
         return false
     end
-
     local function grab()
         local p = findPrompt("Grab a box")
         if not p then print("[jobfarm] grab prompt not found") return false end
@@ -691,7 +661,6 @@ do
         print("[jobfarm] carrying " .. n .. "/" .. tostring(capacity() or "?"))
         return n > 0 or hasBox()
     end
-
     local function deliver()
         local t = os.clock()
         while S.running and not (jobState.instruction == "job_do_shelf" or jobState.instruction == "job_do_shelf_many") and os.clock() - t < 3 do
@@ -736,7 +705,6 @@ do
         end
         return boxCount() == 0 and not hasBox()
     end
-
     local function marketCycle()
         if not working() then takeJob() end
         S.cycles = S.cycles + 1
@@ -747,7 +715,6 @@ do
         if ok then ok = deliver() end
         return ok
     end
-
     local Jobs = {
         ["Market - ยกกล่อง"] = { cycle = marketCycle },
     }
@@ -755,7 +722,6 @@ do
     for name in pairs(Jobs) do jobNames[#jobNames + 1] = name end
     table.sort(jobNames)
     local selected = jobNames[1]
-
     local function findATMs()
         local node = workspace:FindFirstChild("Town")
         node = node and node:FindFirstChild("Publico")
@@ -771,7 +737,6 @@ do
         table.sort(list, function(a, b) return (promptPos(a) - from).Magnitude < (promptPos(b) - from).Magnitude end)
         return list
     end
-
     local function doDeposit()
         local every = CFG.DepositEveryBoxes or 6
         if not CFG.AutoDeposit or not S.cash or os.clock() < S.nextDeposit or not remotes then return end
@@ -821,7 +786,6 @@ do
         S.depositing = false
         if not ok then warn("[jobfarm] deposit error: " .. tostring(err)) end
     end
-
     local autoToggle
     local busy = false
     local function stopFarm()
@@ -878,9 +842,7 @@ do
             busy = false
         end)
     end
-
 FarmTab:Section({ Title = "Auto Farm :" })
-
     FarmTab:Dropdown({
         Title = "Job :",
         Flag = "JobFarmJob",
@@ -907,7 +869,6 @@ FarmTab:Section({ Title = "Auto Farm :" })
     })
     FarmTab:Divider()
     FarmTab:Section({ Title = "Status :" })
-
     local function fmt(n)
         local s = tostring(math.floor(n or 0))
         local neg = s:sub(1, 1) == "-"
@@ -945,24 +906,21 @@ FarmTab:Section({ Title = "Auto Farm :" })
         end
     end)
 end
-
+-- ===== FARM PART 3/3 : Auto Respawn (ตัวที่แก้ให้รับงานเร็ว) วางต่อจาก PART 2 =====
 do
     local Players = game:GetService("Players")
     local GuiService = game:GetService("GuiService")
     local env = getgenv()
     local lp = Players.LocalPlayer
     local JF = env.JF
-
     if env.JFRespawn and env.JFRespawn.stop then
         pcall(env.JFRespawn.stop)
     end
-
     local enabled = true
     local alive = true
     local deathAt = nil
     local lastClick = 0
     local clicks = 0
-
     local function isDead()
         local c = lp.Character
         local h = c and c:FindFirstChildOfClass("Humanoid")
@@ -971,13 +929,11 @@ do
         end
         return h.Health <= 0 or c:GetAttribute("Ragdolled") == true
     end
-
     local function findButton()
         local pg = lp:FindFirstChild("PlayerGui")
         local g = pg and pg:FindFirstChild("Death")
         return g and g:FindFirstChild("Reaparecer", true)
     end
-
     local function ready(btn)
         local lbl = btn:FindFirstChild("Texto", true)
         if not (lbl and lbl:IsA("TextLabel")) then
@@ -985,7 +941,6 @@ do
         end
         return lbl.Text:gsub("%s+", ""):upper() == "RESPAWN"
     end
-
     local function fire(sig)
         if firesignal and pcall(firesignal, sig) then
             return true
@@ -1004,7 +959,6 @@ do
         end
         return false
     end
-
     local function tap(btn)
         local sg = btn:FindFirstAncestorWhichIsA("ScreenGui")
         local inset = (sg and sg.IgnoreGuiInset) and Vector2.zero or GuiService:GetGuiInset()
@@ -1023,7 +977,6 @@ do
         end)
         return true
     end
-
     local function press(btn, attempt)
         local mode = (attempt - 1) % 3
         if mode == 0 then
@@ -1033,19 +986,31 @@ do
         end
         return tap(btn) and "tap" or "tap(failed)"
     end
-
+    local function resetJob() -- ตายแล้วงานหาย: ล้างสถานะงานทันที ไม่ต้องไปยืนหยิบกล่องรอ timeout
+        local S = JF and JF.S
+        if not S then return end
+        S.jobLost = true
+        S.currentJob = nil
+        local js = S.jobState
+        if js then js.boxes, js.instruction, js.target = nil, nil, nil end
+    end
     env.JFDead = isDead
-
     env.JFWaitAlive = function()
         local t = os.clock()
         while alive and isDead() and (not JF or JF.S.running) and os.clock() - t < 90 do
+            task.wait(0.1)
+        end
+        if os.clock() - t > 0.3 then
+            local t2 = os.clock()
+            while alive and os.clock() - t2 < 3 do
+                local c = lp.Character
+                local h = c and c:FindFirstChildOfClass("Humanoid")
+                if c and c:FindFirstChild("HumanoidRootPart") and h and h.Health > 0 then break end
+                task.wait(0.05)
+            end
             task.wait(0.25)
         end
-        if os.clock() - t > 0.5 then
-            task.wait(1.5)
-        end
     end
-
     task.spawn(function()
         local wasDead = false
         while alive do
@@ -1054,34 +1019,31 @@ do
                 wasDead = true
                 deathAt = os.clock()
                 clicks = 0
+                resetJob()
                 print("[respawn] dead")
             elseif not dead and wasDead then
                 wasDead = false
                 deathAt = nil
-                if JF and JF.S and JF.S.jobState then
-                    JF.S.jobState.boxes = nil
-                end
+                resetJob()
                 print("[respawn] alive again")
             end
             if dead and enabled then
                 local btn = findButton()
-                if btn and ready(btn) and os.clock() - lastClick >= 1.6 then
+                if btn and ready(btn) and os.clock() - lastClick >= 1.0 then
                     lastClick = os.clock()
                     clicks = clicks + 1
-                    task.wait(0.3)
+                    task.wait(0.1)
                     print("[respawn] click " .. clicks .. " via " .. tostring(press(btn, clicks)))
                 end
             end
-            task.wait(0.25)
+            task.wait(0.1)
         end
     end)
-
     env.JFRespawn = {
         stop = function()
             alive = false
         end,
     }
-
     if ConfigTab then
         ConfigTab:Toggle({
             Title = "Auto Respawn",
@@ -1093,6 +1055,7 @@ do
         })
     end
 end
+
 -- Server tab (XXSpin) | วางหลังประกาศ MainSection / ConfigTab / Window ของฮับ
 do
     local Players = game:GetService("Players")
