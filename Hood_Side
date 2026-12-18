@@ -370,16 +370,37 @@ do
         end
         return false
     end
-    local function findPrompt(action)
-        local root = workspace:FindFirstChild("Town")
-        root = root and root:FindFirstChild("Edificios")
-        root = root and root:FindFirstChild("Minimercado")
-        if not root then return nil end
-        for _, d in ipairs(root:GetDescendants()) do
-            if d:IsA("ProximityPrompt") and d.ActionText:find(action, 1, true) then return d end
+
+local function findPrompt(action)
+    local root = workspace:FindFirstChild("Town")
+    root = root and root:FindFirstChild("Edificios")
+    root = root and root:FindFirstChild("Minimercado")
+    if not root then return nil end
+
+    local prompts = {}
+    for _, d in ipairs(root:GetDescendants()) do
+        if d:IsA("ProximityPrompt") then
+            table.insert(prompts, d)
         end
-        return nil
     end
+
+    -- ค้นหาชื่อที่ตรงกันก่อน
+    for _, p in ipairs(prompts) do
+        if p.ActionText == action then
+            return p
+        end
+    end
+
+    -- ถ้าไม่ตรงเป๊ะ ให้ค้นหาแบบบางส่วน
+    for _, p in ipairs(prompts) do
+        if p.ActionText:find(action, 1, true) then
+            return p
+        end
+    end
+
+    return nil
+end
+
     local function targetPos()
         local t = jobState.target
         if typeof(t) ~= "Instance" then return nil end
@@ -609,7 +630,7 @@ do
         end)
     end
     local function takeJob()
-        local p = findPrompt("Take the job")
+        local p = findPrompt("Tomar el trabajo")
         if not p then print("[jobfarm] hire prompt not found") return false end
         local pos = promptPos(p)
         if pos then print("[jobfarm] hire spot arrived=" .. tostring(flyTo(pos, 2, 60))) end
@@ -625,7 +646,7 @@ do
         return false
     end
     local function grab()
-        local p = findPrompt("Grab a box")
+        local p = findPrompt("local p = findPrompt("Coger caja")
         if not p then print("[jobfarm] grab prompt not found") return false end
         flyTo(promptPos(p), 3, 40)
         settleOnGround()
@@ -706,7 +727,9 @@ do
         return boxCount() == 0 and not hasBox()
     end
     local function marketCycle()
-        if not working() then takeJob() end
+if not working() then
+    if not takeJob() then return false end
+    end
         S.cycles = S.cycles + 1
         if not jobState.capacity and S.cycles % 8 == 0 then S.learned = nil end
         local cap, n = capacity(), boxCount()
