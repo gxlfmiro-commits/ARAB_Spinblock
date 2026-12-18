@@ -984,13 +984,19 @@ local function findButton()
     return nil
 end
 
-    local function ready(btn)
-        local lbl = btn:FindFirstChild("Texto", true)
-        if not (lbl and lbl:IsA("TextLabel")) then
-            return deathAt ~= nil and os.clock() - deathAt > 3.6
-        end
-        return lbl.Text:gsub("%s+", ""):upper() == "RESPAWN"
+
+local function ready(btn)
+    local lbl = btn:FindFirstChild("Texto", true)
+
+    if not (lbl and lbl:IsA("TextLabel")) then
+        return deathAt ~= nil and os.clock() - deathAt > 3.6
     end
+
+    local txt = (lbl.Text or ""):gsub("%s+", ""):upper()
+
+    return txt == "RESPAWN" or txt == "REAPARECER"
+end
+
     local function fire(sig)
         if firesignal and pcall(firesignal, sig) then
             return true
