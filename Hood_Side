@@ -901,7 +901,135 @@ FarmTab:Section({ Title = "Auto Farm :" })
     end)
 end
 
+do
+    local Players = game:GetService("Players")
+    local RS = game:GetService("ReplicatedStorage")
+    local env = getgenv()
+    local lp = Players.LocalPlayer
+    local JF = env.JF
 
+    local STUCK_SECONDS = 5
+    local MOVE_MIN = 2
+    local COOLDOWN = 25
+    local MAX_RESETS = 3
+    local RESET_WINDOW = 180
+    local WORK_GRACE = 4.5
+
+    if env.JFStuck and env.JFStuck.stop then
+        pcall(env.JFStuck.stop)
+    end
+
+    local alive = true
+    local enabled = true
+    local lastWork = 0
+    local anchor = nil
+    local anchorAt = os.clock()
+    local lastReset = 0
+    local resets = {}
+    local conns = {}
+
+    local remotes = RS:FindFirstChild("Remotes")
+    local ev = remotes and remotes:FindFirstChild("Event")
+    if ev then
+        conns[#conns + 1] = ev.OnClientEvent:Connect(function(kind, data)
+            if kind == "job" and type(data) == "table" and data.work then
+                lastWork = os.clock()
+            end
+        end)
+    end
+
+    local function isDead()
+        return env.JFDead and env.JFDead() or false
+    end
+
+    local function killSelf()
+        local c = lp.Character
+        local h = c and c:FindFirstChildOfClass("Humanoid")
+        if not h then
+            return false
+        end
+        pcall(function()
+            h.Health = 0
+        end)
+        task.wait(1)
+        if h.Health > 0 and not isDead() then
+            pcall(function()
+                c:BreakJoints()
+            end)
+            task.wait(1)
+        end
+        if h.Health > 0 and not isDead() then
+            pcall(function()
+                h:ChangeState(Enum.HumanoidStateType.Dead)
+            end)
+            task.wait(1)
+        end
+        return isDead() or h.Health <= 0
+    end
+
+    task.spawn(function()
+        while alive and (not JF or JF.alive) do
+            task.wait(0.5)
+            local c = lp.Character
+            local root = c and c:FindFirstChild("HumanoidRootPart")
+            local S = JF and JF.S
+            if not (enabled and S and S.running and root) or isDead() then
+                anchor = nil
+            else
+                local pos = root.Position
+                local now = os.clock()
+                local busy = now - lastWork < WORK_GRACE
+                if not anchor or (pos - anchor).Magnitude > MOVE_MIN or busy or not JF.working() then
+                    anchor = pos
+                    anchorAt = now
+                elseif now - anchorAt >= STUCK_SECONDS and now - lastReset >= COOLDOWN then
+                    lastReset = now
+                    local recent = {}
+                    for _, t in ipairs(resets) do
+                        if now - t < RESET_WINDOW then
+                            recent[#recent + 1] = t
+                        end
+                    end
+                    resets = recent
+                    if #resets >= MAX_RESETS then
+                        print("[stuck] too many resets, stopping farm")
+                        S.running = false
+                        pcall(function()
+                            WindUI:Notify({Title = "Auto Farm", Content = "ติดซ้ำหลายรอบ หยุดฟาร์มให้แล้ว", Duration = 4})
+                        end)
+                    else
+                        resets[#resets + 1] = now
+                        print("[stuck] no movement " .. STUCK_SECONDS .. "s, resetting")
+                        anchor = nil
+                        local ok = killSelf()
+                        print("[stuck] reset " .. (ok and "ok" or "failed"))
+                    end
+                end
+            end
+        end
+    end)
+
+    env.JFStuck = {
+        stop = function()
+            alive = false
+            for _, c in ipairs(conns) do
+                c:Disconnect()
+            end
+            conns = {}
+        end,
+    }
+
+    if ConfigTab then
+        ConfigTab:Toggle({
+            Title = "Reset When Stuck",
+            Flag = "JobFarmStuck",
+            Value = true,
+            Callback = function(v)
+                enabled = v
+            end,
+        })
+    end
+end
 -- Server tab (XXSpin) | วางหลังประกาศ MainSection / ConfigTab / Window ของฮับ
 do
     local Players = game:GetService("Players")
