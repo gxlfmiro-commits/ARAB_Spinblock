@@ -1896,19 +1896,18 @@ do
     })
 end
 
-CheaterTab:Divider()
-CheaterTab:Section({Title = "Anti Kill"})
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local LocalPlayer = Players.LocalPlayer
 
 local SafeZonePos = Vector3.new(-238.82, 255.00, -222.53)
-local TRIGGER = 20 -- teleport when Health < this
-local RELEASE = 30 -- stop when Health > this
+local TRIGGER = 20        -- teleport when Health < this
+local RELEASE = 30        -- stop when Health > this
+local ANCHOR_DELAY = 0.3  -- seconds of pinning before anchoring, so the server receives the new position first
 
 local enabled = false
-local pinned = nil -- { char, cf }
+local pinned = nil -- { char, hrp, hum, cf, t0, anchored, busy, conns }
 local hpConn = nil
 
 local function getAlive()
@@ -1922,34 +1921,93 @@ local function getAlive()
     return char, hrp, hum
 end
 
--- one decision function, called from both HealthChanged and Heartbeat
+local function release()
+    local p = pinned
+    pinned = nil
+    if not p then return end
+
+    for _, c in ipairs(p.conns) do
+        c:Disconnect()
+    end
+
+    if p.hrp and p.hrp.Parent then
+        p.hrp.Anchored = false
+        p.hrp.AssemblyLinearVelocity = Vector3.zero
+        p.hrp.AssemblyAngularVelocity = Vector3.zero
+    end
+    if p.hum and p.hum.Parent then
+        pcall(function() p.hum.PlatformStand = false end)
+    end
+end
+
+-- hold the root part exactly on the target, every time anything runs
+local function pinFrame(p)
+    if pinned ~= p then return end
+
+    local ok = pcall(function()
+        if p.char ~= LocalPlayer.Character or not p.hrp.Parent or p.hum.Health <= 0 then
+            release()
+            return
+        end
+
+        p.busy = true
+        p.hrp.AssemblyLinearVelocity = Vector3.zero
+        p.hrp.AssemblyAngularVelocity = Vector3.zero
+        p.hrp.CFrame = p.cf
+        p.busy = false
+
+        if not p.anchored and os.clock() - p.t0 >= ANCHOR_DELAY then
+            p.hrp.Anchored = true
+            p.anchored = true
+        end
+    end)
+
+    if not ok then release() end
+end
+
+local function startPin(char, hrp, hum)
+    local p = {
+        char = char, hrp = hrp, hum = hum,
+        cf = CFrame.new(SafeZonePos) * hrp.CFrame.Rotation,
+        t0 = os.clock(),
+        anchored = false,
+        busy = false,
+        conns = {},
+    }
+    pinned = p
+
+    hum.PlatformStand = true -- stop the Humanoid from fighting the lock
+
+    table.insert(p.conns, RunService.Stepped:Connect(function() pinFrame(p) end))
+    table.insert(p.conns, RunService.Heartbeat:Connect(function() pinFrame(p) end))
+    table.insert(p.conns, RunService.RenderStepped:Connect(function() pinFrame(p) end))
+
+    -- anything that moves the root part gets snapped back immediately
+    table.insert(p.conns, hrp:GetPropertyChangedSignal("CFrame"):Connect(function()
+        if pinned == p and not p.busy then
+            pinFrame(p)
+        end
+    end))
+
+    pinFrame(p)
+end
+
 local function evaluate()
     if not enabled then return end
 
     local char, hrp, hum = getAlive()
 
-    -- dead, respawned or missing: drop state
-    if not char or (pinned and pinned.char ~= char) then
-        pinned = nil
+    if pinned then
+        if not char or pinned.char ~= char then
+            release()
+        elseif hum.Health > RELEASE then
+            release()
+        end
         return
     end
 
-    if pinned then
-        if hum.Health > RELEASE then
-            pinned = nil
-            hrp.AssemblyLinearVelocity = Vector3.zero
-        else
-            -- not anchored: a moving, unanchored root keeps replicating to the server
-            hrp.AssemblyLinearVelocity = Vector3.zero
-            hrp.AssemblyAngularVelocity = Vector3.zero
-            hrp.CFrame = pinned.cf
-        end
-    elseif hum.Health < TRIGGER then
-        local cf = CFrame.new(SafeZonePos) * hrp.CFrame.Rotation
-        pinned = {char = char, cf = cf}
-        hrp.AssemblyLinearVelocity = Vector3.zero
-        hrp.AssemblyAngularVelocity = Vector3.zero
-        hrp.CFrame = cf
+    if char and hum.Health < TRIGGER then
+        startPin(char, hrp, hum)
     end
 end
 
@@ -1957,11 +2015,10 @@ local function safeEvaluate()
     local ok, err = pcall(evaluate)
     if not ok then
         warn("[AntiKill] " .. tostring(err))
-        pinned = nil
+        pcall(release)
     end
 end
 
--- react the moment health changes, instead of waiting for the next frame
 local function bindHumanoid(char)
     if hpConn then
         hpConn:Disconnect()
@@ -1974,7 +2031,7 @@ local function bindHumanoid(char)
 end
 
 LocalPlayer.CharacterAdded:Connect(function(char)
-    pinned = nil
+    pcall(release)
     task.defer(bindHumanoid, char)
 end)
 if LocalPlayer.Character then
@@ -1990,7 +2047,7 @@ CheaterTab:Toggle({
     Callback = function(on)
         enabled = on and true or false
         if not enabled then
-            pinned = nil
+            pcall(release)
         end
     end
 })
