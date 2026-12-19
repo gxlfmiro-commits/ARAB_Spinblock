@@ -1132,6 +1132,280 @@ do
         })
     end)
 
+-- HIP FIRE: ยิงได้เลยโดยไม่ต้องเข้าสโคป | วางต่อท้ายบล็อก Gun Mod (ใช้ applyTab ตัวเดิม)
+-- หลักการ: ตัวแปร "กำลังเล็ง" ในสคริปต์ปืน (AnacondaControls) เป็น upvalue
+--          ล็อกให้เป็น true ระหว่างถือปืน โดยไม่เรียกกล้องเล็ง (ไม่ซูม ไม่เปลี่ยนมุมกล้อง)
+--          ด่านเช็ก "ต้องเล็งก่อนยิง" ใน fire/shootOnce จึงผ่านเอง
+do
+    local Players = game:GetService("Players")
+    local RunService = game:GetService("RunService")
+    local RS = game:GetService("ReplicatedStorage")
+    local LP = Players.LocalPlayer
+    local UITab = applyTab
+
+    local CFG = {
+        On = (UITab == nil),
+        SyncServer = true, -- ส่งสถานะ aim ให้เซิร์ฟเวอร์เหมือนตอนเล็งจริง
+        Crosshair = true,  -- โชว์จุดเล็งของเกม (CrosshairEvent) ตอนเปิด
+    }
+
+    local env = (typeof(getgenv) == "function" and getgenv()) or _G
+    if env.HipFireStop then pcall(env.HipFireStop) end
+    env.HipFireGen = (env.HipFireGen or 0) + 1
+    local GEN = env.HipFireGen
+    local function alive() return env.HipFireGen == GEN end
+
+    local function notify(text)
+        print("[HipFire] " .. text)
+        pcall(function() WindUI:Notify({ Title = "Hip Fire", Content = text, Duration = 4 }) end)
+    end
+
+    -- executor ต้องมีของพวกนี้ (ของเดิมในฮับใช้ debug.getupvalues / setupvalue อยู่แล้ว)
+    if typeof(getgc) ~= "function" or typeof(getfenv) ~= "function"
+        or not debug or typeof(debug.getupvalues) ~= "function" or typeof(debug.setupvalue) ~= "function" then
+        notify("executor ไม่รองรับ getgc/getfenv/debug.getupvalues/setupvalue")
+        return
+    end
+
+    local Remote = RS:FindFirstChild("SpawnAnacondaAction")
+    local CrossEvent = RS:FindFirstChild("CrosshairEvent")
+
+    local function nameOf(f)
+        local ok, n = pcall(function() return debug.info(f, "n") end)
+        if ok and type(n) == "string" and n ~= "" then return n end
+        local ok2, inf = pcall(debug.getinfo, f)
+        if ok2 and type(inf) == "table" and type(inf.name) == "string" and inf.name ~= "" then return inf.name end
+        return nil
+    end
+
+    local function belongs(f, ctl)
+        local ok, res = pcall(function() return getfenv(f).script == ctl end)
+        return ok and res == true
+    end
+
+    local function scan(ctl, includeTables)
+        local list, byName = {}, {}
+        local ok, gc = pcall(getgc, includeTables)
+        if not ok or type(gc) ~= "table" then return list, byName end
+        for i, f in ipairs(gc) do
+            if type(f) == "function"
+                and (typeof(islclosure) ~= "function" or islclosure(f))
+                and not (typeof(isexecutorclosure) == "function" and isexecutorclosure(f))
+                and belongs(f, ctl) then
+                list[#list + 1] = f
+                local n = nameOf(f)
+                if n and not byName[n] then byName[n] = f end
+            end
+            if i % 5000 == 0 then task.wait() end
+        end
+        return list, byName
+    end
+
+    local function collect(ctl)
+        local list, byName = scan(ctl, false)
+        if not byName.endAim then list, byName = scan(ctl, true) end
+        return list, byName
+    end
+
+    local function readUp(f, i)
+        local ok, ups = pcall(debug.getupvalues, f)
+        if ok and type(ups) == "table" then return ups[i] end
+        return nil
+    end
+
+    -- ตำแหน่ง upvalue ของ "กำลังเล็ง" ในแต่ละฟังก์ชัน (ตามลำดับที่ decompile ให้มา)
+    -- ตรวจซ้ำด้วยการเขียนค่าแล้วอ่านจากอีกฟังก์ชัน ถ้าไม่ใช่ตัวเดียวกันจะไม่ใช้
+    local CANDS = { { "endAim", 1 }, { "startAim", 2 }, { "shootOnce", 4 }, { "fire", 4 } }
+
+    local function buildFlag(byName)
+        local live = {}
+        for _, c in ipairs(CANDS) do
+            local f = byName[c[1]]
+            if f and type(readUp(f, c[2])) == "boolean" then
+                live[#live + 1] = { f = f, i = c[2] }
+            end
+        end
+        if #live < 2 then return nil end
+        local a = live[1]
+        local orig = readUp(a.f, a.i)
+        pcall(debug.setupvalue, a.f, a.i, not orig)
+        local shared = 0
+        for k = 2, #live do
+            if readUp(live[k].f, live[k].i) == (not orig) then shared += 1 end
+        end
+        pcall(debug.setupvalue, a.f, a.i, orig)
+        if shared < 1 then return nil end
+        return {
+            get = function() return readUp(a.f, a.i) end,
+            set = function(v) pcall(debug.setupvalue, a.f, a.i, v) end,
+        }
+    end
+
+    local swaps = {}
+    local function swapRefs(list, old, new)
+        local n = 0
+        for _, g in ipairs(list) do
+            local ok, ups = pcall(debug.getupvalues, g)
+            if ok and type(ups) == "table" then
+                for i, v in pairs(ups) do
+                    if v == old and pcall(debug.setupvalue, g, i, new) then
+                        swaps[#swaps + 1] = { g, i, old }
+                        n += 1
+                    end
+                end
+            end
+        end
+        return n
+    end
+
+    local function serverAim(ctx, state)
+        if not (CFG.SyncServer and Remote and ctx.net) then return end
+        pcall(function() Remote:FireServer(ctx.net.token(), "aim", ctx.tool, state) end)
+    end
+    local function sideForce(ctx)
+        serverAim(ctx, true)
+        if CFG.Crosshair and CrossEvent then pcall(function() CrossEvent:Fire("show", ctx.tool) end) end
+    end
+    local function sideRelease(ctx)
+        serverAim(ctx, false)
+        if CFG.Crosshair and CrossEvent then pcall(function() CrossEvent:Fire("hide", ctx.tool) end) end
+    end
+    local function release(ctx)
+        ctx.forced = false
+        ctx.set(false)
+        sideRelease(ctx)
+    end
+
+    local function patch(tool)
+        local ctx = { tool = tool, ok = false, forced = false, tries = 0 }
+        local ctl = tool:FindFirstChild("AnacondaControls")
+        if not ctl then ctx.why = "ไม่มี AnacondaControls" return ctx end
+
+        local list, byName = collect(ctl)
+        local origEnd = byName.endAim
+        local flag = buildFlag(byName)
+        if not origEnd or not flag then
+            local names = {}
+            for n in pairs(byName) do names[#names + 1] = n end
+            table.sort(names)
+            ctx.why = ("หาตัวแปรเล็งไม่เจอ (closures=%d) ชื่อที่เจอ: %s"):format(#list, table.concat(names, ", "))
+            return ctx
+        end
+        ctx.get, ctx.set = flag.get, flag.set
+
+        local okN, net = pcall(function() return getfenv(origEnd).XXNet end)
+        ctx.net = okN and net or nil
+        if not ctx.net then
+            pcall(function() ctx.net = require(RS.XXSpin.XXNet) end)
+        end
+
+        -- ครอบ endAim: ถ้าเป็นสถานะที่เราล็อกเอง ให้แค่ปลดล็อก ไม่ไปเรียกหยุดกล้องที่ไม่เคยเริ่ม
+        local function wrapEnd(...)
+            if CFG.On and ctx.forced then
+                release(ctx)
+                return
+            end
+            return origEnd(...)
+        end
+        if swapRefs(list, origEnd, wrapEnd) == 0 then
+            ctx.why = "ไม่เจอที่อ้างอิง endAim"
+            return ctx
+        end
+
+        ctx.ok = true
+        return ctx
+    end
+
+    local ctxs = setmetatable({}, { __mode = "k" })
+
+    local function setOn(v)
+        CFG.On = v and true or false
+        if CFG.On then
+            for tool, c in pairs(ctxs) do
+                if not c.ok and not c.busy then ctxs[tool] = nil end
+            end
+        else
+            for _, c in pairs(ctxs) do
+                if c.ok and c.forced then release(c) end
+            end
+        end
+    end
+
+    local conn
+    conn = RunService.Heartbeat:Connect(function()
+        if not alive() then conn:Disconnect() return end
+        if not CFG.On then return end
+        local char = LP.Character
+        local tool = char and char:FindFirstChildOfClass("Tool")
+        if not tool or tool:GetAttribute("IsMeleeFists") == true or tool.Name == "Fists" then return end
+
+        local ctx = ctxs[tool]
+        if not ctx or (not ctx.ok and not ctx.busy and ctx.tries < 5 and os.clock() >= (ctx.retryAt or 0)) then
+            local tries = ctx and ctx.tries or 0
+            local hold = { ok = false, busy = true, tries = tries }
+            ctxs[tool] = hold
+            task.spawn(function()
+                local c = patch(tool)
+                c.tries = tries + 1
+                c.retryAt = os.clock() + 2
+                ctxs[tool] = c
+                if not c.ok and c.tries >= 5 then
+                    notify("แพตช์ปืนไม่สำเร็จ: " .. tostring(c.why))
+                end
+            end)
+            return
+        end
+        if not ctx.ok then return end
+
+        if not LP:GetAttribute("XXSpinEntryComplete") or LP:GetAttribute("XXVirtualCursor") then return end
+        if ctx.get() == false then
+            ctx.set(true)
+            ctx.forced = true
+            sideForce(ctx)
+        end
+    end)
+
+    env.HipFireStop = function()
+        setOn(false)
+        for k = #swaps, 1, -1 do
+            local s = swaps[k]
+            pcall(debug.setupvalue, s[1], s[2], s[3])
+        end
+        table.clear(swaps)
+        pcall(function() conn:Disconnect() end)
+        env.HipFireStop = nil
+    end
+
+    if UITab then
+        UITab:Divider()
+        UITab:Space()
+        UITab:Toggle({
+            Title = "Hip Fire",
+            Desc = "ยิงได้เลยโดยไม่ต้องเข้าสโคป กดยิงแล้วออกทันที กล้องไม่ซูม",
+            Flag = "WM_HipFire",
+            Value = CFG.On,
+            Callback = function(s) setOn(s) end,
+        })
+        UITab:Toggle({
+            Title = "Hip Fire: Sync Server Aim",
+            Desc = "ส่งสถานะ aim ให้เซิร์ฟเวอร์เหมือนตอนเล็งจริง (ปิดถ้ายิงแล้วเซิร์ฟเวอร์ไม่รับ/มีปัญหา)",
+            Flag = "WM_HipFireSync",
+            Value = CFG.SyncServer,
+            Callback = function(s) CFG.SyncServer = s end,
+        })
+        UITab:Toggle({
+            Title = "Hip Fire: Crosshair",
+            Desc = "แสดงจุดเล็งของเกมตอนเปิด Hip Fire (กระสุนออกตรงกลางจอ)",
+            Flag = "WM_HipFireCross",
+            Value = CFG.Crosshair,
+            Callback = function(s) CFG.Crosshair = s end,
+        })
+    else
+        print("[HipFire] เปิดแล้ว (ปิดด้วย getgenv().HipFireStop())")
+    end
+end
+
+
     tab:Divider()
     tab:Space()
 
