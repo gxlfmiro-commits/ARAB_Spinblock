@@ -71,7 +71,7 @@ Window:Tag({
 })
 
 Window:Tag({
-    Title = "V. 1.5.11",
+    Title = "V. 1.7.61",
     Icon = "wrench",
     Color = Color3.fromHex("#F4320B"),
     Radius = 13,
