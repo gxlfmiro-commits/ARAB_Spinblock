@@ -2023,7 +2023,7 @@ local SnapHeightOffset = -7
 local SnapDirection = "Down"
 local SnapDuration = 0.1 -- same quick descent as the original snap
 
-local hold = nil -- { char, hrp, hum, origCF, targetCF, t0, frozen, collide = {}, conns = {} }
+local hold = nil -- { char, hrp, hum, origCF, targetCF, t0, frozen, conns = {} }
 
 local function getCharacterParts()
     local char = LocalPlayer and LocalPlayer.Character
@@ -2061,12 +2061,6 @@ local function stopHold(returnToOrigin)
         c:Disconnect()
     end
 
-    for part, was in pairs(h.collide) do
-        if part and part.Parent then
-            part.CanCollide = was
-        end
-    end
-
     if h.hum and h.hum.Parent then
         pcall(setTrackSpeed, h.hum, 1)
     end
@@ -2096,26 +2090,17 @@ local function startHold()
         targetCF = CFrame.new(pos.X, pos.Y + offset, pos.Z) * origCF.Rotation,
         t0 = os.clock(),
         frozen = false,
-        collide = {},
         conns = {},
     }
     hold = h
 
-    -- noclip for the whole time, plus stiff pose once frozen
+    -- keep the pose stiff once frozen, and bail out if the character is gone
     table.insert(h.conns, RunService.Stepped:Connect(function()
         if hold ~= h then return end
         local ok = pcall(function()
             if not stillValid(h) then
                 stopHold(false)
                 return
-            end
-            for _, part in ipairs(h.char:GetDescendants()) do
-                if part:IsA("BasePart") then
-                    if h.collide[part] == nil then
-                        h.collide[part] = part.CanCollide
-                    end
-                    part.CanCollide = false
-                end
             end
             if h.frozen then
                 setTrackSpeed(h.hum, 0)
@@ -2155,7 +2140,7 @@ local function ToggleHold()
 end
 
 CheaterTab:Button({
-    Title = "Snap cilck",
+    Title = "Snap Click",
     Locked = false,
     Callback = function()
         pcall(ToggleHold)
