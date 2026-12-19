@@ -231,7 +231,7 @@ infoTab:Button({
         FillHits = false,
         HideLines = false,
         FOVMode = "Mouse",
-        Lead = false,
+        Lead = true,
         LeadTime = 0.1,
         PredictY = false,
         MinSpeed = 2,
