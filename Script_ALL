@@ -190,7 +190,6 @@ infoTab:Button({
     end,
 })
 
--- AIM LOCK 1/2: วางแทนบล็อก Aim Silent เดิมทั้งก้อน (เริ่มที่ ;(function() ) | วางก่อน แล้ววาง 2/2 ต่อท้ายทันที
 ;(function()
     local Players = game:GetService("Players")
     local RS = game:GetService("ReplicatedStorage")
@@ -226,12 +225,23 @@ infoTab:Button({
         Jitter = 0.2,
         PickInterval = 0.01,
         Stale = 0.1,
-        TargetNPC = true,
         Overshoot = 3,
         HideLocalImpact = true,
         FillHits = false,
         HideLines = false,
-        FOVMode = "Mouse", -- "Mouse" = วง FOV ตามเมาส์ | "Center" = กลางจอ
+        FOVMode = "Mouse",
+        LeadTime = 0,
+        PredictY = false,
+        MinSpeed = 2,
+        MaxLead = 8,
+        TracerEnabled = true,
+        TracerLife = 1,
+        TracerWidth = 0.12,
+        TracerStartColor = Color3.fromRGB(255, 255, 255),
+        TracerEndColor = Color3.fromRGB(170, 0, 255),
+        LineColor = Color3.fromRGB(170, 0, 255),
+        LineThick = 1,
+        LineTransparency = 0.35,
     }
     local Excluded = {}
     local env = (typeof(getgenv) == "function" and getgenv()) or _G
@@ -279,26 +289,6 @@ infoTab:Button({
         end)
     end
     local targets = {}
-    local npcSet = {}
-    local function addNpc(hum)
-        local m = hum.Parent
-        if m and m:IsA("Model") then npcSet[hum] = true end
-    end
-    task.spawn(function()
-        local n = 0
-        for _, d in ipairs(workspace:GetDescendants()) do
-            if not alive() then return end
-            if d:IsA("Humanoid") then addNpc(d) end
-            n += 1
-            if n % 3000 == 0 then task.wait() end
-        end
-    end)
-    conns[#conns + 1] = workspace.DescendantAdded:Connect(function(d)
-        if d:IsA("Humanoid") then addNpc(d) end
-    end)
-    local function rootOf(m)
-        return m:FindFirstChild("HumanoidRootPart") or m.PrimaryPart or m:FindFirstChild("Torso") or m:FindFirstChild("UpperTorso")
-    end
     local function rescan()
         local list = {}
         for _, p in ipairs(Players:GetPlayers()) do
@@ -309,20 +299,6 @@ infoTab:Button({
                 local root = m and m:FindFirstChild("HumanoidRootPart")
                 if h and h.Health > CFG.MinHealthSkip and head and head:IsA("BasePart") and root then
                     list[#list + 1] = { hum = h, head = head, root = root, model = m }
-                end
-            end
-        end
-        if CFG.TargetNPC then
-            for h in pairs(npcSet) do
-                local m = h.Parent
-                if not m then
-                    npcSet[h] = nil
-                elseif m ~= LP.Character and not Players:GetPlayerFromCharacter(m) and not Excluded[m.Name] then
-                    local head = m:FindFirstChild("Head")
-                    local root = rootOf(m)
-                    if h.Health > CFG.MinHealthSkip and head and head:IsA("BasePart") and root then
-                        list[#list + 1] = { hum = h, head = head, root = root, model = m }
-                    end
                 end
             end
         end
@@ -342,12 +318,13 @@ infoTab:Button({
     local rp = RaycastParams.new()
     rp.FilterType = Enum.RaycastFilterType.Exclude
     pcall(function() rp.RespectCanCollide = true end)
+    rp.IgnoreWater = true
     local function visible(cam, pos, excludeModel)
         local o = cam.CFrame.Position
         local hit = workspace:Raycast(o, pos - o, rp)
         return not hit or hit.Instance:IsDescendantOf(excludeModel)
     end
-    local function aimCenter(cam) -- จุดศูนย์กลางของวง FOV (ใช้ทั้งเลือกเป้า วาดวง และเส้นชี้เป้า)
+    local function aimCenter(cam)
         if CFG.FOVMode == "Mouse" then
             local okM, m = pcall(function() return UIS:GetMouseLocation() end)
             if okM and m then return m end
@@ -389,6 +366,72 @@ infoTab:Button({
         local hit = workspace:Raycast(from, pos - from, rp)
         return not hit or hit.Instance:IsDescendantOf(excludeModel)
     end
+    local track = setmetatable({}, { __mode = "k" })
+    local function sample(root)
+        local now = os.clock()
+        local pos = root.Position
+        local s = track[root]
+        if not s then
+            track[root] = { p = pos, t = now, v = Vector3.zero }
+            return
+        end
+        local dt = now - s.t
+        if dt > 0.5 then
+            s.p, s.t, s.v = pos, now, Vector3.zero
+            return
+        end
+        if dt > 0 then
+            s.v = s.v:Lerp((pos - s.p) / dt, 0.3)
+            s.p, s.t = pos, now
+        end
+    end
+    local function lead(spot, root)
+        local s = track[root]
+        local v = s and s.v or Vector3.zero
+        if not CFG.PredictY then v = Vector3.new(v.X, 0, v.Z) end
+        if v.Magnitude < CFG.MinSpeed or CFG.LeadTime <= 0 then return spot end
+        local off = v * CFG.LeadTime
+        if off.Magnitude > CFG.MaxLead then off = off.Unit * CFG.MaxLead end
+        return spot + off
+    end
+    local function anchorPart(pos)
+        local p = Instance.new("Part")
+        p.Anchored = true
+        p.CanCollide = false
+        p.CanQuery = false
+        p.CanTouch = false
+        p.Transparency = 1
+        p.Size = Vector3.new(0.05, 0.05, 0.05)
+        p.Position = pos
+        p.Parent = workspace
+        local a = Instance.new("Attachment")
+        a.Parent = p
+        return p, a
+    end
+    local function spawnTracer(aimPos)
+        local char = LP.Character
+        local head = char and char:FindFirstChild("Head")
+        if not head then return end
+        local ok, err = pcall(function()
+            if (aimPos - head.Position).Magnitude < 0.01 then return end
+            local p0, a0 = anchorPart(head.Position)
+            local p1, a1 = anchorPart(aimPos)
+            local beam = Instance.new("Beam")
+            beam.Attachment0 = a0
+            beam.Attachment1 = a1
+            beam.FaceCamera = true
+            beam.Segments = 1
+            beam.LightEmission = 1
+            beam.LightInfluence = 0
+            beam.Width0 = CFG.TracerWidth
+            beam.Width1 = CFG.TracerWidth
+            beam.Color = ColorSequence.new(CFG.TracerStartColor, CFG.TracerEndColor)
+            beam.Parent = p0
+            Debris:AddItem(p0, CFG.TracerLife)
+            Debris:AddItem(p1, CFG.TracerLife)
+        end)
+        if not ok then warn("[Aim] tracer error: " .. tostring(err)) end
+    end
     local function rewrite(a)
         if a[2] ~= "shoot" or typeof(a[4]) ~= "Vector3" then return false end
         local tgt = cache.target
@@ -397,11 +440,16 @@ infoTab:Button({
         local cam = workspace.CurrentCamera
         local from = (typeof(a[5]) == "Vector3" and a[5]) or (cam and cam.CFrame.Position)
         if not from then return false end
-        local spot = aimSpotOf(tgt) -- ไม่มีระบบคาดเดาทิศทางแล้ว เล็งตำแหน่งจริงตรงๆ
+        local model = tgt.head.Parent
+        local spot = aimSpotOf(tgt)
+        if CFG.WallCheck and not visibleFrom(from, spot, model) then
+            spot = tgt.root.Position
+            if not visibleFrom(from, spot, model) then return false end
+        end
+        local base = lead(spot, tgt.root)
         local j = CFG.Jitter
-        local aimPos = spot + Vector3.new(
+        local aimPos = base + Vector3.new(
             (math.random() - 0.5) * 2 * j, (math.random() - 0.5) * 2 * j, (math.random() - 0.5) * 2 * j)
-        if CFG.WallCheck and not visibleFrom(from, aimPos, tgt.head.Parent) then return false end
         local dir = aimPos - from
         local dist = dir.Magnitude
         if dist < 0.5 then return false end
@@ -411,6 +459,7 @@ infoTab:Button({
             local pellets = (type(a[8]) == "table" and #a[8] > 0) and #a[8] or 1
             a[8] = table.create(pellets, tgt.head)
         end
+        if CFG.TracerEnabled then spawnTracer(aimPos) end
         return true
     end
     local terrain = workspace:FindFirstChildOfClass("Terrain")
@@ -423,7 +472,6 @@ infoTab:Button({
         end)
     end
     local old
--- AIM LOCK 2/2: วางต่อจาก 1/2 ทันที
     local okHook, errHook = pcall(function()
         old = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
             if self == Remote and CFG.On and alive() and not checkcaller()
@@ -460,39 +508,35 @@ infoTab:Button({
     Instance.new("UICorner", ring).CornerRadius = UDim.new(1, 0)
     local rs = Instance.new("UIStroke", ring)
     rs.Color = Color3.new(1, 1, 1)
-    rs.Thickness = 1.5
-    rs.Transparency = 0.2
+    rs.Thickness = 1
+    rs.Transparency = 0
     local line = Instance.new("Frame")
     line.AnchorPoint = Vector2.new(0.5, 0.5)
-    line.BackgroundTransparency = 0
+    line.BackgroundTransparency = CFG.LineTransparency
     line.BorderSizePixel = 0
     line.Visible = false
     line.Active = false
     line.Parent = gui
-    local dot = Instance.new("Frame") -- วงกลมเล็กๆ ปลายเส้น ตรงตัวที่ล็อก สีรุ้งเดียวกับเส้น
+    local dot = Instance.new("Frame")
     dot.AnchorPoint = Vector2.new(0.5, 0.5)
-    dot.Size = UDim2.fromOffset(6, 6)
+    dot.Size = UDim2.fromOffset(4, 4)
     dot.BackgroundTransparency = 0
     dot.BorderSizePixel = 0
     dot.Visible = false
     dot.Active = false
     dot.Parent = gui
     Instance.new("UICorner", dot).CornerRadius = UDim.new(1, 0)
-    local HUE_SPEED = 0.25 -- รอบสี/วินาที (0.25 = ครบรอบทุก ~4 วิ เห็นเป็นสีรุ้งชัด)
-    local LINE_THICK = 1 -- ความหนาเส้นชี้เป้า (เดิม 1.4)
-    local function rainbow()
-        return Color3.fromHSV((os.clock() * HUE_SPEED) % 1, 0.9, 1)
-    end
     local function setLine(a, b)
         local v = b - a
         local len = v.Magnitude
         if len < 1 then line.Visible, dot.Visible = false, false return end
-        local col = rainbow()
+        local col = CFG.LineColor
         line.Visible = true
-        line.Size = UDim2.fromOffset(math.ceil(len), LINE_THICK)
+        line.Size = UDim2.fromOffset(math.ceil(len), CFG.LineThick)
         line.Position = UDim2.fromOffset((a.X + b.X) / 2, (a.Y + b.Y) / 2)
         line.Rotation = math.deg(math.atan2(v.Y, v.X))
         line.BackgroundColor3 = col
+        line.BackgroundTransparency = CFG.LineTransparency
         dot.Visible = true
         dot.Position = UDim2.fromOffset(b.X, b.Y)
         dot.BackgroundColor3 = col
@@ -503,7 +547,6 @@ infoTab:Button({
         if not alive() then return end
         ring.Visible = CFG.On and CFG.ShowFOV
         ring.Size = UDim2.fromOffset(CFG.FOV * 2, CFG.FOV * 2)
-        rs.Color = rainbow() -- วง FOV สีรุ้งตามเส้น
         local cam = workspace.CurrentCamera
         local center = cam and aimCenter(cam)
         if center then ring.Position = UDim2.fromOffset(center.X, center.Y) end
@@ -519,15 +562,16 @@ infoTab:Button({
             if ok then
                 cache.target = tgt
                 if tgt then cache.t = os.clock() end
-                env.AimLockedChar = tgt and tgt.model or nil -- ให้ ESP รู้ว่าใครถูกล็อกอยู่ (ไฮไลท์แดงอ่อน)
+                env.AimLockedChar = tgt and tgt.model or nil
             elseif not warned then
                 warned = true
                 warn("[Aim] pick error: " .. tostring(tgt))
             end
         end
+        if cache.target then sample(cache.target.root) end
         local tgt = cache.target
         if tgt and tgt.head.Parent and cam then
-            local spot = aimSpotOf(tgt) -- เส้นชี้เป้าจริง ไม่ตามค่านำหน้า
+            local spot = aimSpotOf(tgt)
             local sp, on = cam:WorldToViewportPoint(spot)
             if on then
                 if CFG.HideLines then hideLine() else
@@ -538,6 +582,7 @@ infoTab:Button({
         end
         hideLine()
     end)
+
     CombatTab:Section({ Title = "Aim Silent :" })
     CombatTab:Toggle({
         Title = "Aim Silent",
@@ -548,13 +593,6 @@ infoTab:Button({
     })
 CombatTab:Divider()
 CombatTab:Space()
-    CombatTab:Toggle({
-        Title = "Target Bots (NPC)",
-        Desc = "ล็อกบอทหรือ NPC ด้วย (ปิด = ล็อกเฉพาะผู้เล่นจริง)",
-        Flag = "AimTargetNPC",
-        Value = CFG.TargetNPC,
-        Callback = function(s) CFG.TargetNPC = s end,
-    })
     CombatTab:Toggle({
         Title = "Show FOV",
         Desc = "แสดงวงกลม FOV บนจอ ไว้ดูขอบเขตที่ล็อกเป้า",
