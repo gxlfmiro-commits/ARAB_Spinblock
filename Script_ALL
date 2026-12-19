@@ -1896,65 +1896,101 @@ do
     })
 end
 
+CheaterTab:Divider()
+CheaterTab:Section({Title = "Anti Kill"})
+
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local LocalPlayer = Players.LocalPlayer
 
-local SAFE_POS = Vector3.new(-198.62721252441406, 259.2855224609375, 61.49700927734375)
+local SafeZonePos = Vector3.new(-238.82, 255.00, -222.53)
 local TRIGGER = 20 -- teleport when Health < this
 local RELEASE = 30 -- stop when Health > this
 
 local enabled = false
-local pinned = nil -- { char, hrp, cf }
+local pinned = nil -- { char, cf }
+local hpConn = nil
 
-local function release()
-    local p = pinned
-    pinned = nil
-    if p and p.hrp and p.hrp.Parent then
-        p.hrp.Anchored = false
-        p.hrp.AssemblyLinearVelocity = Vector3.zero
+local function getAlive()
+    local char = LocalPlayer and LocalPlayer.Character
+    if not char or not char.Parent then return end
+
+    local hrp = char:FindFirstChild("HumanoidRootPart")
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if not hrp or not hum or hum.Health <= 0 then return end
+
+    return char, hrp, hum
+end
+
+-- one decision function, called from both HealthChanged and Heartbeat
+local function evaluate()
+    if not enabled then return end
+
+    local char, hrp, hum = getAlive()
+
+    -- dead, respawned or missing: drop state
+    if not char or (pinned and pinned.char ~= char) then
+        pinned = nil
+        return
+    end
+
+    if pinned then
+        if hum.Health > RELEASE then
+            pinned = nil
+            hrp.AssemblyLinearVelocity = Vector3.zero
+        else
+            -- not anchored: a moving, unanchored root keeps replicating to the server
+            hrp.AssemblyLinearVelocity = Vector3.zero
+            hrp.AssemblyAngularVelocity = Vector3.zero
+            hrp.CFrame = pinned.cf
+        end
+    elseif hum.Health < TRIGGER then
+        local cf = CFrame.new(SafeZonePos) * hrp.CFrame.Rotation
+        pinned = {char = char, cf = cf}
+        hrp.AssemblyLinearVelocity = Vector3.zero
+        hrp.AssemblyAngularVelocity = Vector3.zero
+        hrp.CFrame = cf
     end
 end
 
-RunService.Heartbeat:Connect(function()
-    if not enabled then return end
+local function safeEvaluate()
+    local ok, err = pcall(evaluate)
+    if not ok then
+        warn("[AntiKill] " .. tostring(err))
+        pinned = nil
+    end
+end
 
-    pcall(function()
-        local char = LocalPlayer.Character
-        local hrp = char and char:FindFirstChild("HumanoidRootPart")
-        local hum = char and char:FindFirstChildOfClass("Humanoid")
+-- react the moment health changes, instead of waiting for the next frame
+local function bindHumanoid(char)
+    if hpConn then
+        hpConn:Disconnect()
+        hpConn = nil
+    end
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if hum then
+        hpConn = hum.HealthChanged:Connect(safeEvaluate)
+    end
+end
 
-        -- dead, respawned or missing: drop state
-        if not hrp or not hum or hum.Health <= 0 or (pinned and pinned.char ~= char) then
-            pinned = nil
-            return
-        end
-
-        if pinned then
-            if hum.Health > RELEASE then
-                release()
-            else
-                hrp.CFrame = pinned.cf
-            end
-        elseif hum.Health < TRIGGER then
-            local cf = CFrame.new(SAFE_POS) * hrp.CFrame.Rotation
-            pinned = {char = char, hrp = hrp, cf = cf}
-            hrp.AssemblyLinearVelocity = Vector3.zero
-            hrp.CFrame = cf
-            hrp.Anchored = true
-        end
-    end)
+LocalPlayer.CharacterAdded:Connect(function(char)
+    pinned = nil
+    task.defer(bindHumanoid, char)
 end)
+if LocalPlayer.Character then
+    bindHumanoid(LocalPlayer.Character)
+end
+
+RunService.Heartbeat:Connect(safeEvaluate)
 
 CheaterTab:Toggle({
     Title = "Anti Kill",
-    Desc = "กันตายวาปไปsafeทันที",
-    Flag = "AntiKill",
+    Default = false,
     Value = false,
     Callback = function(on)
         enabled = on and true or false
         if not enabled then
-            pcall(release)
+            pinned = nil
         end
     end
 })
