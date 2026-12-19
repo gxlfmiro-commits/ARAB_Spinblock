@@ -1767,7 +1767,10 @@ do
         local imageId = tool:GetAttribute("ImageId") or "NOIMAGE"
         return "NAME_" .. displayName .. "_" .. tool.Name .. "_" .. rarity .. "_" .. imageId
     end
-    local FALLBACK_IMG = "rbxassetid://7072725737"
+    local BLANK_IMG = "rbxassetid://7072725737"
+    local function validImg(id)
+        return type(id) == "string" and id ~= "" and id ~= BLANK_IMG
+    end
     local function preload(imageId)
         if type(imageId) ~= "string" or imageId == "" or PreloadedImages[imageId] then return end
         PreloadedImages[imageId] = true
@@ -1789,7 +1792,7 @@ do
         local imageId = toImageId(tool:GetAttribute("ImageId"))
         if not imageId then
             local okT, tex = pcall(function() return tool.TextureId end)
-            imageId = (okT and toImageId(tex)) or FALLBACK_IMG
+            imageId = okT and toImageId(tex) or nil
         end
         return {
             Name = tool:GetAttribute("DisplayName") or tool.Name,
@@ -1830,12 +1833,12 @@ do
         local first = c and c.first or now
         local key = generateUniqueKey(tool)
         local info = key and WeaponDB[key]
-        local hit = info ~= nil
-        if not info then
-            info = buildInfo(tool)
-            preload(info.ImageId)
+        if not info or not validImg(info.ImageId) then
+            local own = buildInfo(tool)
+            if validImg(own.ImageId) or not info then info = own end
         end
-        infoCache[tool] = { info = info, t = now, first = first, final = hit or now - first > 5 }
+        preload(info.ImageId)
+        infoCache[tool] = { info = info, t = now, first = first, final = validImg(info.ImageId) or now - first > 5 }
         return info
     end
     local function getItems(char, player)
@@ -1845,7 +1848,7 @@ do
             local okI, info = pcall(getWeaponInfo, tool)
             if not okI or not info then return end
             local img = info.ImageId
-            if ImageOK[img] == false then img = FALLBACK_IMG end
+            if not validImg(img) or ImageOK[img] ~= true then return end
             out[#out + 1] = { img = img, color = RARITY_COLORS[info.Rarity] or UNKNOWN_BG }
         end
         for _, c in ipairs(char:GetChildren()) do
@@ -2140,6 +2143,7 @@ EspTab:Space()
         print("[ESP] เปิดแล้ว (ปิดด้วย getgenv().EspStop())")
     end
 end
+
 
 do
     local Players = game:GetService("Players")
