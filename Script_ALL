@@ -1132,10 +1132,11 @@ do
         })
     end)
 
--- HIP FIRE: ยิงได้เลยโดยไม่ต้องเข้าสโคป | วางต่อท้ายบล็อก Gun Mod (ใช้ applyTab ตัวเดิม)
+-- HIP FIRE: เปิดแล้วยิงได้เลยโดยไม่ต้องเข้าสโคป ไม่ขึ้นเป้าอะไรทั้งนั้น | วางต่อท้ายบล็อก Gun Mod (ใช้ applyTab ตัวเดิม)
 -- หลักการ: ตัวแปร "กำลังเล็ง" ในสคริปต์ปืน (AnacondaControls) เป็น upvalue
---          ล็อกให้เป็น true ระหว่างถือปืน โดยไม่เรียกกล้องเล็ง (ไม่ซูม ไม่เปลี่ยนมุมกล้อง)
---          ด่านเช็ก "ต้องเล็งก่อนยิง" ใน fire/shootOnce จึงผ่านเอง
+--          ล็อกให้เป็น true ระหว่างถือปืน โดยไม่เรียกกล้องเล็ง (ไม่ซูม) ด่าน "ต้องเล็งก่อนยิง" จึงผ่านเอง
+--          และตัดคำสั่งโชว์เป้า (show/kick) ที่สคริปต์ปืนส่งไปที่ CrosshairEvent ทิ้ง
+--          แพตช์ปืนล่วงหน้าตั้งแต่อยู่ในกระเป๋า ถือใหม่ก็ยิงออกทันที
 do
     local Players = game:GetService("Players")
     local RunService = game:GetService("RunService")
@@ -1143,12 +1144,9 @@ do
     local LP = Players.LocalPlayer
     local UITab = applyTab
 
-    local CFG = {
-        On = (UITab == nil),
-        SyncServer = true, -- ส่งสถานะ aim ให้เซิร์ฟเวอร์เหมือนตอนเล็งจริง
-        Crosshair = false, -- true = สั่งให้เกมโชว์เป้า + ตัวเลขกระสุน (CrosshairEvent) | false = ไม่ขึ้นเลย
-        OwnCross = false,  -- true = วาดเป้ากลางจอเอง (ปกติปิดไว้ ยิงแล้วไม่ขึ้นอะไรทั้งนั้น)
-    }
+    local ON = (UITab == nil)
+    local SYNC_SERVER = true -- ส่งสถานะ aim ให้เซิร์ฟเวอร์เหมือนตอนเล็งจริง (ภายใน ไม่มีสวิตช์)
+    local MAX_TRIES = 10
 
     local env = (typeof(getgenv) == "function" and getgenv()) or _G
     if env.HipFireStop then pcall(env.HipFireStop) end
@@ -1260,32 +1258,17 @@ do
     end
 
     local function serverAim(ctx, state)
-        if not (CFG.SyncServer and Remote and ctx.net) then return end
+        if not (SYNC_SERVER and Remote and ctx.net) then return end
         pcall(function() Remote:FireServer(ctx.net.token(), "aim", ctx.tool, state) end)
     end
-    local function sideForce(ctx)
-        serverAim(ctx, true)
-        if CrossEvent then
-            pcall(function()
-                local t = ctx.tool
-                if CFG.Crosshair then
-                    local reserve = t:GetAttribute("UnlimitedReserve") and 0 or (t:GetAttribute("MagSize") or 0)
-                    CrossEvent:Fire("ammo", t, t:GetAttribute("Rounds") or 0, reserve)
-                    CrossEvent:Fire("show", t)
-                else
-                    CrossEvent:Fire("hide", t)
-                end
-            end)
-        end
-    end
-    local function sideRelease(ctx)
-        serverAim(ctx, false)
-        if CFG.Crosshair and CrossEvent then pcall(function() CrossEvent:Fire("hide", ctx.tool) end) end
+    local function hideCross(ctx)
+        if CrossEvent then pcall(function() CrossEvent:Fire("hide", ctx.tool) end) end
     end
     local function release(ctx)
         ctx.forced = false
         ctx.set(false)
-        sideRelease(ctx)
+        serverAim(ctx, false)
+        hideCross(ctx)
     end
 
     local function patch(tool)
@@ -1313,7 +1296,7 @@ do
 
         -- ครอบ endAim: ถ้าเป็นสถานะที่เราล็อกเอง ให้แค่ปลดล็อก ไม่ไปเรียกหยุดกล้องที่ไม่เคยเริ่ม
         local function wrapEnd(...)
-            if CFG.On and ctx.forced then
+            if ON and ctx.forced then
                 release(ctx)
                 return
             end
@@ -1324,12 +1307,12 @@ do
             return ctx
         end
 
-        -- ครอบ CrosshairEvent: ตอน Hip Fire ปิดเป้า ให้ตัด "show"/"kick" ที่สคริปต์ปืนสั่งเอง
+        -- ครอบ CrosshairEvent: ตอน Hip Fire ตัด "show"/"kick" ที่สคริปต์ปืนสั่งเองทิ้ง
         -- (ammo/hide ผ่านตามปกติ ตัวเลขกระสุนไม่หาย)
         if CrossEvent then
             local proxy = setmetatable({
                 Fire = function(_, kind, ...)
-                    if not CFG.Crosshair and ctx.forced and (kind == "show" or kind == "kick") then return end
+                    if ON and ctx.forced and (kind == "show" or kind == "kick") then return end
                     return CrossEvent:Fire(kind, ...)
                 end,
             }, {
@@ -1348,105 +1331,92 @@ do
         return ctx
     end
 
-    -- เป้ากลางจอที่วาดเอง: จุดตรงกลาง + ขีดสี่ด้าน ตรงกับจุดที่กระสุนออก (กลางจอ)
-    local cross = Instance.new("ScreenGui")
-    cross.Name = "HipFireCross"
-    cross.ResetOnSpawn = false
-    cross.IgnoreGuiInset = true
-    cross.DisplayOrder = 950
-    do
-        local okU, ui = pcall(function() return gethui and gethui() end)
-        cross.Parent = (okU and ui) or game:GetService("CoreGui")
+    local ctxs = setmetatable({}, { __mode = "k" })
+    local patching = false
+    local nextBackpackScan = 0
+
+    local function wants(tool)
+        return tool:IsA("Tool") and tool.Name ~= "Fists" and tool:GetAttribute("IsMeleeFists") ~= true
+            and tool:FindFirstChild("AnacondaControls") ~= nil
     end
-    local crossRoot = Instance.new("Frame")
-    crossRoot.BackgroundTransparency = 1
-    crossRoot.AnchorPoint = Vector2.new(0.5, 0.5)
-    crossRoot.Position = UDim2.fromScale(0.5, 0.5)
-    crossRoot.Size = UDim2.fromOffset(40, 40)
-    crossRoot.Visible = false
-    crossRoot.Active = false
-    crossRoot.Parent = cross
-    local function bar(x, y, w, h)
-        local f = Instance.new("Frame")
-        f.BackgroundColor3 = Color3.new(1, 1, 1)
-        f.BorderSizePixel = 0
-        f.AnchorPoint = Vector2.new(0.5, 0.5)
-        f.Position = UDim2.fromOffset(x, y)
-        f.Size = UDim2.fromOffset(w, h)
-        f.Active = false
-        local st = Instance.new("UIStroke")
-        st.Color = Color3.new(0, 0, 0)
-        st.Thickness = 1
-        st.Parent = f
-        f.Parent = crossRoot
+
+    local function needs(tool)
+        if not wants(tool) then return false end
+        local c = ctxs[tool]
+        return c == nil or (not c.ok and not c.busy and c.tries < MAX_TRIES and os.clock() >= (c.retryAt or 0))
     end
-    bar(20, 20, 2, 2)    -- จุดกลาง
-    bar(20, 9, 2, 8)     -- บน
-    bar(20, 31, 2, 8)    -- ล่าง
-    bar(9, 20, 8, 2)     -- ซ้าย
-    bar(31, 20, 8, 2)    -- ขวา
-    local crossShown = false
-    local function setOwn(v)
-        v = v and true or false
-        if v ~= crossShown then
-            crossShown = v
-            crossRoot.Visible = v
+
+    local function startPatch(tool)
+        local old = ctxs[tool]
+        local tries = old and old.tries or 0
+        patching = true
+        ctxs[tool] = { ok = false, busy = true, tries = tries }
+        task.spawn(function()
+            local okP, c = pcall(patch, tool)
+            if not okP then c = { tool = tool, ok = false, forced = false, why = tostring(c) } end
+            c.tries = tries + 1
+            c.retryAt = os.clock() + 1
+            ctxs[tool] = c
+            patching = false
+            if not c.ok and c.tries >= MAX_TRIES then
+                notify("แพตช์ปืนไม่สำเร็จ: " .. tostring(c.why))
+            end
+        end)
+    end
+
+    -- แพตช์ล่วงหน้า: ปืนที่ถืออยู่ก่อน แล้วค่อยปืนในกระเป๋า (ทีละกระบอก)
+    local function prepatch()
+        if patching then return end
+        local char = LP.Character
+        local held = char and char:FindFirstChildOfClass("Tool")
+        if held and needs(held) then startPatch(held) return end
+        if os.clock() < nextBackpackScan then return end
+        nextBackpackScan = os.clock() + 0.5
+        local bp = LP:FindFirstChildOfClass("Backpack")
+        if bp then
+            for _, t in ipairs(bp:GetChildren()) do
+                if needs(t) then startPatch(t) return end
+            end
+        end
+        for t in pairs(ctxs) do
+            if not t:IsDescendantOf(game) then ctxs[t] = nil end
         end
     end
 
-    local ctxs = setmetatable({}, { __mode = "k" })
-
     local function setOn(v)
-        CFG.On = v and true or false
-        if CFG.On then
-            for tool, c in pairs(ctxs) do
-                if not c.ok and not c.busy then ctxs[tool] = nil end
-            end
-        else
+        ON = v and true or false
+        if not ON then
             for _, c in pairs(ctxs) do
                 if c.ok and c.forced then release(c) end
+            end
+        else
+            for tool, c in pairs(ctxs) do
+                if not c.ok and not c.busy then ctxs[tool] = nil end
             end
         end
     end
 
     local function step()
-        if not CFG.On then return false end
+        if not ON then return end
+        prepatch()
         local char = LP.Character
         local tool = char and char:FindFirstChildOfClass("Tool")
-        if not tool or tool:GetAttribute("IsMeleeFists") == true or tool.Name == "Fists" then return false end
-
+        if not tool then return end
         local ctx = ctxs[tool]
-        if not ctx or (not ctx.ok and not ctx.busy and ctx.tries < 5 and os.clock() >= (ctx.retryAt or 0)) then
-            local tries = ctx and ctx.tries or 0
-            local hold = { ok = false, busy = true, tries = tries }
-            ctxs[tool] = hold
-            task.spawn(function()
-                local c = patch(tool)
-                c.tries = tries + 1
-                c.retryAt = os.clock() + 2
-                ctxs[tool] = c
-                if not c.ok and c.tries >= 5 then
-                    notify("แพตช์ปืนไม่สำเร็จ: " .. tostring(c.why))
-                end
-            end)
-            return false
-        end
-        if not ctx.ok then return false end
-
-        if not LP:GetAttribute("XXSpinEntryComplete") or LP:GetAttribute("XXVirtualCursor") then return false end
+        if not ctx or not ctx.ok then return end
+        if not LP:GetAttribute("XXSpinEntryComplete") or LP:GetAttribute("XXVirtualCursor") then return end
         if ctx.get() == false then
             ctx.set(true)
             ctx.forced = true
-            sideForce(ctx)
+            serverAim(ctx, true)
+            hideCross(ctx)
         end
-        return ctx.forced == true
     end
 
     local conn
     conn = RunService.Heartbeat:Connect(function()
         if not alive() then conn:Disconnect() return end
-        local forced = step()
-        setOwn(forced and CFG.OwnCross)
+        step()
     end)
 
     env.HipFireStop = function()
@@ -1457,7 +1427,6 @@ do
         end
         table.clear(swaps)
         pcall(function() conn:Disconnect() end)
-        pcall(function() cross:Destroy() end)
         env.HipFireStop = nil
     end
 
@@ -1465,32 +1434,11 @@ do
         UITab:Divider()
         UITab:Space()
         UITab:Toggle({
-            Title = "Hip Fire",
-            Desc = "ยิงได้เลยโดยไม่ต้องเข้าสโคป กดยิงแล้วออกทันที กล้องไม่ซูม",
+            Title = "ยิงแบบไม่เข้าสโคป",
+            Desc = "ยิงได้เลยโดยไม่ต้องเข้าสโคป ไม่ซูม ไม่ขึ้นเป้า ถือปืนแล้วกดยิงออกทันที",
             Flag = "WM_HipFire",
-            Value = CFG.On,
+            Value = ON,
             Callback = function(s) setOn(s) end,
-        })
-        UITab:Toggle({
-            Title = "Hip Fire: Sync Server Aim",
-            Desc = "ส่งสถานะ aim ให้เซิร์ฟเวอร์เหมือนตอนเล็งจริง (ปิดถ้ายิงแล้วเซิร์ฟเวอร์ไม่รับ/มีปัญหา)",
-            Flag = "WM_HipFireSync",
-            Value = CFG.SyncServer,
-            Callback = function(s) CFG.SyncServer = s end,
-        })
-        UITab:Toggle({
-            Title = "Hip Fire: Crosshair (เกม)",
-            Desc = "ปิด = ยิงแล้วไม่ขึ้นเป้าของเกมเลย (ค่าเริ่มต้น) | เปิด = โชว์เป้ากับตัวเลขกระสุนเหมือนตอนเข้าสโคป",
-            Flag = "WM_HipFireCross",
-            Value = CFG.Crosshair,
-            Callback = function(s) CFG.Crosshair = s end,
-        })
-        UITab:Toggle({
-            Title = "Hip Fire: Crosshair (วาดเอง)",
-            Desc = "ปิด = ไม่วาดอะไร (ค่าเริ่มต้น) | เปิด = วาดเป้ากลางจอเอง กระสุนออกตรงกลางจอ",
-            Flag = "WM_HipFireOwnCross",
-            Value = CFG.OwnCross,
-            Callback = function(s) CFG.OwnCross = s end,
         })
     else
         print("[HipFire] เปิดแล้ว (ปิดด้วย getgenv().HipFireStop())")
