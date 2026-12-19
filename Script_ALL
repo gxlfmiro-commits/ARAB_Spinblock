@@ -197,6 +197,7 @@ infoTab:Button({
     local RunService = game:GetService("RunService")
     local CoreGui = game:GetService("CoreGui")
     local Debris = game:GetService("Debris")
+    local TweenService = game:GetService("TweenService")
     local LP = Players.LocalPlayer
     local caps = {
         hookmetamethod = hookmetamethod, newcclosure = newcclosure,
@@ -242,6 +243,18 @@ infoTab:Button({
         LineColor = Color3.fromRGB(170, 0, 255),
         LineThick = 1,
         LineTransparency = 0.35,
+        DotSize = 8,
+        DotRotation = 45,
+        HitGui = true,
+        HitGuiPos = UDim2.fromScale(0.5, 0.6),
+        HitWindow = 1,
+        ComboWindow = 2.5,
+        HitShowTime = 1.2,
+        DmgYellowFrom = 45,
+        DmgRedFrom = 75,
+        DmgGreenColor = Color3.fromRGB(90, 255, 120),
+        DmgYellowColor = Color3.fromRGB(255, 220, 60),
+        DmgRedColor = Color3.fromRGB(255, 60, 60),
     }
     local Excluded = {}
     local env = (typeof(getgenv) == "function" and getgenv()) or _G
@@ -459,6 +472,12 @@ infoTab:Button({
             local pellets = (type(a[8]) == "table" and #a[8] > 0) and #a[8] or 1
             a[8] = table.create(pellets, tgt.head)
         end
+        local w = cache.watch
+        if w and w.hum == tgt.hum then
+            w.t = os.clock()
+        else
+            cache.watch = { hum = tgt.hum, hp = tgt.hum.Health, t = os.clock() }
+        end
         if CFG.TracerEnabled then spawnTracer(aimPos) end
         return true
     end
@@ -490,6 +509,7 @@ infoTab:Button({
         warn("[Aim] ติดตั้ง hook ไม่ได้: " .. tostring(errHook))
         return
     end
+
     local okU, ui = pcall(function() return gethui and gethui() end)
     local gui = Instance.new("ScreenGui")
     gui.Name = "AimGui"
@@ -519,29 +539,108 @@ infoTab:Button({
     line.Parent = gui
     local dot = Instance.new("Frame")
     dot.AnchorPoint = Vector2.new(0.5, 0.5)
-    dot.Size = UDim2.fromOffset(4, 4)
-    dot.BackgroundTransparency = 0
+    dot.Size = UDim2.fromOffset(CFG.DotSize, CFG.DotSize)
+    dot.Rotation = CFG.DotRotation
+    dot.BackgroundTransparency = 1
     dot.BorderSizePixel = 0
     dot.Visible = false
     dot.Active = false
     dot.Parent = gui
-    Instance.new("UICorner", dot).CornerRadius = UDim.new(1, 0)
+    local dotStroke = Instance.new("UIStroke", dot)
+    dotStroke.Color = Color3.new(1, 1, 1)
+    dotStroke.Thickness = 1
     local function setLine(a, b)
         local v = b - a
-        local len = v.Magnitude
-        if len < 1 then line.Visible, dot.Visible = false, false return end
-        local col = CFG.LineColor
-        line.Visible = true
-        line.Size = UDim2.fromOffset(math.ceil(len), CFG.LineThick)
-        line.Position = UDim2.fromOffset((a.X + b.X) / 2, (a.Y + b.Y) / 2)
-        line.Rotation = math.deg(math.atan2(v.Y, v.X))
-        line.BackgroundColor3 = col
-        line.BackgroundTransparency = CFG.LineTransparency
+        local total = v.Magnitude
+        if total < 1 then line.Visible, dot.Visible = false, false return end
         dot.Visible = true
         dot.Position = UDim2.fromOffset(b.X, b.Y)
-        dot.BackgroundColor3 = col
+        dot.Size = UDim2.fromOffset(CFG.DotSize, CFG.DotSize)
+        dot.Rotation = CFG.DotRotation
+        local e = b - v.Unit * math.min(total, CFG.DotSize * 0.71)
+        local w = e - a
+        local len = w.Magnitude
+        if len < 1 then line.Visible = false return end
+        line.Visible = true
+        line.Size = UDim2.fromOffset(math.ceil(len), CFG.LineThick)
+        line.Position = UDim2.fromOffset((a.X + e.X) / 2, (a.Y + e.Y) / 2)
+        line.Rotation = math.deg(math.atan2(w.Y, w.X))
+        line.BackgroundColor3 = CFG.LineColor
+        line.BackgroundTransparency = CFG.LineTransparency
     end
     local function hideLine() line.Visible, dot.Visible = false, false end
+    local hitGui = Instance.new("Frame")
+    hitGui.AnchorPoint = Vector2.new(0.5, 0.5)
+    hitGui.BackgroundTransparency = 1
+    hitGui.Position = CFG.HitGuiPos
+    hitGui.Size = UDim2.fromOffset(200, 54)
+    hitGui.Visible = false
+    hitGui.Active = false
+    hitGui.Parent = gui
+    local hitScale = Instance.new("UIScale", hitGui)
+    local function hitLabel(size, y, h)
+        local t = Instance.new("TextLabel")
+        t.BackgroundTransparency = 1
+        t.Font = Enum.Font.GothamBlack
+        t.TextSize = size
+        t.AnchorPoint = Vector2.new(0.5, 0)
+        t.Position = UDim2.new(0.5, 0, 0, y)
+        t.Size = UDim2.new(1, 0, 0, h)
+        t.TextStrokeColor3 = Color3.new(0, 0, 0)
+        t.TextStrokeTransparency = 0.2
+        t.Active = false
+        t.Parent = hitGui
+        return t
+    end
+    local dmgLabel = hitLabel(30, 0, 34)
+    local comboLabel = hitLabel(13, 34, 18)
+    comboLabel.TextColor3 = CFG.DmgRedColor
+    local combo = { n = 0, t = 0 }
+    local hitToken = 0
+    local fades = {}
+    local function dmgColor(d)
+        if d >= CFG.DmgRedFrom then return CFG.DmgRedColor end
+        if d >= CFG.DmgYellowFrom then return CFG.DmgYellowColor end
+        return CFG.DmgGreenColor
+    end
+    local function showHit(d)
+        if not CFG.HitGui then return end
+        local now = os.clock()
+        if now - combo.t > CFG.ComboWindow then combo.n = 0 end
+        combo.n += 1
+        combo.t = now
+        hitToken += 1
+        local token = hitToken
+        for _, f in ipairs(fades) do pcall(function() f:Cancel() end) end
+        table.clear(fades)
+        dmgLabel.Text = tostring(math.floor(d + 0.5))
+        dmgLabel.TextColor3 = dmgColor(d)
+        dmgLabel.TextTransparency = 0
+        dmgLabel.TextStrokeTransparency = 0.2
+        comboLabel.Visible = combo.n >= 2
+        comboLabel.Text = combo.n .. " HITS COMBO"
+        comboLabel.TextTransparency = 0
+        comboLabel.TextStrokeTransparency = 0.2
+        hitGui.Position = CFG.HitGuiPos
+        hitGui.Visible = true
+        hitScale.Scale = 1.35
+        TweenService:Create(hitScale, TweenInfo.new(0.12, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
+        task.delay(CFG.HitShowTime, function()
+            if token ~= hitToken or not alive() then return end
+            local info = TweenInfo.new(0.3)
+            local goal = { TextTransparency = 1, TextStrokeTransparency = 1 }
+            local f1 = TweenService:Create(dmgLabel, info, goal)
+            local f2 = TweenService:Create(comboLabel, info, goal)
+            fades[1], fades[2] = f1, f2
+            f1.Completed:Connect(function(state)
+                if state == Enum.PlaybackState.Completed and token == hitToken then
+                    hitGui.Visible = false
+                end
+            end)
+            f1:Play()
+            f2:Play()
+        end)
+    end
     local acc, warned = 0, false
     conns[#conns + 1] = RunService.RenderStepped:Connect(function(dt)
         if not alive() then return end
@@ -554,6 +653,16 @@ infoTab:Button({
             hideLine()
             cache.target = nil
             return
+        end
+        local w = cache.watch
+        if w then
+            if os.clock() - w.t > CFG.HitWindow or not w.hum.Parent then
+                cache.watch = nil
+            else
+                local hp = w.hum.Health
+                if hp < w.hp - 0.4 then showHit(w.hp - hp) end
+                w.hp = hp
+            end
         end
         acc += dt
         if acc >= CFG.PickInterval then
@@ -582,7 +691,6 @@ infoTab:Button({
         end
         hideLine()
     end)
-
     CombatTab:Section({ Title = "Aim Silent :" })
     CombatTab:Toggle({
         Title = "Aim Silent",
@@ -599,6 +707,13 @@ CombatTab:Space()
         Flag = "AimShowFOV",
         Value = CFG.ShowFOV,
         Callback = function(s) CFG.ShowFOV = s end,
+    })
+    CombatTab:Toggle({
+        Title = "Hit Damage GUI",
+        Desc = "แสดงดาเมจและคอมโบตอนยิงโดน เขียว = เบา, เหลือง = กลาง, แดง = แรง",
+        Flag = "AimHitGui",
+        Value = CFG.HitGui,
+        Callback = function(s) CFG.HitGui = s end,
     })
     CombatTab:Toggle({
         Title = "Hide Lines",
