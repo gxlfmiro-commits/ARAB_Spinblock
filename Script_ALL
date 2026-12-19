@@ -1767,89 +1767,63 @@ do
         local imageId = tool:GetAttribute("ImageId") or "NOIMAGE"
         return "NAME_" .. displayName .. "_" .. tool.Name .. "_" .. rarity .. "_" .. imageId
     end
-    local BLANK_IMG = "rbxassetid://7072725737"
-    local function validImg(id)
-        return type(id) == "string" and id ~= "" and id ~= BLANK_IMG
-    end
-    local function preload(imageId)
-        if type(imageId) ~= "string" or imageId == "" or PreloadedImages[imageId] then return end
-        PreloadedImages[imageId] = true
-        task.spawn(function()
-            local okP = pcall(function()
-                ContentProvider:PreloadAsync({ imageId }, function(_, status)
-                    ImageOK[imageId] = (status == Enum.AssetFetchStatus.Success)
-                end)
-            end)
-            if not okP and ImageOK[imageId] == nil then ImageOK[imageId] = false end
-        end)
-    end
-    local function toImageId(v)
-        if type(v) == "number" then return "rbxassetid://" .. v end
-        if type(v) == "string" and v ~= "" then return v end
-        return nil
-    end
-    local function buildInfo(tool)
-        local imageId = toImageId(tool:GetAttribute("ImageId"))
-        if not imageId then
-            local okT, tex = pcall(function() return tool.TextureId end)
-            imageId = okT and toImageId(tex) or nil
+    local keyCache = setmetatable({}, { __mode = "k" })
+    local function cachedKey(tool)
+        local k = keyCache[tool]
+        if k == nil then
+            k = generateUniqueKey(tool) or false
+            keyCache[tool] = k
         end
-        return {
-            Name = tool:GetAttribute("DisplayName") or tool.Name,
-            Rarity = tool:GetAttribute("RarityName") or tool:GetAttribute("Rarity") or "Common",
-            ImageId = imageId,
-            ToolName = tool.Name,
-        }
+        return k or nil
     end
     local function registerItems(folder)
         for _, tool in ipairs(folder:GetDescendants()) do
             if not tool:IsA("Tool") then continue end
             local key = generateUniqueKey(tool)
             if not key then continue end
-            local info = buildInfo(tool)
-            WeaponDB[key] = info
-            preload(info.ImageId)
+            local displayName = tool:GetAttribute("DisplayName") or tool.Name
+            local imageId = tool:GetAttribute("ImageId") or "rbxassetid://7072725737"
+            local rarity = tool:GetAttribute("RarityName") or tool:GetAttribute("Rarity") or "Common"
+            WeaponDB[key] = { Name = displayName, Rarity = rarity, ImageId = imageId, ToolName = tool.Name }
+            if imageId and imageId ~= "" and not PreloadedImages[imageId] then
+                PreloadedImages[imageId] = true
+                task.spawn(function()
+                    local okP = pcall(function()
+                        ContentProvider:PreloadAsync({ imageId }, function(_, status)
+                            ImageOK[imageId] = (status == Enum.AssetFetchStatus.Success)
+                        end)
+                    end)
+                    if not okP and ImageOK[imageId] == nil then ImageOK[imageId] = false end
+                end)
+            end
         end
     end
-    task.spawn(function()
-        pcall(function()
-            local itemsFolder = RS:WaitForChild("Items", 5)
-            if itemsFolder then registerItems(itemsFolder) end
-            local info = RS:FindFirstChild("ConsumableItemsInfo")
-            if info then registerItems(info) end
-            for _, obj in ipairs(RS:GetChildren()) do
-                if obj:IsA("Folder") and (obj.Name:find("Weapon") or obj.Name:find("Item") or obj.Name:find("Tool")) then
-                    registerItems(obj)
-                end
+    pcall(function()
+        local itemsFolder = RS:WaitForChild("Items", 5)
+        if itemsFolder then registerItems(itemsFolder) end
+        local info = RS:FindFirstChild("ConsumableItemsInfo")
+        if info then registerItems(info) end
+        for _, obj in ipairs(RS:GetChildren()) do
+            if obj:IsA("Folder") and (obj.Name:find("Weapon") or obj.Name:find("Item") or obj.Name:find("Tool")) then
+                registerItems(obj)
             end
-            registerItems(game:GetService("StarterPack"))
-        end)
-    end)
-    local infoCache = setmetatable({}, { __mode = "k" })
-    local function getWeaponInfo(tool)
-        local now = os.clock()
-        local c = infoCache[tool]
-        if c and (c.final or now - c.t < 1) then return c.info end
-        local first = c and c.first or now
-        local key = generateUniqueKey(tool)
-        local info = key and WeaponDB[key]
-        if not info or not validImg(info.ImageId) then
-            local own = buildInfo(tool)
-            if validImg(own.ImageId) or not info then info = own end
         end
-        preload(info.ImageId)
-        infoCache[tool] = { info = info, t = now, first = first, final = validImg(info.ImageId) or now - first > 5 }
-        return info
+        registerItems(game:GetService("StarterPack"))
+    end)
+    local function getWeaponInfo(tool)
+        if not tool or not tool:IsA("Tool") then return nil end
+        local key = cachedKey(tool)
+        return key and WeaponDB[key]
     end
     local function getItems(char, player)
         local out = {}
         local function add(tool)
-            if #out >= CFG.MaxItems or tool.Name == "Fists" then return end
-            local okI, info = pcall(getWeaponInfo, tool)
-            if not okI or not info then return end
-            local img = info.ImageId
-            if not validImg(img) or ImageOK[img] ~= true then return end
-            out[#out + 1] = { img = img, color = RARITY_COLORS[info.Rarity] or UNKNOWN_BG }
+            if #out >= CFG.MaxItems then return end
+            if tool.Name == "Fists" then return end
+            local info = getWeaponInfo(tool)
+            if not info or not info.ImageId or info.ImageId == "" then return end
+            if ImageOK[info.ImageId] ~= true then return end
+            out[#out + 1] = { img = info.ImageId, color = RARITY_COLORS[info.Rarity] or UNKNOWN_BG, name = tostring(info.Name or "") }
         end
         for _, c in ipairs(char:GetChildren()) do
             if #out >= CFG.MaxItems then break end
