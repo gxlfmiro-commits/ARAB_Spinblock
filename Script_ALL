@@ -1896,15 +1896,17 @@ do
     })
 end
 
+CheaterTab:Divider()
+CheaterTab:Section({Title = "Anti Kill"})
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local LocalPlayer = Players.LocalPlayer
 
 local SafeZonePos = Vector3.new(-238.82, 255.00, -222.53)
-local TRIGGER = 20        -- teleport when Health < this
+local TRIGGER = 1         -- teleport when Health < this
 local RELEASE = 30        -- stop when Health > this
-local ANCHOR_DELAY = 0.3  -- seconds of pinning before anchoring, so the server receives the new position first
+local ANCHOR_DELAY = math.huge -- never anchor: an anchored root part stops replicating its position to the server (set e.g. 0.3 to re-enable)
 
 local enabled = false
 local pinned = nil -- { char, hrp, hum, cf, t0, anchored, busy, conns }
