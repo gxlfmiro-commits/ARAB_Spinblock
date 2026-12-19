@@ -1896,6 +1896,70 @@ do
     })
 end
 
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local LocalPlayer = Players.LocalPlayer
+
+local SAFE_POS = Vector3.new(1223, 254, -521)
+local TRIGGER = 20 -- teleport when Health < this
+local RELEASE = 30 -- stop when Health > this
+
+local enabled = false
+local pinned = nil -- { char, hrp, cf }
+
+local function release()
+    local p = pinned
+    pinned = nil
+    if p and p.hrp and p.hrp.Parent then
+        p.hrp.Anchored = false
+        p.hrp.AssemblyLinearVelocity = Vector3.zero
+    end
+end
+
+RunService.Heartbeat:Connect(function()
+    if not enabled then return end
+
+    pcall(function()
+        local char = LocalPlayer.Character
+        local hrp = char and char:FindFirstChild("HumanoidRootPart")
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+
+        -- dead, respawned or missing: drop state
+        if not hrp or not hum or hum.Health <= 0 or (pinned and pinned.char ~= char) then
+            pinned = nil
+            return
+        end
+
+        if pinned then
+            if hum.Health > RELEASE then
+                release()
+            else
+                hrp.CFrame = pinned.cf
+            end
+        elseif hum.Health < TRIGGER then
+            local cf = CFrame.new(SAFE_POS) * hrp.CFrame.Rotation
+            pinned = {char = char, hrp = hrp, cf = cf}
+            hrp.AssemblyLinearVelocity = Vector3.zero
+            hrp.CFrame = cf
+            hrp.Anchored = true
+        end
+    end)
+end)
+
+CheaterTab:Toggle({
+    Title = "Anti Kill",
+    Desc = "กันตายวาปไปsafeทันที",
+    Flag = "AntiKill",
+    Value = false,
+    Callback = function(on)
+        enabled = on and true or false
+        if not enabled then
+            pcall(release)
+        end
+    end
+})
+
+
 -- ===== Anti AFK (กันโดนเตะเพราะไม่ขยับนาน) =====
 do
     local Players = game:GetService("Players")
@@ -1948,7 +2012,7 @@ do
 end
 
 CheaterTab:Divider()
-CheaterTab:Section({Title = "Snap PC key [ Z ]"})
+CheaterTab:Section({Title = "Burrow PC key [ Z ]"})
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -1957,11 +2021,9 @@ local LocalPlayer = Players.LocalPlayer
 
 local SnapHeightOffset = -7
 local SnapDirection = "Down"
-local SnapDuration = 0.1
 
-local isRunning = false
+local burrow = nil -- { char, hrp, hum, origY, collide = {[part] = bool}, conns = {} }
 
--- Returns char, hrp, hum only if the character is alive and fully loaded
 local function getCharacterParts()
     local char = LocalPlayer and LocalPlayer.Character
     if not char or not char.Parent then return end
@@ -1973,52 +2035,99 @@ local function getCharacterParts()
     return char, hrp, hum
 end
 
-local function SnapQuick()
-    if isRunning then return end
+local function targetY(b)
+    local offset = math.abs(SnapHeightOffset)
+    if SnapDirection == "Down" then offset = -offset end
+    return b.origY + offset
+end
 
+local function stopBurrow(returnToOrigin)
+    local b = burrow
+    burrow = nil
+    if not b then return end
+
+    for _, c in ipairs(b.conns) do
+        c:Disconnect()
+    end
+
+    for part, was in pairs(b.collide) do
+        if part and part.Parent then
+            part.CanCollide = was
+        end
+    end
+
+    if returnToOrigin and b.hrp and b.hrp.Parent and b.hum and b.hum.Health > 0 then
+        local pos = b.hrp.Position
+        b.hrp.CFrame = CFrame.new(pos.X, b.origY, pos.Z) * b.hrp.CFrame.Rotation
+        b.hrp.AssemblyLinearVelocity = Vector3.zero
+    end
+end
+
+local function stillValid(b)
+    return b.char == LocalPlayer.Character
+        and b.char.Parent ~= nil
+        and b.hrp.Parent ~= nil
+        and b.hum.Parent ~= nil
+        and b.hum.Health > 0
+end
+
+local function startBurrow()
     local char, hrp, hum = getCharacterParts()
     if not char then return end
 
-    isRunning = true
+    local b = {
+        char = char, hrp = hrp, hum = hum,
+        origY = hrp.Position.Y,
+        collide = {},
+        conns = {},
+    }
+    burrow = b
 
-    local conn
-    local function cleanup()
-        if conn then
-            conn:Disconnect()
-            conn = nil
-        end
-        if hum and hum.Parent then
-            pcall(function() hum.Sit = false end)
-        end
-        isRunning = false
-    end
-
-    local ok, err = pcall(function()
-        hum.Sit = true
-
-        local origY = hrp.Position.Y
-        local offset = math.abs(SnapHeightOffset)
-        if SnapDirection == "Down" then offset = -offset end
-
-        conn = RunService.RenderStepped:Connect(function()
-            -- character died or got removed mid-snap
-            if not hrp or not hrp.Parent or not hum or hum.Health <= 0 then
-                cleanup()
+    -- before physics: no collision (the Humanoid re-enables it every frame), no vertical drift
+    table.insert(b.conns, RunService.Stepped:Connect(function()
+        if burrow ~= b then return end
+        local ok = pcall(function()
+            if not stillValid(b) then
+                stopBurrow(false)
                 return
             end
-
-            local pos = hrp.Position
-            local target = CFrame.new(pos.X, origY + offset, pos.Z) * hrp.CFrame.Rotation
-            hrp.CFrame = hrp.CFrame:Lerp(target, 0.8)
+            for _, part in ipairs(b.char:GetDescendants()) do
+                if part:IsA("BasePart") then
+                    if b.collide[part] == nil then
+                        b.collide[part] = part.CanCollide
+                    end
+                    part.CanCollide = false
+                end
+            end
+            local v = b.hrp.AssemblyLinearVelocity
+            b.hrp.AssemblyLinearVelocity = Vector3.new(v.X, 0, v.Z)
         end)
+        if not ok then stopBurrow(false) end
+    end))
 
-        task.wait(SnapDuration)
-    end)
+    -- before render: hold the depth, X/Z stay free
+    table.insert(b.conns, RunService.RenderStepped:Connect(function()
+        if burrow ~= b then return end
+        local ok = pcall(function()
+            if not stillValid(b) then
+                stopBurrow(false)
+                return
+            end
+            local pos = b.hrp.Position
+            local y = targetY(b)
+            if math.abs(pos.Y - y) > 0.01 then
+                b.hrp.CFrame = CFrame.new(pos.X, y, pos.Z) * b.hrp.CFrame.Rotation
+            end
+        end)
+        if not ok then stopBurrow(false) end
+    end))
+end
 
-    cleanup() -- always runs, even if the pcall failed
-
-    if not ok then
-        warn("[SnapQuick] " .. tostring(err))
+local function ToggleBurrow()
+    if burrow then
+        stopBurrow(true)
+    else
+        startBurrow()
     end
 end
 
@@ -2026,7 +2135,7 @@ CheaterTab:Button({
     Title = "Snap Click",
     Locked = false,
     Callback = function()
-        pcall(SnapQuick)
+        pcall(ToggleBurrow)
     end
 })
 
@@ -2057,9 +2166,10 @@ UserInputService.InputBegan:Connect(function(input, gpe)
     if gpe then return end
     if UserInputService:GetFocusedTextBox() then return end
     if input.KeyCode == Enum.KeyCode.Z then
-        pcall(SnapQuick)
+        pcall(ToggleBurrow)
     end
 end)
+
 
 do
     local Players = game:GetService("Players")
