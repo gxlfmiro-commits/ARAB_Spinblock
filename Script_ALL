@@ -1947,6 +1947,120 @@ do
     _G.StartAntiAFK, _G.StopAntiAFK = startAFK, stopAFK
 end
 
+CheaterTab:Divider()
+CheaterTab:Section({Title = "Snap PC key [ Z ]"})
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local LocalPlayer = Players.LocalPlayer
+
+local SnapHeightOffset = -7
+local SnapDirection = "Down"
+local SnapDuration = 0.1
+
+local isRunning = false
+
+-- Returns char, hrp, hum only if the character is alive and fully loaded
+local function getCharacterParts()
+    local char = LocalPlayer and LocalPlayer.Character
+    if not char or not char.Parent then return end
+
+    local hrp = char:FindFirstChild("HumanoidRootPart")
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if not hrp or not hum or hum.Health <= 0 then return end
+
+    return char, hrp, hum
+end
+
+local function SnapQuick()
+    if isRunning then return end
+
+    local char, hrp, hum = getCharacterParts()
+    if not char then return end
+
+    isRunning = true
+
+    local conn
+    local function cleanup()
+        if conn then
+            conn:Disconnect()
+            conn = nil
+        end
+        if hum and hum.Parent then
+            pcall(function() hum.Sit = false end)
+        end
+        isRunning = false
+    end
+
+    local ok, err = pcall(function()
+        hum.Sit = true
+
+        local origY = hrp.Position.Y
+        local offset = math.abs(SnapHeightOffset)
+        if SnapDirection == "Down" then offset = -offset end
+
+        conn = RunService.RenderStepped:Connect(function()
+            -- character died or got removed mid-snap
+            if not hrp or not hrp.Parent or not hum or hum.Health <= 0 then
+                cleanup()
+                return
+            end
+
+            local pos = hrp.Position
+            local target = CFrame.new(pos.X, origY + offset, pos.Z) * hrp.CFrame.Rotation
+            hrp.CFrame = hrp.CFrame:Lerp(target, 0.8)
+        end)
+
+        task.wait(SnapDuration)
+    end)
+
+    cleanup() -- always runs, even if the pcall failed
+
+    if not ok then
+        warn("[SnapQuick] " .. tostring(err))
+    end
+end
+
+CheaterTab:Button({
+    Title = "Snap Click",
+    Locked = false,
+    Callback = function()
+        pcall(SnapQuick)
+    end
+})
+
+CheaterTab:Slider({
+    Title = "Snap Depth",
+    Flag = "SnapHeightOffset",
+    Step = 1,
+    Value = {Min = 1, Max = 50, Default = math.abs(SnapHeightOffset)},
+    Callback = function(val)
+        val = tonumber(val)
+        if not val then return end
+        SnapHeightOffset = (SnapDirection == "Down" and -1 or 1) * math.abs(val)
+    end
+})
+
+CheaterTab:Dropdown({
+    Title = "Snap Direction",
+    Values = {"Down", "Up"},
+    Value = SnapDirection,
+    Callback = function(opt)
+        if opt ~= "Down" and opt ~= "Up" then return end
+        SnapDirection = opt
+        SnapHeightOffset = (opt == "Down" and -1 or 1) * math.abs(SnapHeightOffset)
+    end
+})
+
+UserInputService.InputBegan:Connect(function(input, gpe)
+    if gpe then return end
+    if UserInputService:GetFocusedTextBox() then return end
+    if input.KeyCode == Enum.KeyCode.Z then
+        pcall(SnapQuick)
+    end
+end)
+
 do
     local Players = game:GetService("Players")
     local RunService = game:GetService("RunService")
