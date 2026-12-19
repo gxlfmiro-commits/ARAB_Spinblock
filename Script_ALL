@@ -1900,7 +1900,7 @@ local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local LocalPlayer = Players.LocalPlayer
 
-local SAFE_POS = Vector3.new(1223, 254, -521)
+local SAFE_POS = Vector3.new(-198.62721252441406, 259.2855224609375, 61.49700927734375)
 local TRIGGER = 20 -- teleport when Health < this
 local RELEASE = 30 -- stop when Health > this
 
