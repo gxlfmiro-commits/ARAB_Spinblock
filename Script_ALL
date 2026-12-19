@@ -2012,7 +2012,7 @@ do
 end
 
 CheaterTab:Divider()
-CheaterTab:Section({Title = "Burrow PC key [ Z ]"})
+CheaterTab:Section({Title = "Snap Hold PC key [ Z ]"})
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -2021,8 +2021,9 @@ local LocalPlayer = Players.LocalPlayer
 
 local SnapHeightOffset = -7
 local SnapDirection = "Down"
+local SnapDuration = 0.1 -- same quick descent as the original snap
 
-local burrow = nil -- { char, hrp, hum, origY, collide = {[part] = bool}, conns = {} }
+local hold = nil -- { char, hrp, hum, origCF, targetCF, t0, frozen, collide = {}, conns = {} }
 
 local function getCharacterParts()
     local char = LocalPlayer and LocalPlayer.Character
@@ -2035,107 +2036,129 @@ local function getCharacterParts()
     return char, hrp, hum
 end
 
-local function targetY(b)
-    local offset = math.abs(SnapHeightOffset)
-    if SnapDirection == "Down" then offset = -offset end
-    return b.origY + offset
+local function stillValid(h)
+    return h.char == LocalPlayer.Character
+        and h.char.Parent ~= nil
+        and h.hrp.Parent ~= nil
+        and h.hum.Parent ~= nil
+        and h.hum.Health > 0
 end
 
-local function stopBurrow(returnToOrigin)
-    local b = burrow
-    burrow = nil
-    if not b then return end
+local function setTrackSpeed(hum, speed)
+    local animator = hum:FindFirstChildOfClass("Animator")
+    if not animator then return end
+    for _, track in ipairs(animator:GetPlayingAnimationTracks()) do
+        track:AdjustSpeed(speed)
+    end
+end
 
-    for _, c in ipairs(b.conns) do
+local function stopHold(returnToOrigin)
+    local h = hold
+    hold = nil
+    if not h then return end
+
+    for _, c in ipairs(h.conns) do
         c:Disconnect()
     end
 
-    for part, was in pairs(b.collide) do
+    for part, was in pairs(h.collide) do
         if part and part.Parent then
             part.CanCollide = was
         end
     end
 
-    if returnToOrigin and b.hrp and b.hrp.Parent and b.hum and b.hum.Health > 0 then
-        local pos = b.hrp.Position
-        b.hrp.CFrame = CFrame.new(pos.X, b.origY, pos.Z) * b.hrp.CFrame.Rotation
-        b.hrp.AssemblyLinearVelocity = Vector3.zero
+    if h.hum and h.hum.Parent then
+        pcall(setTrackSpeed, h.hum, 1)
+    end
+
+    if h.hrp and h.hrp.Parent then
+        h.hrp.Anchored = false
+        h.hrp.AssemblyLinearVelocity = Vector3.zero
+        h.hrp.AssemblyAngularVelocity = Vector3.zero
+        if returnToOrigin and h.hum and h.hum.Health > 0 then
+            h.hrp.CFrame = h.origCF
+        end
     end
 end
 
-local function stillValid(b)
-    return b.char == LocalPlayer.Character
-        and b.char.Parent ~= nil
-        and b.hrp.Parent ~= nil
-        and b.hum.Parent ~= nil
-        and b.hum.Health > 0
-end
-
-local function startBurrow()
+local function startHold()
     local char, hrp, hum = getCharacterParts()
     if not char then return end
 
-    local b = {
+    local offset = math.abs(SnapHeightOffset)
+    if SnapDirection == "Down" then offset = -offset end
+
+    local origCF = hrp.CFrame
+    local pos = origCF.Position
+    local h = {
         char = char, hrp = hrp, hum = hum,
-        origY = hrp.Position.Y,
+        origCF = origCF,
+        targetCF = CFrame.new(pos.X, pos.Y + offset, pos.Z) * origCF.Rotation,
+        t0 = os.clock(),
+        frozen = false,
         collide = {},
         conns = {},
     }
-    burrow = b
+    hold = h
 
-    -- before physics: no collision (the Humanoid re-enables it every frame), no vertical drift
-    table.insert(b.conns, RunService.Stepped:Connect(function()
-        if burrow ~= b then return end
+    -- noclip for the whole time, plus stiff pose once frozen
+    table.insert(h.conns, RunService.Stepped:Connect(function()
+        if hold ~= h then return end
         local ok = pcall(function()
-            if not stillValid(b) then
-                stopBurrow(false)
+            if not stillValid(h) then
+                stopHold(false)
                 return
             end
-            for _, part in ipairs(b.char:GetDescendants()) do
+            for _, part in ipairs(h.char:GetDescendants()) do
                 if part:IsA("BasePart") then
-                    if b.collide[part] == nil then
-                        b.collide[part] = part.CanCollide
+                    if h.collide[part] == nil then
+                        h.collide[part] = part.CanCollide
                     end
                     part.CanCollide = false
                 end
             end
-            local v = b.hrp.AssemblyLinearVelocity
-            b.hrp.AssemblyLinearVelocity = Vector3.new(v.X, 0, v.Z)
+            if h.frozen then
+                setTrackSpeed(h.hum, 0)
+            end
         end)
-        if not ok then stopBurrow(false) end
+        if not ok then stopHold(false) end
     end))
 
-    -- before render: hold the depth, X/Z stay free
-    table.insert(b.conns, RunService.RenderStepped:Connect(function()
-        if burrow ~= b then return end
+    -- quick Lerp down like the original, then lock in place
+    table.insert(h.conns, RunService.RenderStepped:Connect(function()
+        if hold ~= h or h.frozen then return end
         local ok = pcall(function()
-            if not stillValid(b) then
-                stopBurrow(false)
+            if not stillValid(h) then
+                stopHold(false)
                 return
             end
-            local pos = b.hrp.Position
-            local y = targetY(b)
-            if math.abs(pos.Y - y) > 0.01 then
-                b.hrp.CFrame = CFrame.new(pos.X, y, pos.Z) * b.hrp.CFrame.Rotation
+            if os.clock() - h.t0 < SnapDuration then
+                h.hrp.CFrame = h.hrp.CFrame:Lerp(h.targetCF, 0.8)
+            else
+                h.hrp.CFrame = h.targetCF
+                h.hrp.AssemblyLinearVelocity = Vector3.zero
+                h.hrp.AssemblyAngularVelocity = Vector3.zero
+                h.hrp.Anchored = true
+                h.frozen = true
             end
         end)
-        if not ok then stopBurrow(false) end
+        if not ok then stopHold(false) end
     end))
 end
 
-local function ToggleBurrow()
-    if burrow then
-        stopBurrow(true)
+local function ToggleHold()
+    if hold then
+        stopHold(true)
     else
-        startBurrow()
+        startHold()
     end
 end
 
 CheaterTab:Button({
-    Title = "Snap Click",
+    Title = "Snap cilck",
     Locked = false,
     Callback = function()
-        pcall(ToggleBurrow)
+        pcall(ToggleHold)
     end
 })
 
@@ -2166,7 +2189,7 @@ UserInputService.InputBegan:Connect(function(input, gpe)
     if gpe then return end
     if UserInputService:GetFocusedTextBox() then return end
     if input.KeyCode == Enum.KeyCode.Z then
-        pcall(ToggleBurrow)
+        pcall(ToggleHold)
     end
 end)
 
