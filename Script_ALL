@@ -231,7 +231,7 @@ infoTab:Button({
         FillHits = false,
         HideLines = false,
         FOVMode = "Mouse",
-        Lead = true,
+        Lead = false,
         LeadTime = 0.1,
         PredictY = false,
         MinSpeed = 2,
@@ -261,6 +261,7 @@ infoTab:Button({
     }
     local Excluded = {}
     local env = (typeof(getgenv) == "function" and getgenv()) or _G
+    env.AimExcluded = Excluded
     env.AimGen = (env.AimGen or 0) + 1
     local GEN = env.AimGen
     local function alive() return env.AimGen == GEN end
@@ -270,40 +271,6 @@ infoTab:Button({
     end
     local conns = {}
     env.AimConns = conns
-    local highlights = {}
-    local function applyHighlight(p)
-        local char = p.Character
-        if not char then return end
-        if highlights[p] and highlights[p].Parent then return end
-        local h = Instance.new("Highlight")
-        h.FillColor = Color3.fromRGB(0, 255, 0)
-        h.OutlineColor = Color3.fromRGB(0, 255, 0)
-        h.FillTransparency = 0.6
-        h.Adornee = char
-        h.Parent = char
-        highlights[p] = h
-    end
-    local function clearHighlight(p)
-        if highlights[p] then
-            pcall(function() highlights[p]:Destroy() end)
-            highlights[p] = nil
-        end
-    end
-    local function refreshHighlights()
-        for _, p in ipairs(Players:GetPlayers()) do
-            if Excluded[p.Name] then applyHighlight(p) else clearHighlight(p) end
-        end
-    end
-    conns[#conns + 1] = Players.PlayerAdded:Connect(function(p)
-        p.CharacterAdded:Connect(function()
-            if Excluded[p.Name] then task.wait(0.5) applyHighlight(p) end
-        end)
-    end)
-    for _, p in ipairs(Players:GetPlayers()) do
-        conns[#conns + 1] = p.CharacterAdded:Connect(function()
-            if Excluded[p.Name] then task.wait(0.5) applyHighlight(p) end
-        end)
-    end
     local targets = {}
     local function rescan()
         local list = {}
@@ -833,7 +800,7 @@ CombatTab:Space()
     local excludeDropdown
     excludeDropdown = CombatTab:Dropdown({
         Title = "Exclude Players",
-        Desc = "เลือกผู้เล่นที่จะไม่ล็อก (ไฮไลท์เขียว) กดซ้ำเพื่อเอาออกได้จนว่าง",
+        Desc = "เลือกผู้เล่นที่จะไม่ล็อก (ชื่อและไฮไลท์ใน ESP จะเป็นสีเขียว) กดซ้ำเพื่อเอาออกได้จนว่าง",
         Values = playerNames(),
         Multi = true,
         AllowNone = true,
@@ -854,7 +821,6 @@ CombatTab:Space()
             elseif type(selected) == "string" and selected ~= "" then
                 Excluded[selected] = true
             end
-            refreshHighlights()
         end,
     })
     local function tryRefreshDropdown()
@@ -866,7 +832,6 @@ CombatTab:Space()
     conns[#conns + 1] = Players.PlayerAdded:Connect(function() task.wait(0.5) tryRefreshDropdown() end)
     conns[#conns + 1] = Players.PlayerRemoving:Connect(function(p)
         Excluded[p.Name] = nil
-        clearHighlight(p)
         env.AimLockedChar = nil
         task.wait(0.5)
         tryRefreshDropdown()
@@ -1719,9 +1684,6 @@ do
     _G.StartAntiAFK, _G.StopAntiAFK = startAFK, stopAFK
 end
 
-
-
--- ESP 1/2: วางแทนบล็อก ESP เดิมทั้งก้อน (เริ่มที่ do) | วางก่อน แล้ววาง 2/2 ต่อท้ายทันที
 do
     local Players = game:GetService("Players")
     local RunService = game:GetService("RunService")
@@ -1737,18 +1699,17 @@ do
         NameSize = 7,
         DistSize = 6,
         HpTextSize = 6,
-        ItemNameSize = 6, -- ชื่อไอเทมใต้การ์ด
-        BarW = 42,       -- แถบเลือดแนวนอน (เล็กลงครึ่งนึง ไม่มีขอบดำ/ช่องแบ่งแล้ว)
+        BarW = 42,
         BarH = 4,
         HpDrain = 4,
         HpRise = 8,
         MaxItems = 3,
-        CardW = 12,      -- การ์ดไอเทม: สี่เหลี่ยมมุมมน พื้นหลังสีของไอเทมล้วน (เล็กลงครึ่งนึง)
-        CardH = 12,
-        ItemSlotW = 20,  -- ความกว้างต่อช่องไอเทม (การ์ด + ชื่อใต้การ์ด)
-        CardCorner = 3,
-        HiFillTr = 0.75, -- ไฮไลท์ปกติ: ขาว โปร่งใสมาก
-        HiLockFillTr = 0.45, -- ไฮไลท์ตอนถูกล็อก: แดงอ่อน เข้มขึ้นหน่อยให้เห็นชัด
+        CardW = 14,
+        CardH = 14,
+        CardGap = 3,
+        HiExclFillTr = 0.55,
+        HiFillTr = 0.75,
+        HiLockFillTr = 0.45,
     }
     local env = (typeof(getgenv) == "function" and getgenv()) or _G
     env.EspGen = (env.EspGen or 0) + 1
@@ -1764,12 +1725,13 @@ do
     gui.DisplayOrder = 900
     gui.Parent = (okU and ui) or CoreGui
     env.EspGui = gui
-    local hiFolder = Instance.new("Folder") -- Highlight ต้องไม่อยู่ใต้ ScreenGui
+    local hiFolder = Instance.new("Folder")
     hiFolder.Name = "EspHighlights"
     hiFolder.Parent = (okU and ui) or CoreGui
     local WHITE = Color3.new(1, 1, 1)
-    local LOCK_RED = Color3.fromRGB(255, 120, 130) -- แดงอ่อน (ไฮไลท์)
-    local NAME_RED = Color3.fromRGB(255, 45, 45)   -- ชื่อตอนถูกล็อก
+    local LOCK_RED = Color3.fromRGB(255, 120, 130)
+    local NAME_RED = Color3.fromRGB(255, 45, 45)
+    local EXCL_GREEN = Color3.fromRGB(80, 255, 120)
     local RARITY_COLORS = {
         Common    = Color3.fromRGB(150, 150, 150),
         Uncommon  = Color3.fromRGB(60, 170, 80),
@@ -1805,63 +1767,86 @@ do
         local imageId = tool:GetAttribute("ImageId") or "NOIMAGE"
         return "NAME_" .. displayName .. "_" .. tool.Name .. "_" .. rarity .. "_" .. imageId
     end
-    local keyCache = setmetatable({}, { __mode = "k" })
-    local function cachedKey(tool)
-        local k = keyCache[tool]
-        if k == nil then
-            k = generateUniqueKey(tool) or false
-            keyCache[tool] = k
+    local FALLBACK_IMG = "rbxassetid://7072725737"
+    local function preload(imageId)
+        if type(imageId) ~= "string" or imageId == "" or PreloadedImages[imageId] then return end
+        PreloadedImages[imageId] = true
+        task.spawn(function()
+            local okP = pcall(function()
+                ContentProvider:PreloadAsync({ imageId }, function(_, status)
+                    ImageOK[imageId] = (status == Enum.AssetFetchStatus.Success)
+                end)
+            end)
+            if not okP and ImageOK[imageId] == nil then ImageOK[imageId] = false end
+        end)
+    end
+    local function toImageId(v)
+        if type(v) == "number" then return "rbxassetid://" .. v end
+        if type(v) == "string" and v ~= "" then return v end
+        return nil
+    end
+    local function buildInfo(tool)
+        local imageId = toImageId(tool:GetAttribute("ImageId"))
+        if not imageId then
+            local okT, tex = pcall(function() return tool.TextureId end)
+            imageId = (okT and toImageId(tex)) or FALLBACK_IMG
         end
-        return k or nil
+        return {
+            Name = tool:GetAttribute("DisplayName") or tool.Name,
+            Rarity = tool:GetAttribute("RarityName") or tool:GetAttribute("Rarity") or "Common",
+            ImageId = imageId,
+            ToolName = tool.Name,
+        }
     end
     local function registerItems(folder)
         for _, tool in ipairs(folder:GetDescendants()) do
             if not tool:IsA("Tool") then continue end
             local key = generateUniqueKey(tool)
             if not key then continue end
-            local displayName = tool:GetAttribute("DisplayName") or tool.Name
-            local imageId = tool:GetAttribute("ImageId") or "rbxassetid://7072725737"
-            local rarity = tool:GetAttribute("RarityName") or tool:GetAttribute("Rarity") or "Common"
-            WeaponDB[key] = { Name = displayName, Rarity = rarity, ImageId = imageId, ToolName = tool.Name }
-            if imageId and imageId ~= "" and not PreloadedImages[imageId] then
-                PreloadedImages[imageId] = true
-                task.spawn(function()
-                    local okP = pcall(function()
-                        ContentProvider:PreloadAsync({ imageId }, function(_, status)
-                            ImageOK[imageId] = (status == Enum.AssetFetchStatus.Success)
-                        end)
-                    end)
-                    if not okP and ImageOK[imageId] == nil then ImageOK[imageId] = false end
-                end)
-            end
+            local info = buildInfo(tool)
+            WeaponDB[key] = info
+            preload(info.ImageId)
         end
     end
-    pcall(function()
-        local itemsFolder = RS:WaitForChild("Items", 5)
-        if itemsFolder then registerItems(itemsFolder) end
-        local info = RS:FindFirstChild("ConsumableItemsInfo")
-        if info then registerItems(info) end
-        for _, obj in ipairs(RS:GetChildren()) do
-            if obj:IsA("Folder") and (obj.Name:find("Weapon") or obj.Name:find("Item") or obj.Name:find("Tool")) then
-                registerItems(obj)
+    task.spawn(function()
+        pcall(function()
+            local itemsFolder = RS:WaitForChild("Items", 5)
+            if itemsFolder then registerItems(itemsFolder) end
+            local info = RS:FindFirstChild("ConsumableItemsInfo")
+            if info then registerItems(info) end
+            for _, obj in ipairs(RS:GetChildren()) do
+                if obj:IsA("Folder") and (obj.Name:find("Weapon") or obj.Name:find("Item") or obj.Name:find("Tool")) then
+                    registerItems(obj)
+                end
             end
-        end
-        registerItems(game:GetService("StarterPack"))
+            registerItems(game:GetService("StarterPack"))
+        end)
     end)
+    local infoCache = setmetatable({}, { __mode = "k" })
     local function getWeaponInfo(tool)
-        if not tool or not tool:IsA("Tool") then return nil end
-        local key = cachedKey(tool)
-        return key and WeaponDB[key]
+        local now = os.clock()
+        local c = infoCache[tool]
+        if c and (c.final or now - c.t < 1) then return c.info end
+        local first = c and c.first or now
+        local key = generateUniqueKey(tool)
+        local info = key and WeaponDB[key]
+        local hit = info ~= nil
+        if not info then
+            info = buildInfo(tool)
+            preload(info.ImageId)
+        end
+        infoCache[tool] = { info = info, t = now, first = first, final = hit or now - first > 5 }
+        return info
     end
     local function getItems(char, player)
         local out = {}
         local function add(tool)
-            if #out >= CFG.MaxItems then return end
-            if tool.Name == "Fists" then return end
-            local info = getWeaponInfo(tool)
-            if not info or not info.ImageId or info.ImageId == "" then return end
-            if ImageOK[info.ImageId] ~= true then return end
-            out[#out + 1] = { img = info.ImageId, color = RARITY_COLORS[info.Rarity] or UNKNOWN_BG, name = tostring(info.Name or "") }
+            if #out >= CFG.MaxItems or tool.Name == "Fists" then return end
+            local okI, info = pcall(getWeaponInfo, tool)
+            if not okI or not info then return end
+            local img = info.ImageId
+            if ImageOK[img] == false then img = FALLBACK_IMG end
+            out[#out + 1] = { img = img, color = RARITY_COLORS[info.Rarity] or UNKNOWN_BG }
         end
         for _, c in ipairs(char:GetChildren()) do
             if #out >= CFG.MaxItems then break end
@@ -1905,12 +1890,17 @@ do
         local card = Instance.new("Frame")
         card.AnchorPoint = Vector2.new(0.5, 0.5)
         card.Size = UDim2.fromOffset(CFG.CardW, CFG.CardH)
-        card.BackgroundColor3 = UNKNOWN_BG -- พื้นหลัง = สีของไอเทมล้วน (ตั้งค่าจริงตอนอัปเดต)
+        card.BackgroundColor3 = Color3.new(1, 1, 1)
+        card.BackgroundTransparency = 0.05
         card.BorderSizePixel = 0
         card.Visible = false
         card.Active = false
         card.Parent = gui
-        Instance.new("UICorner", card).CornerRadius = UDim.new(0, CFG.CardCorner)
+        Instance.new("UICorner", card).CornerRadius = UDim.new(1, 0)
+        local stroke = Instance.new("UIStroke", card)
+        stroke.Color = UNKNOWN_BG
+        stroke.Thickness = 2
+        stroke.Transparency = 0
         local img = Instance.new("ImageLabel")
         img.BackgroundTransparency = 1
         img.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -1919,10 +1909,8 @@ do
         img.ScaleType = Enum.ScaleType.Fit
         img.Image = ""
         img.Parent = card
-        local nm = label(CFG.ItemNameSize) -- ชื่อไอเทมใต้การ์ด
-        nm.Size = UDim2.fromOffset(CFG.ItemSlotW, 12)
-        nm.TextTruncate = Enum.TextTruncate.AtEnd
-        return { card = card, img = img, lbl = nm, lastImg = nil }
+        Instance.new("UICorner", img).CornerRadius = UDim.new(1, 0)
+        return { card = card, img = img, stroke = stroke, lastImg = nil }
     end
     local function newObj(p)
         local hi = Instance.new("Highlight")
@@ -1946,13 +1934,12 @@ do
         for i = 1, CFG.MaxItems do o.items[i] = itemCard() end
         return o
     end
--- ESP 2/2: วางต่อจาก 1/2 ทันที
     local function hide(o)
         o.name.Visible, o.dist.Visible, o.hpText.Visible = false, false, false
         o.hpBack.Visible, o.hpFill.Visible = false, false
         o.hi.Enabled = false
         o.shown = nil
-        for _, it in ipairs(o.items) do it.card.Visible, it.lbl.Visible = false, false end
+        for _, it in ipairs(o.items) do it.card.Visible = false end
     end
     local function destroyObj(p)
         local o = objs[p]
@@ -1961,7 +1948,6 @@ do
         pcall(function() o.hi:Destroy() end)
         for _, it in ipairs(o.items) do
             pcall(function() it.card:Destroy() end)
-            pcall(function() it.lbl:Destroy() end)
         end
         objs[p] = nil
     end
@@ -1969,7 +1955,8 @@ do
         if GEN ~= env.EspGen then return end
         local cam = workspace.CurrentCamera
         if not cam then return end
-        local lockedChar = env.AimLockedChar -- ตั้งโดยสคริปต์ล็อกเป้า (Aim Silent)
+        local lockedChar = env.AimLockedChar
+        local excluded = env.AimExcluded
         for _, p in ipairs(Players:GetPlayers()) do
             if p ~= LP then
                 local o = objs[p]
@@ -1990,7 +1977,8 @@ do
                         local bot = cam:WorldToViewportPoint(root.Position - Vector3.new(0, 3.2, 0))
                         local cx = rsp.X
                         local isLocked = (lockedChar == char)
-                        local y = top.Y - 3 -- ชิดกันขึ้นทั้งหมด (เดิมเว้นห่างเกิน)
+                        local isExcluded = excluded ~= nil and excluded[p.Name] == true
+                        local y = top.Y - 3
                         o.dist.Visible = CFG.Distance
                         if CFG.Distance then
                             o.dist.Text = math.floor(dist) .. " studs"
@@ -2015,7 +2003,7 @@ do
                             local ratio = o.shown
                             local pct = math.floor(ratio * 100 + 0.5)
                             o.hpText.Text = (pct >= 100 and "FULL " or "") .. "(" .. pct .. "/100)"
-                            o.hpText.Position = UDim2.fromOffset(cx, y - 3) -- ตัวเลขติดใต้หลอด
+                            o.hpText.Position = UDim2.fromOffset(cx, y - 3)
                             y = y - 6
                             local x0 = cx - CFG.BarW / 2
                             o.hpBack.Position = UDim2.fromOffset(x0, y - CFG.BarH)
@@ -2028,7 +2016,7 @@ do
                         o.name.Visible = CFG.Name
                         if CFG.Name then
                             o.name.Text = p.DisplayName
-                            o.name.TextColor3 = isLocked and NAME_RED or WHITE -- ล็อกอยู่ = ชื่อแดง
+                            o.name.TextColor3 = isLocked and NAME_RED or (isExcluded and EXCL_GREEN or WHITE)
                             o.name.Position = UDim2.fromOffset(cx, y - 4)
                         end
                         o.hi.Adornee = char
@@ -2036,6 +2024,9 @@ do
                         if lockedChar == char then
                             o.hi.FillColor, o.hi.OutlineColor = LOCK_RED, LOCK_RED
                             o.hi.FillTransparency = CFG.HiLockFillTr
+                        elseif isExcluded then
+                            o.hi.FillColor, o.hi.OutlineColor = EXCL_GREEN, EXCL_GREEN
+                            o.hi.FillTransparency = CFG.HiExclFillTr
                         else
                             o.hi.FillColor, o.hi.OutlineColor = WHITE, WHITE
                             o.hi.FillTransparency = CFG.HiFillTr
@@ -2044,7 +2035,8 @@ do
                             local ok, items = pcall(getItems, char, p)
                             if not ok then items = {} end
                             local n = #items
-                            local itemsY = bot.Y + CFG.CardH / 2 + 2 -- ใต้ตีน (ชิดขึ้น)
+                            local itemsY = bot.Y + CFG.CardH / 2 + 2
+                            local totalW = n * CFG.CardW + (n - 1) * CFG.CardGap
                             for i = 1, CFG.MaxItems do
                                 local it, data = o.items[i], items[i]
                                 if data then
@@ -2052,19 +2044,16 @@ do
                                         it.img.Image = data.img
                                         it.lastImg = data.img
                                     end
-                                    it.card.BackgroundColor3 = data.color -- พื้นหลัง = สีไอเทมล้วน
-                                    local x = cx - n * CFG.ItemSlotW / 2 + CFG.ItemSlotW / 2 + (i - 1) * CFG.ItemSlotW
+                                    it.stroke.Color = data.color
+                                    local x = cx - totalW / 2 + CFG.CardW / 2 + (i - 1) * (CFG.CardW + CFG.CardGap)
                                     it.card.Position = UDim2.fromOffset(x, itemsY)
                                     it.card.Visible = true
-                                    it.lbl.Text = data.name
-                                    it.lbl.Position = UDim2.fromOffset(x, itemsY + CFG.CardH / 2 + 5)
-                                    it.lbl.Visible = true
                                 else
-                                    it.card.Visible, it.lbl.Visible = false, false
+                                    it.card.Visible = false
                                 end
                             end
                         else
-                            for _, it in ipairs(o.items) do it.card.Visible, it.lbl.Visible = false, false end
+                            for _, it in ipairs(o.items) do it.card.Visible = false end
                         end
                     else
                         hide(o)
@@ -2105,7 +2094,7 @@ EspTab:Divider()
 EspTab:Space()
         EspTab:Toggle({
             Title = "ESP Name",
-            Desc = "แสดงชื่อที่แสดงของผู้เล่นไว้เหนือหัว",
+            Desc = "แสดงชื่อที่แสดงของผู้เล่นไว้เหนือหัว (แดงเมื่อถูกล็อก เขียวเมื่ออยู่ในรายชื่อที่ไม่ล็อก)",
             Flag = "EspName",
             Value = CFG.Name,
             Callback = function(s) CFG.Name = s end,
@@ -2126,14 +2115,14 @@ EspTab:Space()
         })
         EspTab:Toggle({
             Title = "ESP Highlight",
-            Desc = "เรืองแสงรอบตัวผู้เล่น สีขาวโปร่งใส (เปลี่ยนเป็นแดงอ่อนทันทีเมื่อถูกล็อกเป้า)",
+            Desc = "เรืองแสงรอบตัวผู้เล่น สีขาวโปร่งใส (แดงอ่อนเมื่อถูกล็อกเป้า เขียวเมื่ออยู่ในรายชื่อที่ไม่ล็อก)",
             Flag = "EspHighlight",
             Value = CFG.Highlight,
             Callback = function(s) CFG.Highlight = s end,
         })
         EspTab:Toggle({
             Title = "ESP Items",
-            Desc = "แสดงไอเทมหรืออาวุธที่ผู้เล่นมี (สูงสุด 3 ชิ้น) ไว้ใต้ตีน พร้อมชื่อไอเทมใต้การ์ด",
+            Desc = "แสดงไอเทมหรืออาวุธที่ผู้เล่นมี (สูงสุด 3 ชิ้น) เป็นวงกลมไว้ใต้ตีน ขอบสีตามความหายาก",
             Flag = "EspItems",
             Value = CFG.Items,
             Callback = function(s) CFG.Items = s end,
