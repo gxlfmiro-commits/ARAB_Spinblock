@@ -1146,7 +1146,8 @@ do
     local CFG = {
         On = (UITab == nil),
         SyncServer = true, -- ส่งสถานะ aim ให้เซิร์ฟเวอร์เหมือนตอนเล็งจริง
-        Crosshair = true,  -- โชว์จุดเล็งของเกม (CrosshairEvent) ตอนเปิด
+        Crosshair = false, -- true = สั่งให้เกมโชว์เป้า + ตัวเลขกระสุน (CrosshairEvent) | false = ไม่ขึ้นเลย
+        OwnCross = false,  -- true = วาดเป้ากลางจอเอง (ปกติปิดไว้ ยิงแล้วไม่ขึ้นอะไรทั้งนั้น)
     }
 
     local env = (typeof(getgenv) == "function" and getgenv()) or _G
@@ -1264,7 +1265,18 @@ do
     end
     local function sideForce(ctx)
         serverAim(ctx, true)
-        if CFG.Crosshair and CrossEvent then pcall(function() CrossEvent:Fire("show", ctx.tool) end) end
+        if CrossEvent then
+            pcall(function()
+                local t = ctx.tool
+                if CFG.Crosshair then
+                    local reserve = t:GetAttribute("UnlimitedReserve") and 0 or (t:GetAttribute("MagSize") or 0)
+                    CrossEvent:Fire("ammo", t, t:GetAttribute("Rounds") or 0, reserve)
+                    CrossEvent:Fire("show", t)
+                else
+                    CrossEvent:Fire("hide", t)
+                end
+            end)
+        end
     end
     local function sideRelease(ctx)
         serverAim(ctx, false)
@@ -1312,8 +1324,74 @@ do
             return ctx
         end
 
+        -- ครอบ CrosshairEvent: ตอน Hip Fire ปิดเป้า ให้ตัด "show"/"kick" ที่สคริปต์ปืนสั่งเอง
+        -- (ammo/hide ผ่านตามปกติ ตัวเลขกระสุนไม่หาย)
+        if CrossEvent then
+            local proxy = setmetatable({
+                Fire = function(_, kind, ...)
+                    if not CFG.Crosshair and ctx.forced and (kind == "show" or kind == "kick") then return end
+                    return CrossEvent:Fire(kind, ...)
+                end,
+            }, {
+                __index = function(_, k)
+                    local v = CrossEvent[k]
+                    if type(v) == "function" then
+                        return function(_, ...) return v(CrossEvent, ...) end
+                    end
+                    return v
+                end,
+            })
+            swapRefs(list, CrossEvent, proxy)
+        end
+
         ctx.ok = true
         return ctx
+    end
+
+    -- เป้ากลางจอที่วาดเอง: จุดตรงกลาง + ขีดสี่ด้าน ตรงกับจุดที่กระสุนออก (กลางจอ)
+    local cross = Instance.new("ScreenGui")
+    cross.Name = "HipFireCross"
+    cross.ResetOnSpawn = false
+    cross.IgnoreGuiInset = true
+    cross.DisplayOrder = 950
+    do
+        local okU, ui = pcall(function() return gethui and gethui() end)
+        cross.Parent = (okU and ui) or game:GetService("CoreGui")
+    end
+    local crossRoot = Instance.new("Frame")
+    crossRoot.BackgroundTransparency = 1
+    crossRoot.AnchorPoint = Vector2.new(0.5, 0.5)
+    crossRoot.Position = UDim2.fromScale(0.5, 0.5)
+    crossRoot.Size = UDim2.fromOffset(40, 40)
+    crossRoot.Visible = false
+    crossRoot.Active = false
+    crossRoot.Parent = cross
+    local function bar(x, y, w, h)
+        local f = Instance.new("Frame")
+        f.BackgroundColor3 = Color3.new(1, 1, 1)
+        f.BorderSizePixel = 0
+        f.AnchorPoint = Vector2.new(0.5, 0.5)
+        f.Position = UDim2.fromOffset(x, y)
+        f.Size = UDim2.fromOffset(w, h)
+        f.Active = false
+        local st = Instance.new("UIStroke")
+        st.Color = Color3.new(0, 0, 0)
+        st.Thickness = 1
+        st.Parent = f
+        f.Parent = crossRoot
+    end
+    bar(20, 20, 2, 2)    -- จุดกลาง
+    bar(20, 9, 2, 8)     -- บน
+    bar(20, 31, 2, 8)    -- ล่าง
+    bar(9, 20, 8, 2)     -- ซ้าย
+    bar(31, 20, 8, 2)    -- ขวา
+    local crossShown = false
+    local function setOwn(v)
+        v = v and true or false
+        if v ~= crossShown then
+            crossShown = v
+            crossRoot.Visible = v
+        end
     end
 
     local ctxs = setmetatable({}, { __mode = "k" })
@@ -1331,13 +1409,11 @@ do
         end
     end
 
-    local conn
-    conn = RunService.Heartbeat:Connect(function()
-        if not alive() then conn:Disconnect() return end
-        if not CFG.On then return end
+    local function step()
+        if not CFG.On then return false end
         local char = LP.Character
         local tool = char and char:FindFirstChildOfClass("Tool")
-        if not tool or tool:GetAttribute("IsMeleeFists") == true or tool.Name == "Fists" then return end
+        if not tool or tool:GetAttribute("IsMeleeFists") == true or tool.Name == "Fists" then return false end
 
         local ctx = ctxs[tool]
         if not ctx or (not ctx.ok and not ctx.busy and ctx.tries < 5 and os.clock() >= (ctx.retryAt or 0)) then
@@ -1353,16 +1429,24 @@ do
                     notify("แพตช์ปืนไม่สำเร็จ: " .. tostring(c.why))
                 end
             end)
-            return
+            return false
         end
-        if not ctx.ok then return end
+        if not ctx.ok then return false end
 
-        if not LP:GetAttribute("XXSpinEntryComplete") or LP:GetAttribute("XXVirtualCursor") then return end
+        if not LP:GetAttribute("XXSpinEntryComplete") or LP:GetAttribute("XXVirtualCursor") then return false end
         if ctx.get() == false then
             ctx.set(true)
             ctx.forced = true
             sideForce(ctx)
         end
+        return ctx.forced == true
+    end
+
+    local conn
+    conn = RunService.Heartbeat:Connect(function()
+        if not alive() then conn:Disconnect() return end
+        local forced = step()
+        setOwn(forced and CFG.OwnCross)
     end)
 
     env.HipFireStop = function()
@@ -1373,6 +1457,7 @@ do
         end
         table.clear(swaps)
         pcall(function() conn:Disconnect() end)
+        pcall(function() cross:Destroy() end)
         env.HipFireStop = nil
     end
 
@@ -1394,11 +1479,18 @@ do
             Callback = function(s) CFG.SyncServer = s end,
         })
         UITab:Toggle({
-            Title = "Hip Fire: Crosshair",
-            Desc = "แสดงจุดเล็งของเกมตอนเปิด Hip Fire (กระสุนออกตรงกลางจอ)",
+            Title = "Hip Fire: Crosshair (เกม)",
+            Desc = "ปิด = ยิงแล้วไม่ขึ้นเป้าของเกมเลย (ค่าเริ่มต้น) | เปิด = โชว์เป้ากับตัวเลขกระสุนเหมือนตอนเข้าสโคป",
             Flag = "WM_HipFireCross",
             Value = CFG.Crosshair,
             Callback = function(s) CFG.Crosshair = s end,
+        })
+        UITab:Toggle({
+            Title = "Hip Fire: Crosshair (วาดเอง)",
+            Desc = "ปิด = ไม่วาดอะไร (ค่าเริ่มต้น) | เปิด = วาดเป้ากลางจอเอง กระสุนออกตรงกลางจอ",
+            Flag = "WM_HipFireOwnCross",
+            Value = CFG.OwnCross,
+            Callback = function(s) CFG.OwnCross = s end,
         })
     else
         print("[HipFire] เปิดแล้ว (ปิดด้วย getgenv().HipFireStop())")
