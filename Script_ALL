@@ -231,7 +231,8 @@ infoTab:Button({
         FillHits = false,
         HideLines = false,
         FOVMode = "Mouse",
-        LeadTime = 0,
+        Lead = false,
+        LeadTime = 0.1,
         PredictY = false,
         MinSpeed = 2,
         MaxLead = 8,
@@ -240,7 +241,7 @@ infoTab:Button({
         TracerWidth = 0.12,
         TracerStartColor = Color3.fromRGB(255, 255, 255),
         TracerEndColor = Color3.fromRGB(170, 0, 255),
-        LineColor = Color3.fromRGB(170, 0, 255),
+        LineColor = Color3.fromRGB(255, 40, 40),
         LineThick = 1,
         LineTransparency = 0.35,
         DotSize = 8,
@@ -248,13 +249,15 @@ infoTab:Button({
         HitGui = true,
         HitGuiPos = UDim2.fromScale(0.5, 0.6),
         HitWindow = 1,
-        ComboWindow = 2.5,
-        HitShowTime = 1.2,
-        DmgYellowFrom = 45,
+        ComboWindow = 2,
+        HitShowTime = 2,
+        FovRainbow = false,
+        FovRainbowSpeed = 0.02,
+        HitGuiRandom = true,
         DmgRedFrom = 75,
-        DmgGreenColor = Color3.fromRGB(90, 255, 120),
-        DmgYellowColor = Color3.fromRGB(255, 220, 60),
-        DmgRedColor = Color3.fromRGB(255, 60, 60),
+        DmgOrangeColor = Color3.fromRGB(255, 140, 30),
+        DmgRedColor = Color3.fromRGB(255, 50, 50),
+        ComboFullAt = 6,
     }
     local Excluded = {}
     local env = (typeof(getgenv) == "function" and getgenv()) or _G
@@ -402,7 +405,7 @@ infoTab:Button({
         local s = track[root]
         local v = s and s.v or Vector3.zero
         if not CFG.PredictY then v = Vector3.new(v.X, 0, v.Z) end
-        if v.Magnitude < CFG.MinSpeed or CFG.LeadTime <= 0 then return spot end
+        if not CFG.Lead or CFG.LeadTime <= 0 or v.Magnitude < CFG.MinSpeed then return spot end
         local off = v * CFG.LeadTime
         if off.Magnitude > CFG.MaxLead then off = off.Unit * CFG.MaxLead end
         return spot + off
@@ -436,6 +439,7 @@ infoTab:Button({
             beam.Segments = 1
             beam.LightEmission = 1
             beam.LightInfluence = 0
+            beam.Transparency = NumberSequence.new(0)
             beam.Width0 = CFG.TracerWidth
             beam.Width1 = CFG.TracerWidth
             beam.Color = ColorSequence.new(CFG.TracerStartColor, CFG.TracerEndColor)
@@ -573,7 +577,7 @@ infoTab:Button({
     hitGui.AnchorPoint = Vector2.new(0.5, 0.5)
     hitGui.BackgroundTransparency = 1
     hitGui.Position = CFG.HitGuiPos
-    hitGui.Size = UDim2.fromOffset(200, 54)
+    hitGui.Size = UDim2.fromOffset(120, 34)
     hitGui.Visible = false
     hitGui.Active = false
     hitGui.Parent = gui
@@ -592,41 +596,63 @@ infoTab:Button({
         t.Parent = hitGui
         return t
     end
-    local dmgLabel = hitLabel(30, 0, 34)
-    local comboLabel = hitLabel(13, 34, 18)
-    comboLabel.TextColor3 = CFG.DmgRedColor
-    local combo = { n = 0, t = 0 }
+    local dmgLabel = hitLabel(18, 0, 22)
+    local comboLabel = hitLabel(10, 22, 12)
+    local combo = { n = 0, t = 0, total = 0 }
     local hitToken = 0
     local fades = {}
     local function dmgColor(d)
         if d >= CFG.DmgRedFrom then return CFG.DmgRedColor end
-        if d >= CFG.DmgYellowFrom then return CFG.DmgYellowColor end
-        return CFG.DmgGreenColor
+        return CFG.DmgOrangeColor
+    end
+    local function comboColor(n)
+        local t = math.clamp((n - 2) / math.max(CFG.ComboFullAt - 2, 1), 0, 1)
+        return CFG.DmgOrangeColor:Lerp(CFG.DmgRedColor, t)
+    end
+    local function randPos()
+        for _ = 1, 12 do
+            local x = 0.08 + math.random() * 0.84
+            local y = 0.12 + math.random() * 0.76
+            local dx, dy = x - 0.5, y - 0.5
+            if math.sqrt(dx * dx + dy * dy) > 0.16 then
+                return UDim2.fromScale(x, y)
+            end
+        end
+        return CFG.HitGuiPos
     end
     local function showHit(d)
         if not CFG.HitGui then return end
         local now = os.clock()
-        if now - combo.t > CFG.ComboWindow then combo.n = 0 end
+        if now - combo.t > CFG.ComboWindow then
+            combo.n = 0
+            combo.total = 0
+        end
         combo.n += 1
+        combo.total += d
         combo.t = now
         hitToken += 1
         local token = hitToken
         for _, f in ipairs(fades) do pcall(function() f:Cancel() end) end
         table.clear(fades)
-        dmgLabel.Text = tostring(math.floor(d + 0.5))
-        dmgLabel.TextColor3 = dmgColor(d)
+        dmgLabel.Text = tostring(math.floor(combo.total + 0.5))
+        dmgLabel.TextColor3 = dmgColor(combo.total)
         dmgLabel.TextTransparency = 0
         dmgLabel.TextStrokeTransparency = 0.2
         comboLabel.Visible = combo.n >= 2
         comboLabel.Text = combo.n .. " HITS COMBO"
+        comboLabel.TextColor3 = comboColor(combo.n)
         comboLabel.TextTransparency = 0
         comboLabel.TextStrokeTransparency = 0.2
-        hitGui.Position = CFG.HitGuiPos
+        if combo.n == 1 then
+            hitGui.Position = CFG.HitGuiRandom and randPos() or CFG.HitGuiPos
+        end
         hitGui.Visible = true
         hitScale.Scale = 1.35
         TweenService:Create(hitScale, TweenInfo.new(0.12, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
         task.delay(CFG.HitShowTime, function()
             if token ~= hitToken or not alive() then return end
+            combo.n = 0
+            combo.total = 0
             local info = TweenInfo.new(0.3)
             local goal = { TextTransparency = 1, TextStrokeTransparency = 1 }
             local f1 = TweenService:Create(dmgLabel, info, goal)
@@ -645,6 +671,7 @@ infoTab:Button({
     conns[#conns + 1] = RunService.RenderStepped:Connect(function(dt)
         if not alive() then return end
         ring.Visible = CFG.On and CFG.ShowFOV
+        rs.Color = CFG.FovRainbow and Color3.fromHSV((os.clock() * CFG.FovRainbowSpeed) % 1, 0.9, 1) or Color3.new(1, 1, 1)
         ring.Size = UDim2.fromOffset(CFG.FOV * 2, CFG.FOV * 2)
         local cam = workspace.CurrentCamera
         local center = cam and aimCenter(cam)
@@ -709,11 +736,32 @@ CombatTab:Space()
         Callback = function(s) CFG.ShowFOV = s end,
     })
     CombatTab:Toggle({
+        Title = "FOV Rainbow",
+        Desc = "เปลี่ยนวง FOV เป็นสีรุ้งที่ค่อย ๆ เปลี่ยนช้ามาก (ปิด = สีขาว)",
+        Flag = "AimFovRainbow",
+        Value = CFG.FovRainbow,
+        Callback = function(s) CFG.FovRainbow = s end,
+    })
+    CombatTab:Toggle({
         Title = "Hit Damage GUI",
-        Desc = "แสดงดาเมจและคอมโบตอนยิงโดน เขียว = เบา, เหลือง = กลาง, แดง = แรง",
+        Desc = "แสดงดาเมจและคอมโบตอนยิงโดน ส้ม = เบา, แดง = แรง ขึ้นตำแหน่งสุ่มบนจอ",
         Flag = "AimHitGui",
         Value = CFG.HitGui,
         Callback = function(s) CFG.HitGui = s end,
+    })
+    CombatTab:Toggle({
+        Title = "Prediction (Lead)",
+        Desc = "คาดเดาทิศทางเป้าที่กำลังวิ่ง (ปิด = เล็งตำแหน่งจริงตรง ๆ)",
+        Flag = "AimLead",
+        Value = CFG.Lead,
+        Callback = function(s) CFG.Lead = s end,
+    })
+    CombatTab:Slider({
+        Title = "Lead Time (ms)",
+        Desc = "ยิ่งมากยิ่งเล็งนำหน้าเป้า ใช้เมื่อเปิด Prediction",
+        Flag = "AimLeadTime",
+        Value = { Min = 20, Max = 300, Default = math.floor(CFG.LeadTime * 1000) },
+        Callback = function(v) CFG.LeadTime = v / 1000 end,
     })
     CombatTab:Toggle({
         Title = "Hide Lines",
