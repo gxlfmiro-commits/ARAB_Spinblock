@@ -1910,6 +1910,14 @@ local SafeZones = {
     Vector3.new(1177.79, 254.95, -569.50),
 }
 
+local RETRY_INTERVAL = 0.3 -- seconds between pulls while still downed
+local MAX_PULLS = 6        -- cap per downed event (each reverted pull can add a server warning)
+local ARRIVE_RADIUS = 5    -- studs: closer than this to the target counts as "there"
+
+local enabled = false
+local session = nil -- { target, pulls, last }
+local conns = {}
+
 local function nearestSafeZone(from)
     local best, bestDist = nil, math.huge
     for _, pos in ipairs(SafeZones) do
@@ -1920,10 +1928,6 @@ local function nearestSafeZone(from)
     end
     return best, bestDist
 end
-
-local enabled = false
-local latch = false -- true while the current downed state has already been handled
-local conns = {}
 
 local function getAlive()
     local char = LocalPlayer and LocalPlayer.Character
@@ -1957,26 +1961,33 @@ local function evaluate()
     if not enabled then return end
 
     local char, hrp, hum = getAlive()
-    if not char then
-        latch = false
+    if not char or not isDowned(hrp, hum) then
+        session = nil
         return
     end
 
-    if not isDowned(hrp, hum) then
-        latch = false
+    if not session then
+        local target = nearestSafeZone(hrp.Position)
+        if not target then return end
+        session = {target = target, pulls = 0, last = 0}
+    end
+
+    if session.pulls >= MAX_PULLS then return end
+
+    local now = os.clock()
+    if now - session.last < RETRY_INTERVAL then return end
+
+    -- already at the safe zone: nothing to pull
+    if session.pulls > 0 and (hrp.Position - session.target).Magnitude <= ARRIVE_RADIUS then
         return
     end
 
-    if latch then return end -- already teleported for this downed event
-    latch = true
+    session.pulls += 1
+    session.last = now
 
-    local target, dist = nearestSafeZone(hrp.Position)
-    if not target then return end
-
-    local cf = CFrame.new(target) * hrp.CFrame.Rotation
     zeroVelocity(char)
-    char:PivotTo(cf) -- whole character together, ragdolled limbs included
-    warn(string.format("[AntiKill] downed -> nearest safe zone %s (%.0f studs)", tostring(target), dist))
+    char:PivotTo(CFrame.new(session.target) * hrp.CFrame.Rotation) -- whole character together
+    warn(string.format("[AntiKill] pull %d/%d -> %s", session.pulls, MAX_PULLS, tostring(session.target)))
 end
 
 local function safeEvaluate()
@@ -1987,13 +1998,13 @@ end
 local function bind(char)
     for _, c in ipairs(conns) do c:Disconnect() end
     conns = {}
-    latch = false
+    session = nil
 
     local hum = char:WaitForChild("Humanoid", 5)
     local hrp = char:WaitForChild("HumanoidRootPart", 5)
     if not hum or not hrp then return end
 
-    -- react the moment the flag flips
+    -- react the moment the downed flag flips
     table.insert(conns, hum.AttributeChanged:Connect(safeEvaluate))
     table.insert(conns, hum:GetPropertyChangedSignal("PlatformStand"):Connect(safeEvaluate))
     table.insert(conns, hrp.ChildAdded:Connect(safeEvaluate))
@@ -2014,9 +2025,10 @@ CheaterTab:Toggle({
     Value = false,
     Callback = function(on)
         enabled = on and true or false
-        if not enabled then latch = false end
+        if not enabled then session = nil end
     end
 })
+
 
 -- ===== Anti AFK (กันโดนเตะเพราะไม่ขยับนาน) =====
 do
