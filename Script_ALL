@@ -2177,174 +2177,6 @@ do
     _G.StartAntiAFK, _G.StopAntiAFK = startAFK, stopAFK
 end
 
-CheaterTab:Divider()
-CheaterTab:Section({Title = "Snap Hold PC key [ Z ]"})
-
-local Players = game:GetService("Players")
-local RunService = game:GetService("RunService")
-local UserInputService = game:GetService("UserInputService")
-local LocalPlayer = Players.LocalPlayer
-
-local SnapHeightOffset = -7
-local SnapDirection = "Down"
-local SnapDuration = 0.1 -- same quick descent as the original snap
-
-local hold = nil -- { char, hrp, hum, origCF, targetCF, t0, frozen, conns = {} }
-
-local function getCharacterParts()
-    local char = LocalPlayer and LocalPlayer.Character
-    if not char or not char.Parent then return end
-
-    local hrp = char:FindFirstChild("HumanoidRootPart")
-    local hum = char:FindFirstChildOfClass("Humanoid")
-    if not hrp or not hum or hum.Health <= 0 then return end
-
-    return char, hrp, hum
-end
-
-local function stillValid(h)
-    return h.char == LocalPlayer.Character
-        and h.char.Parent ~= nil
-        and h.hrp.Parent ~= nil
-        and h.hum.Parent ~= nil
-        and h.hum.Health > 0
-end
-
-local function setTrackSpeed(hum, speed)
-    local animator = hum:FindFirstChildOfClass("Animator")
-    if not animator then return end
-    for _, track in ipairs(animator:GetPlayingAnimationTracks()) do
-        track:AdjustSpeed(speed)
-    end
-end
-
-local function stopHold(returnToOrigin)
-    local h = hold
-    hold = nil
-    if not h then return end
-
-    for _, c in ipairs(h.conns) do
-        c:Disconnect()
-    end
-
-    if h.hum and h.hum.Parent then
-        pcall(setTrackSpeed, h.hum, 1)
-    end
-
-    if h.hrp and h.hrp.Parent then
-        h.hrp.Anchored = false
-        h.hrp.AssemblyLinearVelocity = Vector3.zero
-        h.hrp.AssemblyAngularVelocity = Vector3.zero
-        if returnToOrigin and h.hum and h.hum.Health > 0 then
-            h.hrp.CFrame = h.origCF
-        end
-    end
-end
-
-local function startHold()
-    local char, hrp, hum = getCharacterParts()
-    if not char then return end
-
-    local offset = math.abs(SnapHeightOffset)
-    if SnapDirection == "Down" then offset = -offset end
-
-    local origCF = hrp.CFrame
-    local pos = origCF.Position
-    local h = {
-        char = char, hrp = hrp, hum = hum,
-        origCF = origCF,
-        targetCF = CFrame.new(pos.X, pos.Y + offset, pos.Z) * origCF.Rotation,
-        t0 = os.clock(),
-        frozen = false,
-        conns = {},
-    }
-    hold = h
-
-    -- keep the pose stiff once frozen, and bail out if the character is gone
-    table.insert(h.conns, RunService.Stepped:Connect(function()
-        if hold ~= h then return end
-        local ok = pcall(function()
-            if not stillValid(h) then
-                stopHold(false)
-                return
-            end
-            if h.frozen then
-                setTrackSpeed(h.hum, 0)
-            end
-        end)
-        if not ok then stopHold(false) end
-    end))
-
-    -- quick Lerp down like the original, then lock in place
-    table.insert(h.conns, RunService.RenderStepped:Connect(function()
-        if hold ~= h or h.frozen then return end
-        local ok = pcall(function()
-            if not stillValid(h) then
-                stopHold(false)
-                return
-            end
-            if os.clock() - h.t0 < SnapDuration then
-                h.hrp.CFrame = h.hrp.CFrame:Lerp(h.targetCF, 0.8)
-            else
-                h.hrp.CFrame = h.targetCF
-                h.hrp.AssemblyLinearVelocity = Vector3.zero
-                h.hrp.AssemblyAngularVelocity = Vector3.zero
-                h.hrp.Anchored = true
-                h.frozen = true
-            end
-        end)
-        if not ok then stopHold(false) end
-    end))
-end
-
-local function ToggleHold()
-    if hold then
-        stopHold(true)
-    else
-        startHold()
-    end
-end
-
-CheaterTab:Button({
-    Title = "Snap Click",
-    Locked = false,
-    Callback = function()
-        pcall(ToggleHold)
-    end
-})
-
-CheaterTab:Slider({
-    Title = "Snap Depth",
-    Flag = "SnapHeightOffset",
-    Step = 1,
-    Value = {Min = 1, Max = 50, Default = math.abs(SnapHeightOffset)},
-    Callback = function(val)
-        val = tonumber(val)
-        if not val then return end
-        SnapHeightOffset = (SnapDirection == "Down" and -1 or 1) * math.abs(val)
-    end
-})
-
-CheaterTab:Dropdown({
-    Title = "Snap Direction",
-    Values = {"Down", "Up"},
-    Value = SnapDirection,
-    Callback = function(opt)
-        if opt ~= "Down" and opt ~= "Up" then return end
-        SnapDirection = opt
-        SnapHeightOffset = (opt == "Down" and -1 or 1) * math.abs(SnapHeightOffset)
-    end
-})
-
-UserInputService.InputBegan:Connect(function(input, gpe)
-    if gpe then return end
-    if UserInputService:GetFocusedTextBox() then return end
-    if input.KeyCode == Enum.KeyCode.Z then
-        pcall(ToggleHold)
-    end
-end)
-
-
 do
     local Players = game:GetService("Players")
     local RunService = game:GetService("RunService")
@@ -3200,7 +3032,7 @@ local okFC, errFC = pcall(function()
         end
     end
 
-        ---------------------------------------------------------------- รถ
+    ---------------------------------------------------------------- รถ
     local function matchesMe(v)
         if v == lp or v == lp.UserId or v == lp.Name then return true end
         return type(v) == "string" and (v == tostring(lp.UserId) or v:lower() == lp.Name:lower())
@@ -3448,7 +3280,7 @@ local okFC, errFC = pcall(function()
             if not ctl or ctl.root ~= root or ctl.car ~= car then attach(root, seat, car) end
             refreshParts(car)
 
-            -- อินพุต: จอย + คีย์บอร์ด
+            -- อินพุต: จอย + คีย์บอร์ด (WASD: A/D = เคลื่อนซ้ายขวาตามกล้อง)
             local kx, kz = 0, 0
             if not UIS:GetFocusedTextBox() then
                 kx = (UIS:IsKeyDown(Enum.KeyCode.D) and 1 or 0) - (UIS:IsKeyDown(Enum.KeyCode.A) and 1 or 0)
@@ -3529,9 +3361,43 @@ local okFC, errFC = pcall(function()
         end
         enabled = on
         if not enabled then setUiVisible(false) end
-        notify(enabled and "เปิดรถอิสระ: ขึ้นรถของตัวเองแล้วลากจอย เลื่อน Y Offset ปรับความลึก เปิด Snap Down เพื่อวาร์ปลงทันที" or "ปิดรถอิสระ")
+        notify(enabled and "เปิดรถอิสระ: ขึ้นรถของตัวเองแล้วลากจอย (คอม: WASD) เลื่อน Y Offset ปรับความลึก เปิด Snap Down (คอม: Z) เพื่อวาร์ปลงทันที" or "ปิดรถอิสระ")
     end
     _G.FlyCar = setEnabled
+
+    ---------------------------------------------------------------- ระบบคอม: สลับอัตโนมัติตามอินพุตล่าสุด
+    -- แตะจอ = โหมดมือถือ (แสดงจอย) | เมาส์/คีย์บอร์ด = โหมดคอม (ซ่อนจอย, WASD เดิน, Z = Snap Down)
+    local UIT = Enum.UserInputType
+    local function isPcType(t)
+        return t == UIT.Keyboard or t == UIT.MouseMovement or t == UIT.MouseButton1
+            or t == UIT.MouseButton2 or t == UIT.MouseButton3 or t == UIT.MouseWheel
+    end
+    local pcMode = nil
+    local function setPcMode(v)
+        v = v and true or false
+        if pcMode == v then return end
+        pcMode = v
+        pad.Visible = not v -- ซ่อนจอยลากของมือถือตอนใช้คอม
+        if v then resetJoy() end
+    end
+    do
+        local last = UIS:GetLastInputType()
+        setPcMode(isPcType(last)
+            or (last ~= UIT.Touch and UIS.KeyboardEnabled and UIS.MouseEnabled and not UIS.TouchEnabled))
+    end
+    inputConns[#inputConns + 1] = UIS.LastInputTypeChanged:Connect(function(t)
+        if isPcType(t) then
+            setPcMode(true)
+        elseif t == UIT.Touch then
+            setPcMode(false)
+        end
+    end)
+    -- Z = มุดดิน (สลับ Snap Down เหมือนกดสวิตช์)
+    inputConns[#inputConns + 1] = UIS.InputBegan:Connect(function(i)
+        if i.KeyCode == Enum.KeyCode.Z and not UIS:GetFocusedTextBox() then
+            toggleSnap()
+        end
+    end)
 
     ---------------------------------------------------------------- ดึงรถ (แบบปกติ: ดึงมาอยู่หน้าตัวละคร ไม่มีแจ้งเตือน)
     local function ownedByMe(model)
@@ -3585,7 +3451,7 @@ local okFC, errFC = pcall(function()
         local okUI, uiErr = pcall(function()
             CarTab:Toggle({
                 Title = "🚗 Free Car (รถบิน)",
-                Desc = "ขึ้นรถของตัวเองแล้วลากจอย | Y Offset = ความลึก | Snap Down = วาร์ปลง/ขึ้นทันที | ลากแผงเพื่อย้าย",
+                Desc = "ขึ้นรถของตัวเองแล้วลากจอย (คอม: WASD) | Y Offset = ความลึก | Snap Down (คอม: Z) = วาร์ปลง/ขึ้นทันที | ลากแผงเพื่อย้าย",
                 Flag = "FlyCar",
                 Value = false,
                 Callback = setEnabled,
@@ -3624,6 +3490,7 @@ local okFC, errFC = pcall(function()
         if not okUI then warn("[FreeCar] สร้าง UI ไม่ได้: " .. tostring(uiErr)) end
     end
 end)
+if not okFC then warn("[FreeCar] " .. tostring(errFC)) end
 if not okFC then warn("[FreeCar] " .. tostring(errFC)) end
 if not okFC then warn("[FreeCar] " .. tostring(errFC)) end 
 -- Server tab (XXSpin) | วางหลังประกาศ MainSection / ConfigTab / Window ของฮับ
@@ -3823,7 +3690,195 @@ ConfigTab:Space()
     ConfigTab:Button({ Title = "Rejoin", Callback = Rejoin })
 end
 
+local okFM, errFM = pcall(function()
+    local Players = game:GetService("Players")
+    local RunService = game:GetService("RunService")
+    local UIS = game:GetService("UserInputService")
+    local TweenService = game:GetService("TweenService")
+    local Stats = game:GetService("Stats")
+    local lp = Players.LocalPlayer
 
+    local WARN_MS, BAD_MS = 80, 150 -- เกิน 80 = ส้ม | เกิน 150 = แดง
+    local C_OK = Color3.fromRGB(88, 214, 124)
+    local C_WARN = Color3.fromRGB(255, 159, 10)
+    local C_BAD = Color3.fromRGB(255, 69, 58)
+    local W, H = 152, 30
+
+    local env = (typeof(getgenv) == "function" and getgenv()) or _G
+    if env.FpsMsConn then pcall(function() env.FpsMsConn:Disconnect() end) end
+    for _, c in ipairs(env.FpsMsInput or {}) do pcall(function() c:Disconnect() end) end
+    local inputConns = {}
+    env.FpsMsInput = inputConns
+
+    local pg = lp:FindFirstChildOfClass("PlayerGui") or lp:WaitForChild("PlayerGui", 5)
+    if not pg then error("ไม่เจอ PlayerGui") end
+    local roots = { pg }
+    pcall(function() roots[#roots + 1] = game:GetService("CoreGui") end)
+    pcall(function() if typeof(gethui) == "function" then roots[#roots + 1] = gethui() end end)
+    for _, r in ipairs(roots) do
+        local g = r:FindFirstChild("FpsMsGui")
+        if g then pcall(function() g:Destroy() end) end
+    end
+    local gui = Instance.new("ScreenGui")
+    gui.Name, gui.ResetOnSpawn, gui.IgnoreGuiInset, gui.DisplayOrder, gui.Enabled = "FpsMsGui", false, true, 21, false
+    gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    do
+        local ok = pcall(function()
+            gui.Parent = (typeof(gethui) == "function" and gethui()) or game:GetService("CoreGui")
+        end)
+        if not ok or not gui.Parent then gui.Parent = pg end
+    end
+
+    local function viewport()
+        return workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1280, 720)
+    end
+
+    -- แถบเทาโปร่ง (CanGroup เพื่อเฟดเข้า/ออกทั้งก้อน)
+    local pill = Instance.new("CanvasGroup")
+    pill.AnchorPoint = Vector2.new(0.5, 0.5)
+    pill.Size = UDim2.fromOffset(W, H)
+    pill.BackgroundColor3 = Color3.fromRGB(58, 58, 60)
+    pill.BackgroundTransparency = 0.3
+    pill.BorderSizePixel = 0
+    pill.GroupTransparency = 1
+    pill.Active = true
+    pill.Parent = gui
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0, 8)
+    corner.Parent = pill
+
+    local function mkLabel(x, w)
+        local t = Instance.new("TextLabel")
+        t.BackgroundTransparency = 1
+        t.Position = x
+        t.Size = w
+        t.Font = Enum.Font.Gotham
+        t.RichText = true
+        t.TextSize = 12
+        t.TextColor3 = Color3.new(1, 1, 1)
+        t.TextXAlignment = Enum.TextXAlignment.Left
+        t.Text = ""
+        t.Parent = pill
+        return t
+    end
+    local fpsLbl = mkLabel(UDim2.new(0, 14, 0, 0), UDim2.new(0.5, -14, 1, 0)) -- ซ้าย: fps
+    local dot = Instance.new("Frame")                                          -- จุดสถานะ ms
+    dot.AnchorPoint = Vector2.new(0.5, 0.5)
+    dot.Position = UDim2.fromScale(0.54, 0.5)
+    dot.Size = UDim2.fromOffset(7, 7)
+    dot.BackgroundColor3 = C_OK
+    dot.BorderSizePixel = 0
+    dot.Parent = pill
+    local dc = Instance.new("UICorner")
+    dc.CornerRadius = UDim.new(1, 0)
+    dc.Parent = dot
+    local msLbl = mkLabel(UDim2.fromScale(0.64, 0), UDim2.fromScale(0.34, 1))  -- ขวา: ms
+
+    local function render(fps, ms)
+        fpsLbl.Text = string.format('<b>%s</b> <font color="#9A9A9F">fps</font>', tostring(fps))
+        msLbl.Text = string.format('<b>%s</b> <font color="#9A9A9F">ms</font>', tostring(ms))
+        local n = tonumber(ms) or 0
+        dot.BackgroundColor3 = n > BAD_MS and C_BAD or (n > WARN_MS and C_WARN or C_OK)
+    end
+    render("--", "--")
+
+    local function getPing()
+        local ok, v = pcall(function() return Stats.Network.ServerStatsItem["Data Ping"]:GetValue() end)
+        if ok and type(v) == "number" then return v end
+        local ok2, p = pcall(function() return lp:GetNetworkPing() * 1000 end)
+        return ok2 and p or 0
+    end
+
+    -- ตำแหน่ง: ลากย้ายได้ จำตำแหน่งไว้
+    local function placeAt(p)
+        local vp = viewport()
+        pill.Position = UDim2.fromOffset(
+            math.clamp(p.X, W / 2, math.max(vp.X - W / 2, W / 2)),
+            math.clamp(p.Y, H / 2, math.max(vp.Y - H / 2, H / 2)))
+    end
+    local function layout()
+        local vp = viewport()
+        local p = env.FpsMsPos
+        placeAt(p and Vector2.new(p[1], p[2]) or Vector2.new(vp.X * 0.22, vp.Y * 0.51))
+    end
+    local function isPress(i)
+        return i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1
+    end
+    local function xy(i) return Vector2.new(i.Position.X, i.Position.Y) end
+    local drag, dStart, dOrigin
+    inputConns[#inputConns + 1] = pill.InputBegan:Connect(function(i)
+        if isPress(i) and not drag then
+            drag, dStart = i, xy(i)
+            dOrigin = Vector2.new(pill.Position.X.Offset, pill.Position.Y.Offset)
+        end
+    end)
+    inputConns[#inputConns + 1] = UIS.InputChanged:Connect(function(i)
+        if drag and (i == drag or (drag.UserInputType == Enum.UserInputType.MouseButton1
+            and i.UserInputType == Enum.UserInputType.MouseMovement)) then
+            placeAt(dOrigin + (xy(i) - dStart))
+        end
+    end)
+    inputConns[#inputConns + 1] = UIS.InputEnded:Connect(function(i)
+        if drag and (i == drag or (drag.UserInputType == Enum.UserInputType.MouseButton1
+            and i.UserInputType == Enum.UserInputType.MouseButton1)) then
+            env.FpsMsPos = { pill.Position.X.Offset, pill.Position.Y.Offset }
+            drag = nil
+        end
+    end)
+
+    -- วัด fps ทุก 0.5 วิ + อ่าน ping
+    local acc, frames = 0, 0
+    local token = 0
+    local function setShow(on)
+        on = on and true or false
+        token = token + 1
+        local tk = token
+        if env.FpsMsConn then
+            pcall(function() env.FpsMsConn:Disconnect() end)
+            env.FpsMsConn = nil
+        end
+        if on then
+            layout()
+            gui.Enabled = true
+            acc, frames = 0, 0
+            render("--", math.floor(getPing() + 0.5))
+            TweenService:Create(pill, TweenInfo.new(0.25, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+                { GroupTransparency = 0 }):Play()
+            env.FpsMsConn = RunService.RenderStepped:Connect(function(dt)
+                acc = acc + dt
+                frames = frames + 1
+                if acc >= 0.5 then
+                    render(math.floor(frames / acc + 0.5), math.floor(getPing() + 0.5))
+                    acc, frames = 0, 0
+                end
+            end)
+        else
+            TweenService:Create(pill, TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
+                { GroupTransparency = 1 }):Play()
+            task.delay(0.2, function()
+                if token == tk then gui.Enabled = false end
+            end)
+        end
+    end
+    _G.ShowFpsMs = setShow
+
+    if ConfigTab then
+        local okUI, uiErr = pcall(function()
+            ConfigTab:Toggle({
+                Title = "📊 Show FPS & MS",
+                Desc = "แสดง fps (ซ้าย) และ ms (ขวา) | ms เกิน 80 = ส้ม เกิน 150 = แดง | ลากย้ายได้",
+                Flag = "ShowFpsMs",
+                Value = false,
+                Callback = setShow,
+            })
+        end)
+        if not okUI then warn("[FpsMs] สร้าง UI ไม่ได้: " .. tostring(uiErr)) end
+    else
+        warn("[FpsMs] ไม่เจอ ConfigTab เปิดแสดงให้เลย")
+        setShow(true)
+    end
+end)
+if not okFM then warn("[FpsMs] " .. tostring(errFM)) end
 
 ConfigTab:Divider()
 ConfigTab:Space()
