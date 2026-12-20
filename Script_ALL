@@ -1910,9 +1910,7 @@ local SafeZones = {
     Vector3.new(1177.79, 254.95, -569.50),
 }
 
-local RETRY_INTERVAL = 0.3 -- seconds between pulls while still downed
-local MAX_PULLS = 6        -- cap per downed event (each reverted pull can add a server warning)
-local ARRIVE_RADIUS = 5    -- studs: closer than this to the target counts as "there"
+local PULL_DELAY = 0.5 -- seconds after going down before the single pull
 
 local enabled = false
 local session = nil -- { target, pulls, last }
@@ -1967,27 +1965,20 @@ local function evaluate()
     end
 
     if not session then
-        local target = nearestSafeZone(hrp.Position)
-        if not target then return end
-        session = {target = target, pulls = 0, last = 0}
+        session = {t0 = os.clock(), pulled = false}
     end
 
-    if session.pulls >= MAX_PULLS then return end
+    if session.pulled then return end -- one pull per downed event
+    if os.clock() - session.t0 < PULL_DELAY then return end
 
-    local now = os.clock()
-    if now - session.last < RETRY_INTERVAL then return end
+    local target, dist = nearestSafeZone(hrp.Position)
+    if not target then return end
 
-    -- already at the safe zone: nothing to pull
-    if session.pulls > 0 and (hrp.Position - session.target).Magnitude <= ARRIVE_RADIUS then
-        return
-    end
-
-    session.pulls += 1
-    session.last = now
+    session.pulled = true
 
     zeroVelocity(char)
-    char:PivotTo(CFrame.new(session.target) * hrp.CFrame.Rotation) -- whole character together
-    warn(string.format("[AntiKill] pull %d/%d -> %s", session.pulls, MAX_PULLS, tostring(session.target)))
+    char:PivotTo(CFrame.new(target) * hrp.CFrame.Rotation) -- whole character together
+    warn(string.format("[AntiKill] pull -> %s (%.0f studs)", tostring(target), dist))
 end
 
 local function safeEvaluate()
