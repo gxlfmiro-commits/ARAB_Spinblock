@@ -1158,6 +1158,82 @@ do
         end
     end)
 end
+-- PART 3: AUTO RELOAD | กระสุนหมดแล้วรีโหลดให้เอง ไม่ต้องกดปุ่ม/ไม่ต้องยิงซ้ำ
+-- ส่งคำสั่ง "reload" ชุดเดียวกับที่เกมส่งเอง (SpawnAnacondaAction) เมื่อ Rounds = 0
+-- วางต่อท้าย Part 1/2 ได้เลย (ใช้ applyTab ตัวเดิม)
+local okAR, errAR = pcall(function()
+    local Players = game:GetService("Players")
+    local RunService = game:GetService("RunService")
+    local RS = game:GetService("ReplicatedStorage")
+    local LP = Players.LocalPlayer
+    local UITab = applyTab
+
+    local ON = (UITab == nil)
+    local COOLDOWN = 1.0 -- วินาที ระหว่างการส่งรีโหลดแต่ละครั้ง กันยิงคำสั่งซ้ำรัว ๆ
+
+    local env = (typeof(getgenv) == "function" and getgenv()) or _G
+    if env.AutoReloadStop then pcall(env.AutoReloadStop) end
+    env.AutoReloadGen = (env.AutoReloadGen or 0) + 1
+    local GEN = env.AutoReloadGen
+    local function alive() return env.AutoReloadGen == GEN end
+
+    local Remote = RS:FindFirstChild("SpawnAnacondaAction")
+    local net
+    local function getNet()
+        if net then return net end
+        local x = RS:FindFirstChild("XXSpin")
+        local m = x and x:FindFirstChild("XXNet")
+        if m then pcall(function() net = require(m) end) end
+        return net
+    end
+
+    local lastSent = setmetatable({}, { __mode = "k" })
+
+    local conn
+    conn = RunService.Heartbeat:Connect(function()
+        if not alive() then conn:Disconnect() return end
+        if not ON then return end
+
+        local char = LP.Character
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        local tool = char and char:FindFirstChildOfClass("Tool")
+        if not tool or not hum or hum.Health <= 0 then return end
+
+        local rounds = tool:GetAttribute("Rounds")
+        local mag = tool:GetAttribute("MagSize")
+        if type(rounds) ~= "number" or type(mag) ~= "number" or mag <= 0 then return end -- ไม่ใช่ปืน
+        if rounds > 0 then return end
+        if tool:GetAttribute("Reloading") then return end
+        if not LP:GetAttribute("XXSpinEntryComplete") then return end
+
+        local now = os.clock()
+        if now - (lastSent[tool] or 0) < COOLDOWN then return end
+        local n = getNet()
+        if not (Remote and n) then return end
+        lastSent[tool] = now
+        pcall(function() Remote:FireServer(n.token(), "reload", tool) end)
+    end)
+
+    env.AutoReloadStop = function()
+        ON = false
+        pcall(function() conn:Disconnect() end)
+        env.AutoReloadStop = nil
+    end
+
+    if UITab then
+        UITab:Toggle({
+            Title = "Auto Reload",
+            Desc = "กระสุนหมดแล้วรีโหลดให้เองทันที ไม่ต้องกดปุ่มหรือยิงซ้ำ",
+            Flag = "WM_AutoReload",
+            Value = ON,
+            Callback = function(s) ON = s and true or false end,
+        })
+    else
+        print("[AutoReload] เปิดแล้ว (ปิดด้วย getgenv().AutoReloadStop())")
+    end
+end)
+if not okAR then warn("[AutoReload] " .. tostring(errAR)) end
+
 -- PART 2/2: ยิงแบบไม่เข้าสโคป (วางต่อท้าย Part 1 หรือตำแหน่งไหนก็ได้หลังประกาศ applyTab/WindUI)
 -- HIP FIRE: เปิดแล้วยิงได้เลยโดยไม่ต้องเข้าสโคป ไม่ขึ้นเป้าอะไรทั้งนั้น | วางต่อท้ายบล็อก Gun Mod (ใช้ applyTab ตัวเดิม)
 -- หลักการ: ตัวแปร "กำลังเล็ง" ในสคริปต์ปืน (AnacondaControls) เป็น upvalue
