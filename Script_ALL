@@ -2792,24 +2792,27 @@ local okFC, errFC = pcall(function()
         OWNER_FIELD = "OwnerUserId",
         OWN_ONLY = true,
         Speed = 100,
-        Height = 0,
+        Height = 0,          -- 0 = ความสูงปกติของเกม (HEIGHT_BASE)
+        HEIGHT_BASE = 253,   -- ความสูง Y ปกติของเกม
         Depth = 10,          -- Y Offset (1-40)
         Underground = false, -- = Snap Down
         NoClip = false,
-        AntiDamage = true,   -- ปิด CanTouch ของรถ กันชนแล้วลดเลือด
+        AntiDamage = true,   -- (แก้ในโค้ด) ปิด CanTouch ของรถ กันชนแล้วลดเลือด
         VSpeed = 120,
         VGain = 6,
         VAccel = 400,        -- จำกัดความเร่งแนวดิ่ง (studs/s^2)
-        AccelLimit = 140,    -- จำกัดความเร่งแนวนอน: ต่ำ = นุ่มไม่พัง / สูง = ไวแต่เสี่ยงพัง
+        AccelLimit = 140,    -- (แก้ในโค้ด) จำกัดความเร่งแนวนอน: ต่ำ = นุ่มไม่พัง / สูง = ไวแต่เสี่ยงพัง
         TurnSmooth = 24,
-        NoseOffsetDeg = 0,
+        NoseOffsetDeg = 0,   -- (แก้ในโค้ด) ถ้าหัวรถหันผิดทางให้ใส่ 90 / 180 / 270
         LevelRate = 10,
         Deadzone = 0.08,
         JOY_SIZE = 120,
         KNOB_RATIO = 0.48,
         JOY_PAD = 1.65,
-        PANEL_W = 210,
-        PANEL_H = 112,
+        PANEL_W = 156,
+        PANEL_H = 75,
+        BRING_LIFT = 3,      -- ดึงรถ: ยกสูงจากตัวละคร
+        BRING_FRONT = 12,    -- ดึงรถ: ระยะห่างหน้าตัวละคร
         DEBUG = true,
     }
     local DEPTH_MAX = 40
@@ -2826,13 +2829,16 @@ local okFC, errFC = pcall(function()
 
     local WHITE = Color3.new(1, 1, 1)
     local DISC = Color3.fromRGB(40, 40, 42)
-    local GREEN = Color3.fromRGB(88, 214, 124)
-    local CARD = Color3.fromRGB(34, 34, 36)
-    local OFFC = Color3.fromRGB(78, 78, 82)
+    local GREEN = Color3.fromRGB(104, 211, 105)
+    local GREEN_D = Color3.fromRGB(52, 168, 83)
+    local GREEN_BG = Color3.fromRGB(220, 245, 226)
+    local CARD = Color3.fromRGB(250, 250, 250)
+    local OFFC = Color3.fromRGB(209, 209, 214)
+    local TRACK = Color3.fromRGB(222, 222, 226)
+    local INK = Color3.fromRGB(58, 58, 60)
 
     local enabled, joy, active, joyStart = false, Vector2.zero, nil, Vector2.zero
     local curSeat, curCar
-    local baseY
     local ctl, rot, vel = nil, CFrame.identity, Vector3.zero
     local needClip = false
     local vyCur, clipUntil = 0, 0
@@ -2892,9 +2898,9 @@ local okFC, errFC = pcall(function()
         c.CornerRadius = UDim.new(0, r)
         c.Parent = o
     end
-    local function stroke(o, thick, tr)
+    local function stroke(o, thick, tr, color)
         local s = Instance.new("UIStroke")
-        s.Color, s.Thickness, s.Transparency = WHITE, thick, tr
+        s.Color, s.Thickness, s.Transparency = color or WHITE, thick, tr
         s.Parent = o
     end
     -- วงเทาโปร่งตามรูปอ้างอิง
@@ -3014,9 +3020,10 @@ local okFC, errFC = pcall(function()
         if active and endedSame(active, i) then resetJoy() end
     end)
 
-    ---------------------------------------------------------------- แผง Y Offset + Snap Down (สไตล์ภาพที่ 2)
+    ---------------------------------------------------------------- แผง Y Offset + Snap Down (การ์ดขาวตามรูปอ้างอิง)
     local shown = false
     local PW, PH = CFG.PANEL_W, CFG.PANEL_H
+    local CH1, CH2, GAP = 39, 32, 4
     local ppad, pscale, pgroup = mkPad(PW, PH)
 
     local function mkCard(y, h)
@@ -3024,44 +3031,44 @@ local okFC, errFC = pcall(function()
         f.Position = UDim2.fromOffset(0, y)
         f.Size = UDim2.new(1, 0, 0, h)
         f.BackgroundColor3 = CARD
-        f.BackgroundTransparency = 0.1
+        f.BackgroundTransparency = 0.06
         f.BorderSizePixel = 0
         f.Active = true
         f.Parent = pgroup
-        round(f, 12)
+        round(f, 9)
         return f
     end
     local function mkText(parent, text, size, color)
         local t = Instance.new("TextLabel")
         t.BackgroundTransparency = 1
-        t.Font = Enum.Font.GothamBold
+        t.Font = Enum.Font.GothamMedium
         t.Text, t.TextSize, t.TextColor3 = text, size, color
         t.TextXAlignment = Enum.TextXAlignment.Left
         t.Parent = parent
         return t
     end
 
-    -- การ์ดบน: Y Offset + ตัวเลข + สไลเดอร์
-    local card1 = mkCard(0, 68)
-    local ylabel = mkText(card1, "Y Offset", 14, WHITE)
-    ylabel.Position = UDim2.fromOffset(12, 8)
-    ylabel.Size = UDim2.fromOffset(100, 18)
+    -- การ์ดบน: Y Offset + ป้ายเลข + สไลเดอร์
+    local card1 = mkCard(0, CH1)
+    local ylabel = mkText(card1, "Y Offset", 10, INK)
+    ylabel.Position = UDim2.fromOffset(9, 6)
+    ylabel.Size = UDim2.fromOffset(80, 12)
 
     local badge = Instance.new("Frame")
     badge.AnchorPoint = Vector2.new(1, 0)
-    badge.Position = UDim2.new(1, -12, 0, 8)
-    badge.Size = UDim2.fromOffset(34, 18)
-    badge.BackgroundColor3 = Color3.fromRGB(38, 78, 52)
+    badge.Position = UDim2.new(1, -9, 0, 6)
+    badge.Size = UDim2.fromOffset(22, 12)
+    badge.BackgroundColor3 = GREEN_BG
     badge.BorderSizePixel = 0
     badge.Parent = card1
-    round(badge, 6)
-    local dval = mkText(badge, "", 12, GREEN)
+    round(badge, 4)
+    local dval = mkText(badge, "", 9, GREEN_D)
     dval.Size = UDim2.fromScale(1, 1)
     dval.TextXAlignment = Enum.TextXAlignment.Center
 
     local hit = Instance.new("Frame") -- พื้นที่รับนิ้วลากสไลเดอร์
-    hit.Position = UDim2.new(0, 10, 0, 34)
-    hit.Size = UDim2.new(1, -20, 0, 28)
+    hit.Position = UDim2.new(0, 8, 0, 18)
+    hit.Size = UDim2.new(1, -16, 0, 20)
     hit.BackgroundTransparency = 1
     hit.BorderSizePixel = 0
     hit.Active = true
@@ -3069,8 +3076,8 @@ local okFC, errFC = pcall(function()
     local track = Instance.new("Frame")
     track.AnchorPoint = Vector2.new(0, 0.5)
     track.Position = UDim2.fromScale(0, 0.5)
-    track.Size = UDim2.new(1, 0, 0, 6)
-    track.BackgroundColor3 = OFFC
+    track.Size = UDim2.new(1, 0, 0, 4)
+    track.BackgroundColor3 = TRACK
     track.BorderSizePixel = 0
     track.Parent = hit
     circle(track)
@@ -3080,23 +3087,25 @@ local okFC, errFC = pcall(function()
     fill.BorderSizePixel = 0
     fill.Parent = track
     circle(fill)
-    local sknob = whiteDot(hit, 18, 0)
+    local sknob = whiteDot(hit, 13, 0)
+    stroke(sknob, 1.5, 0, GREEN) -- ลูกบิดขาวขอบเขียว
 
     -- การ์ดล่าง: Snap Down + สวิตช์
-    local card2 = mkCard(76, 36)
-    local snapLabel = mkText(card2, "Snap Down", 14, WHITE)
-    snapLabel.Position = UDim2.fromOffset(12, 0)
-    snapLabel.Size = UDim2.new(1, -70, 1, 0)
+    local card2 = mkCard(CH1 + GAP, CH2)
+    local snapLabel = mkText(card2, "Snap Down", 10, INK)
+    snapLabel.Position = UDim2.fromOffset(9, 0)
+    snapLabel.Size = UDim2.new(1, -50, 1, 0)
     local swBg = Instance.new("Frame")
     swBg.AnchorPoint = Vector2.new(1, 0.5)
-    swBg.Position = UDim2.new(1, -12, 0.5, 0)
-    swBg.Size = UDim2.fromOffset(40, 22)
+    swBg.Position = UDim2.new(1, -9, 0.5, 0)
+    swBg.Size = UDim2.fromOffset(28, 16)
     swBg.BackgroundColor3 = OFFC
     swBg.BorderSizePixel = 0
     swBg.Parent = card2
     circle(swBg)
-    local swKnob = whiteDot(swBg, 18, 0)
-    swKnob.Position = UDim2.new(0, 11, 0.5, 0)
+    local swKnob = whiteDot(swBg, 12, 0)
+    stroke(swKnob, 1, 0.4, Color3.fromRGB(180, 180, 185))
+    swKnob.Position = UDim2.new(0, 8, 0.5, 0)
 
     local function refreshSlider()
         local f = (CFG.Depth - 1) / (DEPTH_MAX - 1)
@@ -3110,7 +3119,7 @@ local okFC, errFC = pcall(function()
         local ti = TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
         TweenService:Create(swBg, ti, { BackgroundColor3 = on and GREEN or OFFC }):Play()
         TweenService:Create(swKnob, ti, {
-            Position = on and UDim2.new(1, -11, 0.5, 0) or UDim2.new(0, 11, 0.5, 0),
+            Position = on and UDim2.new(1, -8, 0.5, 0) or UDim2.new(0, 8, 0.5, 0),
         }):Play()
     end
     refreshPanel()
@@ -3157,9 +3166,10 @@ local okFC, errFC = pcall(function()
     ---------------------------------------------------------------- จัดตำแหน่ง + แสดง/ซ่อนพร้อมอนิเมชัน
     local function layoutAll()
         local vp = viewport()
-        placeAt(pad, Vector2.new(vp.X * 0.27, vp.Y - 150), R * CFG.JOY_PAD)
+        -- จอยอยู่แถวมุมพวงมาลัยซ้ายล่าง | แผงอยู่ใต้แถบเมนูมุมซ้ายบน
+        placeAt(pad, Vector2.new(vp.X * 0.17, vp.Y * 0.78), R * CFG.JOY_PAD)
         local p = env.FreeCarPanelPos
-        placeAt(ppad, p and Vector2.new(p[1], p[2]) or Vector2.new(vp.X * 0.60, vp.Y * 0.30), PW / 2, PH / 2)
+        placeAt(ppad, p and Vector2.new(p[1], p[2]) or Vector2.new(vp.X * 0.09 + PW / 2, topSafe() + 8 + PH / 2), PW / 2, PH / 2)
     end
 
     local groups = { jgroup, pgroup }
@@ -3189,9 +3199,11 @@ local okFC, errFC = pcall(function()
             end)
         end
     end
-    ---------------------------------------------------------------- รถ
+
+        ---------------------------------------------------------------- รถ
     local function matchesMe(v)
-        return v == lp.UserId or v == tostring(lp.UserId) or v == lp.Name
+        if v == lp or v == lp.UserId or v == lp.Name then return true end
+        return type(v) == "string" and (v == tostring(lp.UserId) or v:lower() == lp.Name:lower())
     end
     local function carOfSeat(seat)
         local folder = workspace:FindFirstChild(CFG.FOLDER)
@@ -3258,6 +3270,7 @@ local okFC, errFC = pcall(function()
     end
 
     -- NoClip + Anti-Damage: ครอบทั้งแอสเซมบลี (รถ + ตัวละครที่นั่งอยู่) และบังคับซ้ำทุกเฟรม
+    -- แตะเฉพาะชิ้นส่วนที่เดิมเป็น true เท่านั้น แล้วคืนค่าเดิม (true) ให้เมื่อปิด
     local ncParts = setmetatable({}, { __mode = "k" })
     local ntParts = setmetatable({}, { __mode = "k" })
     local ncList, ntList, ncCar, ncAt = {}, {}, nil, 0
@@ -3354,14 +3367,14 @@ local okFC, errFC = pcall(function()
         end
     end
 
-    -- ความสูงเป้าหมาย: baseY + Height - (Snap Down ? Y Offset : 0)
+    -- ความสูงเป้าหมาย: HEIGHT_BASE + Height - (Snap Down ? Y Offset : 0)
     local function targetY()
-        return baseY + CFG.Height - (CFG.Underground and CFG.Depth or 0)
+        return CFG.HEIGHT_BASE + CFG.Height - (CFG.Underground and CFG.Depth or 0)
     end
     -- Snap Down / เปลี่ยน Y Offset: วาร์ปรถไปความสูงเป้าหมายทันที
     teleportToTarget = function()
         local car = curCar
-        if not (enabled and car and car.Parent and baseY and ctl) then return end
+        if not (enabled and car and car.Parent and ctl) then return end
         local P = car:GetPivot()
         local dy = targetY() - P.Position.Y
         if math.abs(dy) < 0.05 then return end
@@ -3387,10 +3400,10 @@ local okFC, errFC = pcall(function()
     local function leaveCar(prevCar)
         local oldRoot = ctl and ctl.root
         detach()
-        if prevCar and prevCar.Parent and enabled and CFG.Underground and baseY then
+        if prevCar and prevCar.Parent and enabled and CFG.Underground then
             pcall(function()
                 local P = prevCar:GetPivot()
-                local dy = baseY - P.Position.Y
+                local dy = CFG.HEIGHT_BASE - P.Position.Y
                 if math.abs(dy) > 0.5 then
                     prevCar:PivotTo(P + Vector3.new(0, dy, 0))
                     local ch = lp.Character
@@ -3421,7 +3434,6 @@ local okFC, errFC = pcall(function()
                 leaveCar(curCar)
                 curSeat = seat
                 curCar = seat and carOfSeat(seat) or nil
-                baseY = nil
             end
             local car = curCar
             if not (enabled and car and car.Parent and seat) then
@@ -3433,7 +3445,6 @@ local okFC, errFC = pcall(function()
 
             local root = seat.AssemblyRootPart or seat
             local P = car:GetPivot()
-            baseY = baseY or P.Position.Y
             if not ctl or ctl.root ~= root or ctl.car ~= car then attach(root, seat, car) end
             refreshParts(car)
 
@@ -3469,7 +3480,7 @@ local okFC, errFC = pcall(function()
 
             -- หัวรถหันไปทางที่จอยชี้ทันที (เหมือนคนเดิน)
             if dir then
-                local nose = CFrame.Angles(0, math.rad(env.FreeCarNose or CFG.NoseOffsetDeg), 0):VectorToWorldSpace(rot:VectorToWorldSpace(ctl.noseLocal))
+                local nose = CFrame.Angles(0, math.rad(CFG.NoseOffsetDeg), 0):VectorToWorldSpace(rot:VectorToWorldSpace(ctl.noseLocal))
                 local f = flatten(nose)
                 if f then
                     local ang = math.atan2(f:Cross(dir).Y, f:Dot(dir))
@@ -3487,7 +3498,7 @@ local okFC, errFC = pcall(function()
 
             -- แนวดิ่ง: Height ยกขึ้น | Snap Down = ค้างที่ความลึกจาก Y Offset (วาร์ปทันทีตอนกด)
             local ty = targetY()
-            needClip = CFG.Underground or (P.Position.Y < ty - 1 and P.Position.Y < baseY - 0.5)
+            needClip = CFG.Underground or (P.Position.Y < ty - 1 and P.Position.Y < CFG.HEIGHT_BASE - 0.5)
             local vyT = math.clamp((ty - P.Position.Y) * CFG.VGain, -CFG.VSpeed, CFG.VSpeed)
             local stepV = CFG.VAccel * dt
             vyCur = vyCur + math.clamp(vyT - vyCur, -stepV, stepV)
@@ -3517,16 +3528,63 @@ local okFC, errFC = pcall(function()
             refreshPanel()
         end
         enabled = on
-        baseY = nil
         if not enabled then setUiVisible(false) end
         notify(enabled and "เปิดรถอิสระ: ขึ้นรถของตัวเองแล้วลากจอย เลื่อน Y Offset ปรับความลึก เปิด Snap Down เพื่อวาร์ปลงทันที" or "ปิดรถอิสระ")
     end
     _G.FlyCar = setEnabled
 
+    ---------------------------------------------------------------- ดึงรถ (แบบปกติ: ดึงมาอยู่หน้าตัวละคร ไม่มีแจ้งเตือน)
+    local function ownedByMe(model)
+        if matchesMe(model:GetAttribute(CFG.OWNER_FIELD)) then return true end
+        local c = model:FindFirstChild(CFG.OWNER_FIELD)
+        return c ~= nil and c:IsA("ValueBase") and matchesMe(c.Value)
+    end
+    local function findMyCar()
+        local f = workspace:FindFirstChild(CFG.FOLDER)
+        if not f then return nil end
+        for _, m in ipairs(f:GetChildren()) do
+            if m:IsA("Model") and ownedByMe(m) then return m end
+        end
+        return nil
+    end
+    local function zeroVelocity(model)
+        for _, p in ipairs(model:GetDescendants()) do
+            if p:IsA("BasePart") then
+                p.AssemblyLinearVelocity = Vector3.zero
+                p.AssemblyAngularVelocity = Vector3.zero
+            end
+        end
+    end
+    local function bringCar()
+        local ok, err = pcall(function()
+            local ch = lp.Character
+            local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+            local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+            if not (hrp and hum and hum.Health > 0) then return end
+            local car = findMyCar()
+            if not car then return end
+
+            local origin = hrp.CFrame
+            local seat = car:FindFirstChildWhichIsA("VehicleSeat", true) or car:FindFirstChildWhichIsA("Seat", true)
+
+            zeroVelocity(car)
+            if seat and hum.SeatPart == seat then
+                local want = origin * CFrame.new(0, CFG.BRING_LIFT, 0)
+                car:PivotTo(want * seat.CFrame:ToObjectSpace(car:GetPivot()))
+            else
+                car:PivotTo(origin * CFrame.new(0, CFG.BRING_LIFT, -CFG.BRING_FRONT))
+            end
+            zeroVelocity(car)
+        end)
+        if not ok then warn("[BringCar] error: " .. tostring(err)) end
+    end
+    _G.BringCar = bringCar
+
+    ---------------------------------------------------------------- เมนู
     if CarTab then
         local okUI, uiErr = pcall(function()
             CarTab:Toggle({
-                Title = "🚗 Free Car (รถอิสระ / มุดดิน)",
+                Title = "🚗 Free Car (รถบิน)",
                 Desc = "ขึ้นรถของตัวเองแล้วลากจอย | Y Offset = ความลึก | Snap Down = วาร์ปลง/ขึ้นทันที | ลากแผงเพื่อย้าย",
                 Flag = "FlyCar",
                 Value = false,
@@ -3540,45 +3598,33 @@ local okFC, errFC = pcall(function()
                 Callback = function(v) CFG.Speed = v end,
             })
             CarTab:Slider({
-                Title = "Smooth (กันรถพัง)",
-                Desc = "ต่ำ = นุ่ม รถไม่พัง / สูง = ไวแต่เสี่ยงพัง",
-                Flag = "FlyCarAccel",
-                Value = { Min = 40, Max = 600, Default = CFG.AccelLimit },
-                Callback = function(v) CFG.AccelLimit = v end,
-            })
-            CarTab:Slider({
                 Title = "Height (ความสูง)",
-                Desc = "0 = ระดับพื้นปกติ มากขึ้น = ลอยสูงขึ้น",
+                Desc = "0 = 253 (ความสูงปกติของเกม) มากขึ้น = ลอยสูงขึ้น",
                 Flag = "FlyCarHeight",
                 Value = { Min = 0, Max = 400, Default = CFG.Height },
                 Callback = function(v) CFG.Height = v end,
             })
-            CarTab:Slider({
-                Title = "Nose Angle (หัวรถ)",
-                Desc = "ถ้ารถหันผิดทางจากจอย ลองเปลี่ยนเป็น 90 / 180 / 270",
-                Flag = "FlyCarNose",
-                Step = 90,
-                Value = { Min = 0, Max = 270, Default = CFG.NoseOffsetDeg },
-                Callback = function(v) env.FreeCarNose = v end,
-            })
-            CarTab:Toggle({
-                Title = "🛡️ Anti-Damage (กันรถพัง)",
-                Desc = "ปิดการนับชนของชิ้นส่วนรถตอนใช้รถอิสระ",
-                Flag = "CarAntiDmg",
-                Value = true,
-                Callback = function(s) CFG.AntiDamage = s end,
-            })
             CarTab:Toggle({
                 Title = "🚗 Car NoClip (รถทะลุ)",
-                Desc = "รถ + ตัวละครทะลุทุกอย่างตอนนั่งอยู่ ถ้าไม่เปิดรถอิสระรถจะตกทะลุพื้น",
+                Desc = "รถ + ตัวละครทะลุทุกอย่างตอนนั่งอยู่ ปิดแล้วค่าการชนกลับเหมือนเดิม",
                 Flag = "CarNoClip",
                 Value = false,
-                Callback = function(s) CFG.NoClip = s end,
+                Callback = function(s)
+                    CFG.NoClip = s
+                    if not s then restoreClip() end
+                end,
+            })
+            CarTab:Button({
+                Title = "🚗 Bring Car (ดึงรถ)",
+                Desc = "ดึงรถของตัวเองมาหน้าตัวละคร",
+                Icon = "car",
+                Callback = bringCar,
             })
         end)
         if not okUI then warn("[FreeCar] สร้าง UI ไม่ได้: " .. tostring(uiErr)) end
     end
 end)
+if not okFC then warn("[FreeCar] " .. tostring(errFC)) end
 if not okFC then warn("[FreeCar] " .. tostring(errFC)) end 
 -- Server tab (XXSpin) | วางหลังประกาศ MainSection / ConfigTab / Window ของฮับ
 do
