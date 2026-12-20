@@ -1910,7 +1910,8 @@ local SafeZones = {
     Vector3.new(1177.79, 254.95, -569.50),
 }
 
-local PULL_DELAY = 0.5 -- seconds after going down before the single pull
+local PULL_DELAY = 0.5 -- seconds after going down before the hold starts
+local HOLD_MAX = 4       -- safety limit: stop holding after this many seconds
 
 local enabled = false
 local session = nil -- { target, pulls, last }
@@ -1965,20 +1966,26 @@ local function evaluate()
     end
 
     if not session then
-        session = {t0 = os.clock(), pulled = false}
+        session = {t0 = os.clock()}
     end
 
-    if session.pulled then return end -- one pull per downed event
-    if os.clock() - session.t0 < PULL_DELAY then return end
+    local now = os.clock()
+    if now - session.t0 < PULL_DELAY then return end
 
-    local target, dist = nearestSafeZone(hrp.Position)
-    if not target then return end
+    -- start of the hold: pick the nearest safe zone once and freeze the rotation
+    if not session.cf then
+        local target, dist = nearestSafeZone(hrp.Position)
+        if not target then return end
+        session.cf = CFrame.new(target) * hrp.CFrame.Rotation
+        session.holdStart = now
+        warn(string.format("[AntiKill] hold -> %s (%.0f studs)", tostring(target), dist))
+    end
 
-    session.pulled = true
+    if now - session.holdStart > HOLD_MAX then return end -- safety limit reached
 
+    -- rigid hold: same position and rotation every tick, no leftover velocity
     zeroVelocity(char)
-    char:PivotTo(CFrame.new(target) * hrp.CFrame.Rotation) -- whole character together
-    warn(string.format("[AntiKill] pull -> %s (%.0f studs)", tostring(target), dist))
+    char:PivotTo(session.cf)
 end
 
 local function safeEvaluate()
@@ -2008,6 +2015,7 @@ if LocalPlayer.Character then
     task.spawn(function() pcall(bind, LocalPlayer.Character) end)
 end
 
+RunService.Stepped:Connect(safeEvaluate)
 RunService.Heartbeat:Connect(safeEvaluate)
 
 CheaterTab:Toggle({
