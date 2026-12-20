@@ -1897,20 +1897,28 @@ do
 end
 
 CheaterTab:Divider()
-CheaterTab:Section({Title = "Anti Kill"})
+CheaterTab:Section({Title = "Anti Kill (Ragdoll)"})
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local LocalPlayer = Players.LocalPlayer
 
 local SafeZonePos = Vector3.new(-238.82, 255.00, -222.53)
-local TRIGGER = 20         -- teleport when Health < this
-local RELEASE = 30        -- stop when Health > this
-local ANCHOR_DELAY = math.huge -- never anchor: an anchored root part stops replicating its position to the server (set e.g. 0.3 to re-enable)
+local RELEASE_DELAY = 0.5 -- seconds of "not ragdolled" before letting go
+
+-- Optional: put the game's own ragdoll check here, e.g.
+-- CustomRagdollCheck = function(char, hum) return char:GetAttribute("YourFlag") == true end
+local CustomRagdollCheck = nil
+
+local RAGDOLL_STATES = {
+    [Enum.HumanoidStateType.Ragdoll] = true,
+    [Enum.HumanoidStateType.FallingDown] = true,
+    [Enum.HumanoidStateType.Physics] = true,
+}
 
 local enabled = false
-local pinned = nil -- { char, hrp, hum, cf, t0, anchored, busy, conns }
-local hpConn = nil
+local pinned = nil -- { char, hrp, hum, cf, lastRag, conns }
+local watchConns = {}
 
 local function getAlive()
     local char = LocalPlayer and LocalPlayer.Character
@@ -1923,6 +1931,56 @@ local function getAlive()
     return char, hrp, hum
 end
 
+local function truthy(v)
+    return v == true or (type(v) == "number" and v ~= 0)
+end
+
+local function ragdollAttribute(inst)
+    for name, value in pairs(inst:GetAttributes()) do
+        if string.find(string.lower(name), "ragdoll", 1, true) and truthy(value) then
+            return name
+        end
+    end
+end
+
+-- returns a reason string when the character looks ragdolled, otherwise nil
+local function isRagdolled(char, hum)
+    if CustomRagdollCheck then
+        local ok, res = pcall(CustomRagdollCheck, char, hum)
+        if ok and res then return "custom check" end
+    end
+
+    local state = hum:GetState()
+    if RAGDOLL_STATES[state] then return "state " .. tostring(state) end
+
+    if hum.PlatformStand then return "PlatformStand" end
+
+    local a = ragdollAttribute(char) or ragdollAttribute(hum) or ragdollAttribute(LocalPlayer)
+    if a then return "attribute " .. a end
+
+    for _, c in ipairs(char:GetChildren()) do
+        if c:IsA("BoolValue") and c.Value
+            and string.find(string.lower(c.Name), "ragdoll", 1, true) then
+            return "BoolValue " .. c.Name
+        end
+    end
+
+    if char:FindFirstChildWhichIsA("BallSocketConstraint", true) then
+        return "BallSocketConstraint"
+    end
+
+    return nil
+end
+
+local function zeroVelocity(char)
+    for _, part in ipairs(char:GetDescendants()) do
+        if part:IsA("BasePart") then
+            part.AssemblyLinearVelocity = Vector3.zero
+            part.AssemblyAngularVelocity = Vector3.zero
+        end
+    end
+end
+
 local function release()
     local p = pinned
     pinned = nil
@@ -1932,17 +1990,12 @@ local function release()
         c:Disconnect()
     end
 
-    if p.hrp and p.hrp.Parent then
-        p.hrp.Anchored = false
-        p.hrp.AssemblyLinearVelocity = Vector3.zero
-        p.hrp.AssemblyAngularVelocity = Vector3.zero
-    end
-    if p.hum and p.hum.Parent then
-        pcall(function() p.hum.PlatformStand = false end)
+    if p.char and p.char.Parent then
+        pcall(zeroVelocity, p.char)
     end
 end
 
--- hold the root part exactly on the target, every time anything runs
+-- move the whole character together so ragdolled limbs don't get left behind
 local function pinFrame(p)
     if pinned ~= p then return end
 
@@ -1951,45 +2004,26 @@ local function pinFrame(p)
             release()
             return
         end
-
-        p.busy = true
-        p.hrp.AssemblyLinearVelocity = Vector3.zero
-        p.hrp.AssemblyAngularVelocity = Vector3.zero
-        p.hrp.CFrame = p.cf
-        p.busy = false
-
-        if not p.anchored and os.clock() - p.t0 >= ANCHOR_DELAY then
-            p.hrp.Anchored = true
-            p.anchored = true
-        end
+        zeroVelocity(p.char)
+        p.char:PivotTo(p.cf)
     end)
 
     if not ok then release() end
 end
 
-local function startPin(char, hrp, hum)
+local function startPin(char, hrp, hum, reason)
     local p = {
         char = char, hrp = hrp, hum = hum,
         cf = CFrame.new(SafeZonePos) * hrp.CFrame.Rotation,
-        t0 = os.clock(),
-        anchored = false,
-        busy = false,
+        lastRag = os.clock(),
         conns = {},
     }
     pinned = p
 
-    hum.PlatformStand = true -- stop the Humanoid from fighting the lock
+    warn("[AntiKill] ragdoll detected via: " .. reason)
 
     table.insert(p.conns, RunService.Stepped:Connect(function() pinFrame(p) end))
     table.insert(p.conns, RunService.Heartbeat:Connect(function() pinFrame(p) end))
-    table.insert(p.conns, RunService.RenderStepped:Connect(function() pinFrame(p) end))
-
-    -- anything that moves the root part gets snapped back immediately
-    table.insert(p.conns, hrp:GetPropertyChangedSignal("CFrame"):Connect(function()
-        if pinned == p and not p.busy then
-            pinFrame(p)
-        end
-    end))
 
     pinFrame(p)
 end
@@ -2002,14 +2036,21 @@ local function evaluate()
     if pinned then
         if not char or pinned.char ~= char then
             release()
-        elseif hum.Health > RELEASE then
+            return
+        end
+        if isRagdolled(char, hum) then
+            pinned.lastRag = os.clock()
+        elseif os.clock() - pinned.lastRag >= RELEASE_DELAY then
             release()
         end
         return
     end
 
-    if char and hum.Health < TRIGGER then
-        startPin(char, hrp, hum)
+    if char then
+        local reason = isRagdolled(char, hum)
+        if reason then
+            startPin(char, hrp, hum, reason)
+        end
     end
 end
 
@@ -2021,29 +2062,36 @@ local function safeEvaluate()
     end
 end
 
-local function bindHumanoid(char)
-    if hpConn then
-        hpConn:Disconnect()
-        hpConn = nil
+-- react on the same frame the flag flips, not on the next poll
+local function watchCharacter(char)
+    for _, c in ipairs(watchConns) do
+        c:Disconnect()
     end
+    watchConns = {}
+
     local hum = char and char:FindFirstChildOfClass("Humanoid")
-    if hum then
-        hpConn = hum.HealthChanged:Connect(safeEvaluate)
-    end
+    if not hum then return end
+
+    table.insert(watchConns, hum.StateChanged:Connect(safeEvaluate))
+    table.insert(watchConns, hum:GetPropertyChangedSignal("PlatformStand"):Connect(safeEvaluate))
+    table.insert(watchConns, hum.AttributeChanged:Connect(safeEvaluate))
+    table.insert(watchConns, char.AttributeChanged:Connect(safeEvaluate))
+    table.insert(watchConns, char.ChildAdded:Connect(safeEvaluate))
 end
 
 LocalPlayer.CharacterAdded:Connect(function(char)
     pcall(release)
-    task.defer(bindHumanoid, char)
+    task.defer(watchCharacter, char)
 end)
 if LocalPlayer.Character then
-    bindHumanoid(LocalPlayer.Character)
+    watchCharacter(LocalPlayer.Character)
 end
+LocalPlayer.AttributeChanged:Connect(safeEvaluate)
 
 RunService.Heartbeat:Connect(safeEvaluate)
 
 CheaterTab:Toggle({
-    Title = "Anti Kill",
+    Title = "Anti Kill (Ragdoll)",
     Default = false,
     Value = false,
     Callback = function(on)
@@ -2053,7 +2101,6 @@ CheaterTab:Toggle({
         end
     end
 })
-
 
 -- ===== Anti AFK (กันโดนเตะเพราะไม่ขยับนาน) =====
 do
