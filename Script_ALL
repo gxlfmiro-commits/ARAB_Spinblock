@@ -1903,7 +1903,23 @@ local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local LocalPlayer = Players.LocalPlayer
 
-local SafeZonePos = Vector3.new(-238.82, 255.00, -222.53)
+local SafeZones = {
+    Vector3.new(-238.82, 255.00, -222.53),
+    Vector3.new(150.13, 255.18, 517.73),
+    Vector3.new(256.98, 255.02, -268.73),
+    Vector3.new(1177.79, 254.95, -569.50),
+}
+
+local function nearestSafeZone(from)
+    local best, bestDist = nil, math.huge
+    for _, pos in ipairs(SafeZones) do
+        local d = (pos - from).Magnitude
+        if d < bestDist then
+            best, bestDist = pos, d
+        end
+    end
+    return best, bestDist
+end
 
 local enabled = false
 local latch = false -- true while the current downed state has already been handled
@@ -1954,10 +1970,13 @@ local function evaluate()
     if latch then return end -- already teleported for this downed event
     latch = true
 
-    local cf = CFrame.new(SafeZonePos) * hrp.CFrame.Rotation
+    local target, dist = nearestSafeZone(hrp.Position)
+    if not target then return end
+
+    local cf = CFrame.new(target) * hrp.CFrame.Rotation
     zeroVelocity(char)
     char:PivotTo(cf) -- whole character together, ragdolled limbs included
-    warn("[AntiKill] downed -> safe zone")
+    warn(string.format("[AntiKill] downed -> nearest safe zone %s (%.0f studs)", tostring(target), dist))
 end
 
 local function safeEvaluate()
