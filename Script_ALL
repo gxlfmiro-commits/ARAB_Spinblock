@@ -2779,6 +2779,612 @@ EspTab:Space()
     end
 end
 
+-- FREE CAR v4 | PART 1/2
+-- แทนที่บล็อก Free Car เดิมทั้งก้อน: ตั้งแต่บรรทัด 2784 (-- FREE CAR v2) ถึง 3538 (if not okFC then warn(...) end)
+-- วาง PART 2 ต่อท้ายส่วนนี้ทันที ห้ามมีโค้ดอื่นคั่นกลาง
+local okFC, errFC = pcall(function()
+    local Players = game:GetService("Players")
+    local RunService = game:GetService("RunService")
+    local UIS = game:GetService("UserInputService")
+    local TweenService = game:GetService("TweenService")
+    local GuiService = game:GetService("GuiService")
+    local lp = Players.LocalPlayer
+
+    local CFG = {
+        FOLDER = "Vehicles",
+        OWNER_FIELD = "OwnerUserId",
+        OWN_ONLY = true,
+        Speed = 100,
+        Height = 0,
+        Depth = 15,         -- ความลึกตอนกดปุ่มมุดดิน
+        Underground = false,
+        NoClip = false,
+        VSpeed = 120,
+        VGain = 6,
+        Accel = 40,         -- ยิ่งสูงยิ่งตอบสนองไว (40 = แทบทันที)
+        TurnSmooth = 24,    -- ยิ่งสูงรถหันตามจอยไว (24 = ~0.04 วิ)
+        NoseOffsetDeg = 0,  -- ถ้าหัวรถหันผิดทาง ปรับเป็น 90 / 180 / 270 ได้ในแท็บ CAR
+        LevelRate = 10,
+        Deadzone = 0.08,
+        RayLen = 600,
+        JOY_SIZE = 130,     -- ขนาดวงจอย
+        KNOB_RATIO = 0.48,
+        JOY_PAD = 1.8,
+        BTN_SIZE = 84,      -- ขนาดปุ่มมุดดิน
+    }
+
+    local env = (typeof(getgenv) == "function" and getgenv()) or _G
+    env.FlyCarGen = (env.FlyCarGen or 0) + 1
+    local GEN = env.FlyCarGen
+    if env.FlyCarConn then pcall(function() env.FlyCarConn:Disconnect() end) end
+    if env.FlyCarStep then pcall(function() env.FlyCarStep:Disconnect() end) end
+    if env.FlyCarRestore then pcall(env.FlyCarRestore) end
+    for _, c in ipairs(env.FlyCarInputConns or {}) do pcall(function() c:Disconnect() end) end
+    local inputConns = {}
+    env.FlyCarInputConns = inputConns
+
+    local WHITE = Color3.new(1, 1, 1)
+    local DISC = Color3.fromRGB(40, 40, 42)
+
+    local enabled, joy, active, joyStart = false, Vector2.zero, nil, Vector2.zero
+    local curSeat, curCar
+    local baseY
+    local ctl, rot, vel = nil, CFrame.identity, Vector3.zero
+    local needClip = false
+
+    local function notify(text)
+        print("[FreeCar] " .. text)
+        pcall(function() WindUI:Notify({ Title = "Free Car", Content = text, Duration = 3 }) end)
+    end
+
+    -- GUI อยู่ใน PlayerGui: ปุ่ม Roblox (CoreGui) อยู่เหนือเสมอ กดได้ปกติ
+    local pg = lp:FindFirstChildOfClass("PlayerGui") or lp:WaitForChild("PlayerGui", 5)
+    if not pg then error("ไม่เจอ PlayerGui") end
+    for _, name in ipairs({ "FlyCarGui", "FreeCarDepthGui" }) do
+        local roots = { pg }
+        pcall(function() roots[#roots + 1] = game:GetService("CoreGui") end)
+        pcall(function() if typeof(gethui) == "function" then roots[#roots + 1] = gethui() end end)
+        for _, r in ipairs(roots) do
+            local g = r:FindFirstChild(name)
+            if g then pcall(function() g:Destroy() end) end
+        end
+    end
+    local gui = Instance.new("ScreenGui")
+    gui.Name, gui.ResetOnSpawn, gui.IgnoreGuiInset, gui.DisplayOrder, gui.Enabled = "FlyCarGui", false, true, 20, false
+    gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    gui.Parent = pg
+
+    local function viewport()
+        return workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1280, 720)
+    end
+    local function topSafe() -- ใต้แถบปุ่มเมนู/แชทของ Roblox เสมอ
+        local ok, inset = pcall(function() return GuiService:GetGuiInset() end)
+        return (ok and inset.Y or 36) + 6
+    end
+    local function isPress(i)
+        return i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1
+    end
+    local function movedSame(a, i)
+        return i == a or (a.UserInputType == Enum.UserInputType.MouseButton1 and i.UserInputType == Enum.UserInputType.MouseMovement)
+    end
+    local function endedSame(a, i)
+        return i == a or (a.UserInputType == Enum.UserInputType.MouseButton1 and i.UserInputType == Enum.UserInputType.MouseButton1)
+    end
+    local function xy(i) return Vector2.new(i.Position.X, i.Position.Y) end
+    local function circle(o)
+        local c = Instance.new("UICorner")
+        c.CornerRadius = UDim.new(1, 0)
+        c.Parent = o
+    end
+    local function stroke(o, thick, tr)
+        local s = Instance.new("UIStroke")
+        s.Color, s.Thickness, s.Transparency = WHITE, thick, tr
+        s.Parent = o
+    end
+    local function disc(parent, size)
+        local d = Instance.new("Frame")
+        d.AnchorPoint = Vector2.new(0.5, 0.5)
+        d.Position = UDim2.fromScale(0.5, 0.5)
+        d.Size = UDim2.fromOffset(size, size)
+        d.BackgroundColor3 = DISC
+        d.BackgroundTransparency = 0.35
+        d.BorderSizePixel = 0
+        d.Parent = parent
+        circle(d)
+        stroke(d, 1.5, 0.55)
+        return d
+    end
+
+    ---------------------------------------------------------------- จอย (วงเทาโปร่ง + ปุ่มขาว)
+    local R = CFG.JOY_SIZE / 2
+    local KNOB = CFG.JOY_SIZE * CFG.KNOB_RATIO
+    local KMAX, TRAVEL = R * 1.1, R * 0.9
+
+    local pad = Instance.new("Frame")
+    pad.AnchorPoint = Vector2.new(0.5, 0.5)
+    pad.Size = UDim2.fromOffset(R * 2 * CFG.JOY_PAD, R * 2 * CFG.JOY_PAD)
+    pad.BackgroundTransparency = 1
+    pad.BorderSizePixel = 0
+    pad.Active = true
+    pad.Parent = gui
+    local jscale = Instance.new("UIScale", pad)
+    local jgroup = Instance.new("CanvasGroup")
+    jgroup.Size = UDim2.fromScale(1, 1)
+    jgroup.BackgroundTransparency = 1
+    jgroup.BorderSizePixel = 0
+    jgroup.GroupTransparency = 1
+    jgroup.Parent = pad
+    local base = disc(jgroup, R * 2)
+    local knob = Instance.new("Frame")
+    knob.AnchorPoint = Vector2.new(0.5, 0.5)
+    knob.Position = UDim2.fromScale(0.5, 0.5)
+    knob.Size = UDim2.fromOffset(KNOB, KNOB)
+    knob.BackgroundColor3 = WHITE
+    knob.BackgroundTransparency = 0.1
+    knob.BorderSizePixel = 0
+    knob.Parent = base
+    circle(knob)
+
+    -- วางจอยให้อยู่ "ข้าง ๆ" จอยของ Roblox ไม่ทับกัน (ถ้าหาจอย Roblox ไม่เจอ ใช้มุมซ้ายล่าง)
+    local function layout()
+        local vp = viewport()
+        local cx, cy = 150, vp.Y - 150
+        local tg = pg:FindFirstChild("TouchGui")
+        local cf = tg and tg:FindFirstChild("TouchControlFrame")
+        local tf = cf and cf:FindFirstChild("ThumbstickFrame")
+        if tf and tf:IsA("GuiObject") and tf.AbsoluteSize.X > 0 and tf.AbsoluteSize.X < 300 then
+            local c = tf.AbsolutePosition + tf.AbsoluteSize / 2
+            cx, cy = c.X + tf.AbsoluteSize.X / 2 + R + 20, c.Y
+        end
+        local h = R * CFG.JOY_PAD
+        pad.Position = UDim2.fromOffset(
+            math.clamp(cx, h, math.max(vp.X - h, h)),
+            math.clamp(cy, topSafe() + h, math.max(vp.Y - h, topSafe() + h)))
+    end
+
+    local function setJoy(pos) -- จอยแบบสัมพัทธ์: แตะตรงไหนในวงก็ได้ แล้วลากจากจุดนั้น
+        local off = pos - joyStart
+        local m = off.Magnitude
+        local vis = (m > KMAX and m > 0) and off.Unit * KMAX or off
+        knob.Position = UDim2.new(0.5, vis.X, 0.5, vis.Y)
+        joy = (m > TRAVEL and m > 0) and off.Unit or off / TRAVEL
+    end
+    local function resetJoy()
+        active, joy = nil, Vector2.zero
+        TweenService:Create(knob, TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+            { Position = UDim2.fromScale(0.5, 0.5) }):Play()
+    end
+    inputConns[#inputConns + 1] = pad.InputBegan:Connect(function(i)
+        if isPress(i) and not active then
+            active, joyStart = i, xy(i)
+            setJoy(joyStart)
+        end
+    end)
+    inputConns[#inputConns + 1] = UIS.InputChanged:Connect(function(i)
+        if active and movedSame(active, i) then setJoy(xy(i)) end
+    end)
+    inputConns[#inputConns + 1] = UIS.InputEnded:Connect(function(i)
+        if active and endedSame(active, i) then resetJoy() end
+    end)
+
+    ---------------------------------------------------------------- ปุ่มกดมุดดิน (วงเทา + จุดขาวมุมขวาบน)
+    local BS = CFG.BTN_SIZE
+    local bpad = Instance.new("Frame")
+    bpad.AnchorPoint = Vector2.new(0.5, 0.5)
+    bpad.Size = UDim2.fromOffset(BS * 1.7, BS * 1.7)
+    bpad.BackgroundTransparency = 1
+    bpad.BorderSizePixel = 0
+    bpad.Active = true
+    bpad.Parent = gui
+    local bscale = Instance.new("UIScale", bpad)
+    local bgroup = Instance.new("CanvasGroup")
+    bgroup.Size = UDim2.fromScale(1, 1)
+    bgroup.BackgroundTransparency = 1
+    bgroup.BorderSizePixel = 0
+    bgroup.GroupTransparency = 1
+    bgroup.Parent = bpad
+    local bdisc = disc(bgroup, BS)
+    local bicon = Instance.new("TextLabel")
+    bicon.BackgroundTransparency = 1
+    bicon.Size = UDim2.fromScale(1, 1)
+    bicon.Font = Enum.Font.GothamBold
+    bicon.Text = "▼"
+    bicon.TextSize = BS * 0.32
+    bicon.TextColor3 = WHITE
+    bicon.Parent = bdisc
+    local bdot = Instance.new("Frame") -- จุดขาว: สว่าง = กำลังมุดดินอยู่
+    bdot.AnchorPoint = Vector2.new(0.5, 0.5)
+    bdot.Position = UDim2.new(0.5, BS * 0.4, 0.5, -BS * 0.4)
+    bdot.Size = UDim2.fromOffset(BS * 0.42, BS * 0.42)
+    bdot.BackgroundColor3 = WHITE
+    bdot.BackgroundTransparency = 0.65
+    bdot.BorderSizePixel = 0
+    bdot.Parent = bgroup
+    circle(bdot)
+
+    local function refreshBtn()
+        local ti = TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+        TweenService:Create(bdot, ti, { BackgroundTransparency = CFG.Underground and 0.05 or 0.65 }):Play()
+        TweenService:Create(bicon, ti, { Rotation = CFG.Underground and 180 or 0 }):Play()
+    end
+
+    local function setBtnPos(p)
+        local vp, h = viewport(), BS * 0.85
+        bpad.Position = UDim2.fromOffset(
+            math.clamp(p.X, h, math.max(vp.X - h, h)),
+            math.clamp(p.Y, topSafe() + h, math.max(vp.Y - h, topSafe() + h)))
+    end
+    local function layoutBtn()
+        local s = env.FreeCarBtnPos
+        if s then
+            setBtnPos(Vector2.new(s[1], s[2]))
+        else -- ค่าเริ่มต้น: เหนือจอย
+            setBtnPos(Vector2.new(pad.Position.X.Offset, pad.Position.Y.Offset - R * CFG.JOY_PAD - BS * 0.6))
+        end
+    end
+
+    local shown = false
+    local function toggleBurrow()
+        if not shown then return end
+        CFG.Underground = not CFG.Underground
+        refreshBtn()
+    end
+
+    -- กดสั้น = มุด/โผล่ | ลากนิ้ว = ย้ายปุ่ม (จำตำแหน่งไว้)
+    local bDrag, bStart, bOrigin, bMoved
+    inputConns[#inputConns + 1] = bpad.InputBegan:Connect(function(i)
+        if isPress(i) and not bDrag then
+            bDrag, bStart, bMoved = i, xy(i), false
+            bOrigin = Vector2.new(bpad.Position.X.Offset, bpad.Position.Y.Offset)
+        end
+    end)
+    inputConns[#inputConns + 1] = UIS.InputChanged:Connect(function(i)
+        if bDrag and movedSame(bDrag, i) then
+            local d = xy(i) - bStart
+            if bMoved or d.Magnitude > 10 then
+                bMoved = true
+                setBtnPos(bOrigin + d)
+            end
+        end
+    end)
+    inputConns[#inputConns + 1] = UIS.InputEnded:Connect(function(i)
+        if bDrag and endedSame(bDrag, i) then
+            local moved = bMoved
+            bDrag = nil
+            if moved then
+                env.FreeCarBtnPos = { bpad.Position.X.Offset, bpad.Position.Y.Offset }
+            else
+                toggleBurrow()
+            end
+        end
+    end)
+
+    -- แสดง/ซ่อนพร้อมอนิเมชัน (เฟด + เด้งขยาย)
+    local showToken = 0
+    local function setUiVisible(v)
+        if shown == v then return end
+        shown = v
+        showToken = showToken + 1
+        local tk = showToken
+        local fadeIn = TweenInfo.new(0.25, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+        local popIn = TweenInfo.new(0.38, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+        local outInfo = TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+        if v then
+            layout()
+            layoutBtn()
+            gui.Enabled = true
+            jgroup.GroupTransparency, bgroup.GroupTransparency = 1, 1
+            jscale.Scale, bscale.Scale = 0.5, 0.5
+            for _, g in ipairs({ jgroup, bgroup }) do
+                TweenService:Create(g, fadeIn, { GroupTransparency = 0 }):Play()
+            end
+            for _, s in ipairs({ jscale, bscale }) do
+                TweenService:Create(s, popIn, { Scale = 1 }):Play()
+            end
+        else
+            resetJoy()
+            for _, g in ipairs({ jgroup, bgroup }) do
+                TweenService:Create(g, outInfo, { GroupTransparency = 1 }):Play()
+            end
+            for _, s in ipairs({ jscale, bscale }) do
+                TweenService:Create(s, outInfo, { Scale = 0.5 }):Play()
+            end
+            task.delay(0.2, function()
+                if showToken == tk then gui.Enabled = false end
+            end)
+        end
+    end
+
+    -- FREE CAR v4 | PART 2/2 (วางต่อจาก PART 1 โดยตรง อยู่ใน pcall ก้อนเดียวกัน)
+    ---------------------------------------------------------------- รถ
+    local function matchesMe(v)
+        return v == lp.UserId or v == tostring(lp.UserId) or v == lp.Name
+    end
+    local function carOfSeat(seat)
+        local folder = workspace:FindFirstChild(CFG.FOLDER)
+        if not (folder and seat) then return nil end
+        local m = seat
+        while m and m.Parent ~= folder do m = m.Parent end
+        if not (m and m:IsA("Model")) then return nil end
+        if CFG.OWN_ONLY and not matchesMe(m:GetAttribute(CFG.OWNER_FIELD)) then return nil end
+        return m
+    end
+
+    -- ความเร็วเดียวกันให้ทุกชุดฟิสิกส์ของรถ (ตัวถัง + ล้อ) ล้อจึงไม่ตามหลังหรือสั่น
+    local carParts, carPartsAt, carPartsOf, seenRoots = {}, 0, nil, {}
+    local function refreshParts(car, force)
+        local now = os.clock()
+        if not force and carPartsOf == car and now - carPartsAt < 0.5 then return end
+        carPartsOf, carPartsAt = car, now
+        table.clear(carParts)
+        for _, d in ipairs(car:GetDescendants()) do
+            if d:IsA("BasePart") then carParts[#carParts + 1] = d end
+        end
+    end
+    local function driveParts(v)
+        table.clear(seenRoots)
+        for i = 1, #carParts do
+            local p = carParts[i]
+            local r = p.AssemblyRootPart or p
+            if not seenRoots[r] then
+                seenRoots[r] = true
+                if not r.Anchored then
+                    r.AssemblyLinearVelocity = v
+                    r.AssemblyAngularVelocity = Vector3.zero
+                end
+            end
+        end
+    end
+
+    local function detach()
+        if ctl then
+            local c = ctl
+            ctl = nil
+            pcall(function() -- หยุดรถก่อนปล่อย ไม่งั้นรถไถลต่อ
+                if c.car and c.car.Parent then
+                    refreshParts(c.car, true)
+                    driveParts(Vector3.zero)
+                end
+            end)
+        end
+        vel = Vector3.zero
+    end
+    local function attach(root, seat, car)
+        detach()
+        ctl = { root = root, car = car, noseLocal = root.CFrame:VectorToObjectSpace(seat.CFrame.LookVector) }
+        rot = root.CFrame.Rotation
+        vel = Vector3.zero
+        refreshParts(car, true)
+    end
+
+    -- NoClip: ทะลุเฉพาะตอนต้องการ (NoClip เปิดเอง หรือกำลังมุดดิน/กำลังโผล่กลับ)
+    local ncParts = setmetatable({}, { __mode = "k" })
+    local ncList, ncCar, ncAt = {}, nil, 0
+    local function restoreNoClip()
+        for part in pairs(ncParts) do
+            if part.Parent then pcall(function() part.CanCollide = true end) end
+        end
+        table.clear(ncParts)
+        table.clear(ncList)
+        ncCar = nil
+    end
+    env.FlyCarRestore = function()
+        restoreNoClip()
+        detach()
+    end
+    env.FlyCarStep = RunService.Stepped:Connect(function()
+        if env.FlyCarGen ~= GEN then return end
+        local car = curCar
+        if not ((CFG.NoClip or needClip) and car and car.Parent) then
+            if next(ncParts) ~= nil then restoreNoClip() end
+            return
+        end
+        if ncCar ~= car then
+            restoreNoClip()
+            ncCar, ncAt = car, 0
+        end
+        local now = os.clock()
+        if now - ncAt > 0.5 then
+            ncAt = now
+            table.clear(ncList)
+            for _, d in ipairs(car:GetDescendants()) do
+                if d:IsA("BasePart") then ncList[#ncList + 1] = d end
+            end
+        end
+        for i = 1, #ncList do
+            local p = ncList[i]
+            if p.CanCollide then
+                ncParts[p] = true
+                p.CanCollide = false
+            end
+        end
+    end)
+
+    local function flatten(v)
+        local f = Vector3.new(v.X, 0, v.Z)
+        return f.Magnitude > 1e-3 and f.Unit or nil
+    end
+
+    -- ลงจากรถ/ปิดระบบ: ปล่อยตัวขับ ดึงรถขึ้นจากใต้ดิน และรีเซ็ตปุ่มมุดเป็นปิด
+    local function leaveCar(prevCar)
+        detach()
+        if prevCar and prevCar.Parent and enabled and CFG.Underground and baseY then
+            pcall(function()
+                local P = prevCar:GetPivot()
+                local dy = baseY - P.Position.Y
+                if math.abs(dy) > 0.5 then
+                    prevCar:PivotTo(P + Vector3.new(0, dy, 0))
+                    local ch = lp.Character
+                    if ch then ch:PivotTo(ch:GetPivot() + Vector3.new(0, dy, 0)) end
+                end
+            end)
+        end
+        CFG.Underground = false
+        needClip = false
+        refreshBtn()
+    end
+
+    -- ลูปควบคุม: ทำงานก่อนฟิสิกส์ทุกเฟรม (Stepped) ความเร็วที่ตั้งจึงมีผลทันที ไม่มีดีเลย์
+    env.FlyCarConn = RunService.Stepped:Connect(function(_, dtRaw)
+        if env.FlyCarGen ~= GEN then return end
+        local dt = math.clamp(dtRaw or 1 / 60, 1 / 240, 1 / 20)
+        if active and (active.UserInputState == Enum.UserInputState.End
+            or active.UserInputState == Enum.UserInputState.Cancel) then
+            resetJoy()
+        end
+        local ok, err = pcall(function()
+            local hum = lp.Character and lp.Character:FindFirstChildOfClass("Humanoid")
+            local seat = hum and hum.SeatPart
+            if seat ~= curSeat then
+                leaveCar(curCar)
+                curSeat = seat
+                curCar = seat and carOfSeat(seat) or nil
+                baseY = nil
+            end
+            local car = curCar
+            if not (enabled and car and car.Parent and seat) then
+                if ctl then detach() end
+                needClip = false
+                return setUiVisible(false)
+            end
+            setUiVisible(true)
+
+            local root = seat.AssemblyRootPart or seat
+            local P = car:GetPivot()
+            baseY = baseY or P.Position.Y
+            if not ctl or ctl.root ~= root or ctl.car ~= car then attach(root, seat, car) end
+            refreshParts(car)
+
+            -- อินพุต: จอย + คีย์บอร์ด
+            local kx, kz = 0, 0
+            if not UIS:GetFocusedTextBox() then
+                kx = (UIS:IsKeyDown(Enum.KeyCode.D) and 1 or 0) - (UIS:IsKeyDown(Enum.KeyCode.A) and 1 or 0)
+                kz = (UIS:IsKeyDown(Enum.KeyCode.S) and 1 or 0) - (UIS:IsKeyDown(Enum.KeyCode.W) and 1 or 0)
+            end
+            local jv = joy + Vector2.new(kx, kz)
+            if jv.Magnitude > 1 then jv = jv.Unit end
+            local mag = jv.Magnitude
+
+            -- ทิศที่จอยชี้ (อิงกล้อง) -> ความเร็วเป้าหมาย
+            local dir, target = nil, Vector3.zero
+            if mag > CFG.Deadzone then
+                local cam = workspace.CurrentCamera.CFrame
+                local fwd = flatten(cam.LookVector) or flatten(cam.UpVector) or Vector3.new(0, 0, -1)
+                local right = flatten(cam.RightVector) or Vector3.new(1, 0, 0)
+                local d = right * jv.X + fwd * -jv.Y
+                if d.Magnitude > 1e-3 then
+                    dir = d.Unit
+                    target = dir * (CFG.Speed * mag)
+                end
+            end
+            vel = vel:Lerp(target, 1 - math.exp(-CFG.Accel * dt)) -- เร่ง/เบรกแทบทันที
+            if target == Vector3.zero and vel.Magnitude < 0.5 then vel = Vector3.zero end
+
+            -- หัวรถหันไปทางที่จอยชี้ทันที (เหมือนคนเดิน)
+            if dir then
+                local nose = CFrame.Angles(0, math.rad(env.FreeCarNose or CFG.NoseOffsetDeg), 0):VectorToWorldSpace(rot:VectorToWorldSpace(ctl.noseLocal))
+                local f = flatten(nose)
+                if f then
+                    local ang = math.atan2(f:Cross(dir).Y, f:Dot(dir))
+                    rot = CFrame.Angles(0, ang * (1 - math.exp(-CFG.TurnSmooth * dt)), 0) * rot
+                end
+            end
+
+            -- ตั้งรถให้ตั้งตรงเสมอ
+            local up = rot.UpVector
+            local axis = up:Cross(Vector3.yAxis)
+            if axis.Magnitude > 1e-4 then
+                local tilt = math.acos(math.clamp(up:Dot(Vector3.yAxis), -1, 1))
+                rot = CFrame.fromAxisAngle(axis.Unit, tilt * math.min(1, CFG.LevelRate * dt)) * rot
+            end
+
+            -- แนวดิ่ง: Height ยกขึ้น | กดปุ่มมุด = ลงไปค้างที่ความลึก Depth
+            local depth = CFG.Underground and CFG.Depth or 0
+            local ty = baseY + CFG.Height - depth
+            needClip = depth > 0 or (P.Position.Y < ty - 1 and P.Position.Y < baseY - 0.5)
+            local vy = math.clamp((ty - P.Position.Y) * CFG.VGain, -CFG.VSpeed, CFG.VSpeed)
+
+            driveParts(Vector3.new(vel.X, vy, vel.Z)) -- ตัวถัง + ล้อ ความเร็วเดียวกัน
+
+            -- หมุนทั้งคันพร้อมกันแบบแข็ง (ตัวถังกับล้อไม่ฉีก)
+            local cur = root.CFrame
+            local _, angDiff = (cur.Rotation:Inverse() * rot):ToAxisAngle()
+            if angDiff > 0.002 then
+                car:PivotTo(CFrame.new(cur.Position) * rot * cur:ToObjectSpace(P))
+            end
+        end)
+        if not ok then
+            warn("[FreeCar] error: " .. tostring(err))
+            enabled = false
+            detach()
+            setUiVisible(false)
+        end
+    end)
+
+    local function setEnabled(on)
+        on = on and true or false
+        if not on and enabled then leaveCar(curCar) end
+        if on then
+            CFG.Underground = false -- เริ่มทุกครั้งแบบไม่มุดดิน
+            refreshBtn()
+        end
+        enabled = on
+        baseY = nil
+        if not enabled then setUiVisible(false) end
+        notify(enabled and "เปิดรถอิสระ: ขึ้นรถของตัวเองแล้วลากจอย กดปุ่มกลมเพื่อมุดดิน" or "ปิดรถอิสระ")
+    end
+    _G.FlyCar = setEnabled
+
+    if CarTab then
+        local okUI, uiErr = pcall(function()
+            CarTab:Toggle({
+                Title = "🚗 Free Car (รถอิสระ / มุดดิน)",
+                Desc = "ขึ้นรถของตัวเองแล้วลากจอย | กดปุ่มวงกลมเทา = มุดดินไปค้างที่ความลึกที่ตั้ง กดอีกครั้ง = โผล่ขึ้น | ลากปุ่มเพื่อย้ายตำแหน่ง",
+                Flag = "FlyCar",
+                Value = false,
+                Callback = setEnabled,
+            })
+            CarTab:Slider({
+                Title = "Speed (ความเร็ว)",
+                Desc = "ความเร็วรถ",
+                Flag = "FlyCarSpeed",
+                Value = { Min = 50, Max = 200, Default = CFG.Speed },
+                Callback = function(v) CFG.Speed = v end,
+            })
+            CarTab:Slider({
+                Title = "Burrow Depth (ความลึกตอนมุด)",
+                Desc = "ความลึกที่รถจะลงไปค้างตอนกดปุ่มมุด",
+                Flag = "FlyCarDepth",
+                Value = { Min = 1, Max = 40, Default = CFG.Depth },
+                Callback = function(v) CFG.Depth = v end,
+            })
+            CarTab:Slider({
+                Title = "Height (ความสูง)",
+                Desc = "0 = ระดับพื้นปกติ มากขึ้น = ลอยสูงขึ้น",
+                Flag = "FlyCarHeight",
+                Value = { Min = 0, Max = 400, Default = CFG.Height },
+                Callback = function(v) CFG.Height = v end,
+            })
+            CarTab:Slider({
+                Title = "Nose Angle (หัวรถ)",
+                Desc = "ถ้ารถหันผิดทางจากจอย ลองเปลี่ยนเป็น 90 / 180 / 270",
+                Flag = "FlyCarNose",
+                Step = 90,
+                Value = { Min = 0, Max = 270, Default = CFG.NoseOffsetDeg },
+                Callback = function(v) env.FreeCarNose = v end,
+            })
+            CarTab:Toggle({
+                Title = "🚗 Car NoClip (รถทะลุ)",
+                Desc = "รถทะลุทุกอย่างตอนนั่งอยู่ ถ้าไม่เปิดรถอิสระรถจะตกทะลุพื้น",
+                Flag = "CarNoClip",
+                Value = false,
+                Callback = function(s) CFG.NoClip = s end,
+            })
+        end)
+        if not okUI then warn("[FreeCar] สร้าง UI ไม่ได้: " .. tostring(uiErr)) end
+    end
+end)
+if not okFC then warn("[FreeCar] " .. tostring(errFC)) end
 
 
 
