@@ -1910,11 +1910,13 @@ local SafeZones = {
     Vector3.new(1177.79, 254.95, -569.50),
 }
 
-local PULL_DELAY = 0.5 -- seconds after going down before the hold starts
-local HOLD_MAX = 4       -- safety limit: stop holding after this many seconds
+local PULL_DELAY = 0.5     -- seconds after going down before the first pull
+local RETRY_INTERVAL = 0.3 -- seconds between pulls while the torso is still not at the safe zone
+local MAX_PULLS = 5        -- cap per downed event (each reverted pull can add a server warning)
+local ARRIVE_RADIUS = 5    -- studs: closer than this to the target counts as "there"
 
 local enabled = false
-local session = nil -- { target, pulls, last }
+local session = nil -- { t0, pulls, last, target, cf }
 local conns = {}
 
 local function nearestSafeZone(from)
@@ -1956,6 +1958,11 @@ local function zeroVelocity(char)
     end
 end
 
+-- R15 chest, R6 torso, root part as a last resort
+local function getTorso(char, hrp)
+    return char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso") or hrp
+end
+
 local function evaluate()
     if not enabled then return end
 
@@ -1966,26 +1973,36 @@ local function evaluate()
     end
 
     if not session then
-        session = {t0 = os.clock()}
+        session = {t0 = os.clock(), pulls = 0, last = 0}
     end
 
     local now = os.clock()
     if now - session.t0 < PULL_DELAY then return end
+    if session.pulls >= MAX_PULLS then return end
+    if now - session.last < RETRY_INTERVAL then return end
 
-    -- start of the hold: pick the nearest safe zone once and freeze the rotation
-    if not session.cf then
-        local target, dist = nearestSafeZone(hrp.Position)
-        if not target then return end
-        session.cf = CFrame.new(target) * hrp.CFrame.Rotation
-        session.holdStart = now
-        warn(string.format("[AntiKill] hold -> %s (%.0f studs)", tostring(target), dist))
+    local torso = getTorso(char, hrp)
+
+    -- first pull picks the nearest safe zone (measured from the torso); retries keep it
+    local dist
+    if not session.target then
+        session.target, dist = nearestSafeZone(torso.Position)
+        if not session.target then return end
+        session.cf = CFrame.new(session.target) * torso.CFrame.Rotation
+    else
+        dist = (torso.Position - session.target).Magnitude
+        if dist <= ARRIVE_RADIUS then return end -- already there
     end
 
-    if now - session.holdStart > HOLD_MAX then return end -- safety limit reached
+    session.pulls += 1
+    session.last = now
 
-    -- rigid hold: same position and rotation every tick, no leftover velocity
+    -- move the whole character so that the torso lands exactly on the target
+    local desired = session.cf * torso.CFrame:ToObjectSpace(char:GetPivot())
     zeroVelocity(char)
-    char:PivotTo(session.cf)
+    char:PivotTo(desired)
+    warn(string.format("[AntiKill] pull %d/%d -> %s (%.0f studs)",
+        session.pulls, MAX_PULLS, tostring(session.target), dist))
 end
 
 local function safeEvaluate()
