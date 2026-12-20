@@ -1941,12 +1941,14 @@ local function getAlive()
     return char, hrp, hum
 end
 
--- signals seen in the capture: DownedMarker under the root part,
--- HasBeenDowned on the Humanoid together with PlatformStand
+-- signals seen in the capture: PlatformStand + (DownedMarker under the root part
+-- or HasBeenDowned on the Humanoid). Standing up clears PlatformStand, so it is
+-- required: the marker / flag alone can outlive the downed state.
 local function isDowned(hrp, hum)
     if hum:GetAttribute("IsDead") then return false end
-    if hrp:FindFirstChild("DownedMarker") then return true end
-    return hum:GetAttribute("HasBeenDowned") == true and hum.PlatformStand
+    if not hum.PlatformStand then return false end
+    return hrp:FindFirstChild("DownedMarker") ~= nil
+        or hum:GetAttribute("HasBeenDowned") == true
 end
 
 local function zeroVelocity(char)
@@ -2001,8 +2003,11 @@ local function evaluate()
     local desired = session.cf * torso.CFrame:ToObjectSpace(char:GetPivot())
     zeroVelocity(char)
     char:PivotTo(desired)
-    warn(string.format("[AntiKill] pull %d/%d -> %s (%.0f studs)",
-        session.pulls, MAX_PULLS, tostring(session.target), dist))
+    warn(string.format("[AntiKill] pull %d/%d -> %s (%.0f studs) marker=%s flag=%s platformStand=%s",
+        session.pulls, MAX_PULLS, tostring(session.target), dist,
+        tostring(hrp:FindFirstChild("DownedMarker") ~= nil),
+        tostring(hum:GetAttribute("HasBeenDowned")),
+        tostring(hum.PlatformStand)))
 end
 
 local function safeEvaluate()
@@ -2044,7 +2049,6 @@ CheaterTab:Toggle({
         if not enabled then session = nil end
     end
 })
-
 
 -- ===== Anti AFK (กันโดนเตะเพราะไม่ขยับนาน) =====
 do
