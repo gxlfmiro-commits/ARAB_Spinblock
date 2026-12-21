@@ -3695,6 +3695,7 @@ local okFM, errFM = pcall(function()
     local RunService = game:GetService("RunService")
     local UIS = game:GetService("UserInputService")
     local TweenService = game:GetService("TweenService")
+    local GuiService = game:GetService("GuiService")
     local Stats = game:GetService("Stats")
     local lp = Players.LocalPlayer
 
@@ -3702,7 +3703,8 @@ local okFM, errFM = pcall(function()
     local C_OK = Color3.fromRGB(88, 214, 124)
     local C_WARN = Color3.fromRGB(255, 159, 10)
     local C_BAD = Color3.fromRGB(255, 69, 58)
-    local W, H = 152, 30
+    local W, H = 132, 26
+    local PANEL_H = 75 -- ความสูงการ์ด Y Offset ของสคริปต์รถ (ใช้วางแถบไว้ใต้การ์ด)
 
     local env = (typeof(getgenv) == "function" and getgenv()) or _G
     if env.FpsMsConn then pcall(function() env.FpsMsConn:Disconnect() end) end
@@ -3730,10 +3732,17 @@ local okFM, errFM = pcall(function()
     end
 
     local function viewport()
-        return workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1280, 720)
+        local cam = workspace.CurrentCamera
+        local v = cam and cam.ViewportSize
+        if v and v.X > 100 and v.Y > 100 then return v end
+        return Vector2.new(800, 360)
+    end
+    local function topSafe()
+        local ok, inset = pcall(function() return GuiService:GetGuiInset() end)
+        return (ok and inset.Y or 36) + 6
     end
 
-    -- แถบเทาโปร่ง (CanGroup เพื่อเฟดเข้า/ออกทั้งก้อน)
+    -- แถบเทาโปร่ง (CanvasGroup เพื่อเฟดเข้า/ออกทั้งก้อน)
     local pill = Instance.new("CanvasGroup")
     pill.AnchorPoint = Vector2.new(0.5, 0.5)
     pill.Size = UDim2.fromOffset(W, H)
@@ -3744,35 +3753,35 @@ local okFM, errFM = pcall(function()
     pill.Active = true
     pill.Parent = gui
     local corner = Instance.new("UICorner")
-    corner.CornerRadius = UDim.new(0, 8)
+    corner.CornerRadius = UDim.new(0, 7)
     corner.Parent = pill
 
-    local function mkLabel(x, w)
+    local function mkLabel(pos, size)
         local t = Instance.new("TextLabel")
         t.BackgroundTransparency = 1
-        t.Position = x
-        t.Size = w
-        t.Font = Enum.Font.Gotham
+        t.Position = pos
+        t.Size = size
+        t.Font = Enum.Font.GothamMedium
         t.RichText = true
-        t.TextSize = 12
+        t.TextSize = 13
         t.TextColor3 = Color3.new(1, 1, 1)
         t.TextXAlignment = Enum.TextXAlignment.Left
         t.Text = ""
         t.Parent = pill
         return t
     end
-    local fpsLbl = mkLabel(UDim2.new(0, 14, 0, 0), UDim2.new(0.5, -14, 1, 0)) -- ซ้าย: fps
+    local fpsLbl = mkLabel(UDim2.new(0, 12, 0, 0), UDim2.new(0.5, -12, 1, 0)) -- ซ้าย: fps
     local dot = Instance.new("Frame")                                          -- จุดสถานะ ms
     dot.AnchorPoint = Vector2.new(0.5, 0.5)
     dot.Position = UDim2.fromScale(0.54, 0.5)
-    dot.Size = UDim2.fromOffset(7, 7)
+    dot.Size = UDim2.fromOffset(8, 8)
     dot.BackgroundColor3 = C_OK
     dot.BorderSizePixel = 0
     dot.Parent = pill
     local dc = Instance.new("UICorner")
     dc.CornerRadius = UDim.new(1, 0)
     dc.Parent = dot
-    local msLbl = mkLabel(UDim2.fromScale(0.64, 0), UDim2.fromScale(0.34, 1))  -- ขวา: ms
+    local msLbl = mkLabel(UDim2.fromScale(0.62, 0), UDim2.fromScale(0.38, 1)) -- ขวา: ms
 
     local function render(fps, ms)
         fpsLbl.Text = string.format('<b>%s</b> <font color="#9A9A9F">fps</font>', tostring(fps))
@@ -3789,7 +3798,7 @@ local okFM, errFM = pcall(function()
         return ok2 and p or 0
     end
 
-    -- ตำแหน่ง: ลากย้ายได้ จำตำแหน่งไว้
+    -- ตำแหน่ง: ลากย้ายได้ จำเป็นสัดส่วนของจอ (ไม่หลุดเมื่อเปลี่ยนความละเอียด)
     local function placeAt(p)
         local vp = viewport()
         pill.Position = UDim2.fromOffset(
@@ -3799,7 +3808,12 @@ local okFM, errFM = pcall(function()
     local function layout()
         local vp = viewport()
         local p = env.FpsMsPos
-        placeAt(p and Vector2.new(p[1], p[2]) or Vector2.new(vp.X * 0.22, vp.Y * 0.51))
+        if type(p) == "table" and type(p[1]) == "number" and p[1] <= 1 and p[2] <= 1 then
+            placeAt(Vector2.new(p[1] * vp.X, p[2] * vp.Y))
+        else
+            -- ค่าเริ่มต้น: ใต้การ์ด Y Offset ชิดซ้าย เหมือนต้นแบบ
+            placeAt(Vector2.new(vp.X * 0.07 + W / 2, topSafe() + 8 + PANEL_H + 8 + H / 2))
+        end
     end
     local function isPress(i)
         return i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1
@@ -3821,7 +3835,8 @@ local okFM, errFM = pcall(function()
     inputConns[#inputConns + 1] = UIS.InputEnded:Connect(function(i)
         if drag and (i == drag or (drag.UserInputType == Enum.UserInputType.MouseButton1
             and i.UserInputType == Enum.UserInputType.MouseButton1)) then
-            env.FpsMsPos = { pill.Position.X.Offset, pill.Position.Y.Offset }
+            local vp = viewport()
+            env.FpsMsPos = { pill.Position.X.Offset / vp.X, pill.Position.Y.Offset / vp.Y }
             drag = nil
         end
     end)
@@ -3878,9 +3893,230 @@ local okFM, errFM = pcall(function()
         setShow(true)
     end
 end)
+
+local okFL, errFL = pcall(function()
+    local Lighting = game:GetService("Lighting")
+
+    local env = (typeof(getgenv) == "function" and getgenv()) or _G
+    -- คืนค่าจากบล็อกเก่า/รอบก่อนถ้าโหลดซ้ำ
+    for _, k in ipairs({ "FixLagRestore", "RemoveTexRestore" }) do
+        if env[k] then pcall(env[k]) end
+    end
+    for _, k in ipairs({ "FixLagConns", "RemoveTexConns" }) do
+        for _, c in ipairs(env[k] or {}) do pcall(function() c:Disconnect() end) end
+    end
+
+    local POST_FX = { "BloomEffect", "BlurEffect", "DepthOfFieldEffect", "SunRaysEffect" }
+    local EMITTERS = { "ParticleEmitter", "Trail", "Beam", "Smoke", "Fire", "Sparkles" }
+
+    local on, token = false, 0
+    local conns = {}
+    env.FixLagConns = conns
+
+    -- เก็บเฉพาะชิ้นส่วนที่สคริปต์เป็นคนเปลี่ยน (key อ่อน ไม่ค้างหน่วยความจำ)
+    local enOrig = setmetatable({}, { __mode = "k" })    -- Enabled เดิม = true
+    local shOrig = setmetatable({}, { __mode = "k" })    -- CastShadow เดิม = true
+    local rfOrig = setmetatable({}, { __mode = "k" })    -- Reflectance เดิม
+    local fxOrig = setmetatable({}, { __mode = "k" })    -- โพสต์เอฟเฟกต์ที่เดิมเปิดอยู่
+    local decalOrig = setmetatable({}, { __mode = "k" }) -- Decal/Texture: Transparency เดิม
+    local saOrig = setmetatable({}, { __mode = "k" })    -- SurfaceAppearance: Parent เดิม
+    local meshOrig = setmetatable({}, { __mode = "k" })  -- MeshPart: TextureID เดิม
+    local specOrig = setmetatable({}, { __mode = "k" })  -- SpecialMesh: TextureId เดิม
+    local saved = {}
+
+    local function isEmitter(i)
+        for _, n in ipairs(EMITTERS) do
+            if i:IsA(n) then return true end
+        end
+        return false
+    end
+
+    -- ตัวละคร = โมเดลที่มี Humanoid (ผู้เล่น + NPC รวมเสื้อผ้า/อุปกรณ์สวมใส่)
+    local function isCharacter(i)
+        local m = i:FindFirstAncestorOfClass("Model")
+        while m do
+            if m:FindFirstChildOfClass("Humanoid") then return true end
+            local p = m.Parent
+            m = p and p:FindFirstAncestorOfClass("Model") or nil
+        end
+        return false
+    end
+
+    local function applyOne(i)
+        -- ลดแลค: พาร์ติเคิล/เงา/เงาสะท้อน (ทุกชิ้น)
+        if isEmitter(i) then
+            if i.Enabled then
+                enOrig[i] = true
+                i.Enabled = false
+            end
+            return
+        end
+        if i:IsA("BasePart") then
+            if i.CastShadow then
+                shOrig[i] = true
+                i.CastShadow = false
+            end
+            if i.Reflectance > 0 then
+                rfOrig[i] = i.Reflectance
+                i.Reflectance = 0
+            end
+        end
+
+        -- ซ่อน Texture: ข้ามตัวละคร
+        local isDecal = i:IsA("Decal") or i:IsA("Texture")
+        local isSA = i:IsA("SurfaceAppearance")
+        local isMesh = i:IsA("MeshPart")
+        local isSpec = i:IsA("SpecialMesh")
+        if not (isDecal or isSA or isMesh or isSpec) then return end
+        if isCharacter(i) then return end
+
+        if isDecal then
+            if i.Transparency < 1 then
+                decalOrig[i] = i.Transparency
+                i.Transparency = 1
+            end
+        elseif isSA then
+            if i.Parent then
+                saOrig[i] = i.Parent
+                i.Parent = nil
+            end
+        elseif isMesh then
+            if i.TextureID ~= "" then
+                meshOrig[i] = i.TextureID
+                i.TextureID = ""
+            end
+        elseif isSpec then
+            if i.TextureId ~= "" then
+                specOrig[i] = i.TextureId
+                i.TextureId = ""
+            end
+        end
+    end
+
+    local function enable()
+        token = token + 1
+        local tk = token
+
+        -- แสง/กราฟิก
+        saved.shadows = Lighting.GlobalShadows
+        Lighting.GlobalShadows = false
+        for _, e in ipairs(Lighting:GetChildren()) do
+            for _, n in ipairs(POST_FX) do
+                if e:IsA(n) and e.Enabled then
+                    fxOrig[e] = true
+                    e.Enabled = false
+                end
+            end
+        end
+        pcall(function()
+            local r = settings().Rendering
+            saved.quality = r.QualityLevel
+            r.QualityLevel = Enum.QualityLevel.Level01
+        end)
+        pcall(function()
+            local t = workspace.Terrain
+            saved.water = { t.WaterWaveSize, t.WaterWaveSpeed, t.WaterReflectance }
+            t.WaterWaveSize, t.WaterWaveSpeed, t.WaterReflectance = 0, 0, 0
+        end)
+
+        -- ของที่เกมสร้างเพิ่มทีหลัง
+        conns[#conns + 1] = workspace.DescendantAdded:Connect(function(i)
+            if on then pcall(applyOne, i) end
+        end)
+
+        -- ของที่มีอยู่แล้ว: ทำเป็นก้อน ๆ กันจอค้าง
+        task.spawn(function()
+            local list = workspace:GetDescendants()
+            for n = 1, #list do
+                if token ~= tk or not on then return end
+                pcall(applyOne, list[n])
+                if n % 400 == 0 then task.wait() end
+            end
+        end)
+    end
+
+    local function disable()
+        token = token + 1
+        for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
+        table.clear(conns)
+
+        pcall(function()
+            if saved.shadows ~= nil then Lighting.GlobalShadows = saved.shadows end
+        end)
+        for e in pairs(fxOrig) do
+            if e.Parent then pcall(function() e.Enabled = true end) end
+        end
+        table.clear(fxOrig)
+        pcall(function()
+            if saved.quality then settings().Rendering.QualityLevel = saved.quality end
+        end)
+        pcall(function()
+            local w = saved.water
+            if w then
+                local t = workspace.Terrain
+                t.WaterWaveSize, t.WaterWaveSpeed, t.WaterReflectance = w[1], w[2], w[3]
+            end
+        end)
+
+        local pending = {}
+        for i in pairs(enOrig) do pending[#pending + 1] = { i, "Enabled", true } end
+        for i in pairs(shOrig) do pending[#pending + 1] = { i, "CastShadow", true } end
+        for i, v in pairs(rfOrig) do pending[#pending + 1] = { i, "Reflectance", v } end
+        for i, v in pairs(decalOrig) do pending[#pending + 1] = { i, "Transparency", v } end
+        for i, v in pairs(meshOrig) do pending[#pending + 1] = { i, "TextureID", v } end
+        for i, v in pairs(specOrig) do pending[#pending + 1] = { i, "TextureId", v } end
+        local saList = {}
+        for i, p in pairs(saOrig) do saList[#saList + 1] = { i, p } end
+        table.clear(enOrig)
+        table.clear(shOrig)
+        table.clear(rfOrig)
+        table.clear(decalOrig)
+        table.clear(meshOrig)
+        table.clear(specOrig)
+        table.clear(saOrig)
+        saved = {}
+
+        task.spawn(function()
+            for n = 1, #pending do
+                local p = pending[n]
+                if p[1].Parent then pcall(function() p[1][p[2]] = p[3] end) end
+                if n % 400 == 0 then task.wait() end
+            end
+            for n = 1, #saList do
+                local s, par = saList[n][1], saList[n][2]
+                -- คืนเฉพาะที่พาร์ทเดิมยังอยู่ในเกม
+                if par and par.Parent then pcall(function() s.Parent = par end) end
+                if n % 400 == 0 then task.wait() end
+            end
+        end)
+    end
+
+    local function setFixLag(v)
+        v = v and true or false
+        if on == v then return end
+        on = v
+        if on then enable() else disable() end
+    end
+    env.FixLagRestore = function() setFixLag(false) end
+    _G.FixLag = setFixLag
+
+    if ConfigTab then
+        local okUI, uiErr = pcall(function()
+            ConfigTab:Toggle({
+                Title = "🧹 Fix Lag + Remove Textures",
+                Desc = "ลดกราฟิก ปิดเงา/เอฟเฟกต์/พาร์ติเคิล ทำน้ำนิ่ง และซ่อน Texture ทั้งแมพ (ยกเว้นตัวละคร) | ปิดแล้วคืนค่าเดิมทั้งหมด",
+                Flag = "FixLag",
+                Value = false,
+                Callback = setFixLag,
+            })
+        end)
+        if not okUI then warn("[FixLag] สร้าง UI ไม่ได้: " .. tostring(uiErr)) end
+    end
+end)
+if not okFL then warn("[FixLag] " .. tostring(errFL)) end
+
 if not okFM then warn("[FpsMs] " .. tostring(errFM)) end
 
-ConfigTab:Divider()
 ConfigTab:Space()
 
 ConfigTab:Section({ Title = "Config Manager" })
