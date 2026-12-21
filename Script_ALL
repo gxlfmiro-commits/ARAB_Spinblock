@@ -3399,7 +3399,10 @@ local okFC, errFC = pcall(function()
         end
     end)
 
-    ---------------------------------------------------------------- ดึงรถ (แบบปกติ: ดึงมาอยู่หน้าตัวละคร ไม่มีแจ้งเตือน)
+    ---------------------------------------------------------------- ดึงรถ (ดึงรถมาหาเรา แล้วนั่งเบาะที่ไม่ใช่คนขับ ไม่มีแจ้งเตือน)
+    local BRING_SIT, SIT_TRIES, SIT_WAIT = true, 3, 0.6 -- BRING_SIT = false → ดึงมาหน้าตัวเฉยๆ ไม่นั่ง
+    local bringBusy = false
+
     local function ownedByMe(model)
         if matchesMe(model:GetAttribute(CFG.OWNER_FIELD)) then return true end
         local c = model:FindFirstChild(CFG.OWNER_FIELD)
@@ -3421,7 +3424,41 @@ local okFC, errFC = pcall(function()
             end
         end
     end
+
+    local function isSeat(i)
+        return i:IsA("Seat") or i:IsA("VehicleSeat")
+    end
+    local function driverSeatOf(car)
+        return car:FindFirstChildWhichIsA("VehicleSeat", true) or car:FindFirstChildWhichIsA("Seat", true)
+    end
+    -- เบาะผู้โดยสาร = เบาะที่ไม่ใช่คนขับ ว่าง ไม่ถูกปิด และใกล้เบาะคนขับที่สุด (ข้างคนขับก่อน แล้วค่อยด้านหลัง)
+    local function findPassengerSeat(car, driver)
+        local best, bestD
+        for _, d in ipairs(car:GetDescendants()) do
+            if isSeat(d) and d ~= driver and not d.Disabled and not d.Occupant then
+                local dist = driver and (d.Position - driver.Position).Magnitude or 0
+                if not bestD or dist < bestD then
+                    best, bestD = d, dist
+                end
+            end
+        end
+        return best
+    end
+    -- รอบแรกนั่งเลยโดยไม่ขยับตัว (รถมาอยู่ที่ตัวเราแล้ว) | รอบต่อไปค่อยขยับตัวเข้าหาเบาะ
+    local function sitIn(seat, hum, hrp)
+        for n = 1, SIT_TRIES do
+            if n > 1 then hrp.CFrame = seat.CFrame * CFrame.new(0, 2.5, 0) end
+            pcall(seat.Sit, seat, hum)
+            local t0 = os.clock()
+            while hum.SeatPart ~= seat and os.clock() - t0 < SIT_WAIT do task.wait(0.05) end
+            if hum.SeatPart == seat then return true end
+        end
+        return false
+    end
+
     local function bringCar()
+        if bringBusy then return end
+        bringBusy = true
         local ok, err = pcall(function()
             local ch = lp.Character
             local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
@@ -3431,17 +3468,37 @@ local okFC, errFC = pcall(function()
             if not car then return end
 
             local origin = hrp.CFrame
-            local seat = car:FindFirstChildWhichIsA("VehicleSeat", true) or car:FindFirstChildWhichIsA("Seat", true)
+            local driver = driverSeatOf(car)
+            local cur = hum.SeatPart
+            local inCar = cur ~= nil and cur:IsDescendantOf(car)
 
             zeroVelocity(car)
-            if seat and hum.SeatPart == seat then
-                local want = origin * CFrame.new(0, CFG.BRING_LIFT, 0)
-                car:PivotTo(want * seat.CFrame:ToObjectSpace(car:GetPivot()))
+            if inCar then
+                -- นั่งในรถอยู่แล้ว: ดึงรถมาที่ตัว
+                car:PivotTo(origin * CFrame.new(0, CFG.BRING_LIFT, 0) * cur.CFrame:ToObjectSpace(car:GetPivot()))
+                zeroVelocity(car)
+                return
+            end
+
+            local seat = BRING_SIT and findPassengerSeat(car, driver) or nil
+            if seat then
+                -- ย้ายรถให้เบาะผู้โดยสารมาอยู่ที่ตัวเรา (ตัวเราไม่ถูกวาร์ป) แล้วนั่ง
+                car:PivotTo(origin * CFrame.new(0, CFG.BRING_LIFT, 0) * seat.CFrame:ToObjectSpace(car:GetPivot()))
+                zeroVelocity(car)
+                sitIn(seat, hum, hrp)
             else
                 car:PivotTo(origin * CFrame.new(0, CFG.BRING_LIFT, -CFG.BRING_FRONT))
+                zeroVelocity(car)
+                if BRING_SIT then
+                    local names = {}
+                    for _, d in ipairs(car:GetDescendants()) do
+                        if isSeat(d) then names[#names + 1] = d.ClassName .. ":" .. d.Name end
+                    end
+                    warn("[BringCar] ไม่เจอเบาะผู้โดยสาร เบาะทั้งหมด: " .. table.concat(names, ", "))
+                end
             end
-            zeroVelocity(car)
         end)
+        bringBusy = false
         if not ok then warn("[BringCar] error: " .. tostring(err)) end
     end
     _G.BringCar = bringCar
