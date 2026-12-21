@@ -2126,6 +2126,195 @@ CheaterTab:Toggle({
     end
 })
 
+local okCM, errCM = pcall(function()
+    local Players = game:GetService("Players")
+    local RunService = game:GetService("RunService")
+    local UIS = game:GetService("UserInputService")
+    local lp = Players.LocalPlayer
+
+    local CAM = {
+        Dist = 12,          -- ระยะกล้องเริ่มต้น
+        MinDist = 3,
+        MaxDist = 80,       -- ซูมออกได้ไกล
+        TouchSens = 0.005,  -- ความไวหมุนด้วยนิ้ว (ใส่ค่าลบถ้าทิศกลับด้าน)
+        MouseSens = 0.004,  -- ความไวหมุนด้วยเมาส์
+        PitchMin = -80,
+        PitchMax = 80,
+        TurnSpeed = 18,     -- ความไวที่ตัวละครหันตามกล้อง
+        Height = 1.7,       -- จุดโฟกัสเหนือ HumanoidRootPart
+        Occlusion = false,  -- (แก้ในโค้ด) true = กล้องชนกำแพงแล้วซูมเข้า
+    }
+    local BIND = "FixCameraStep"
+
+    local env = (typeof(getgenv) == "function" and getgenv()) or _G
+    if env.FixCamOff then pcall(env.FixCamOff) end -- ปิดของรอบก่อนถ้าโหลดซ้ำ
+
+    local on = false
+    local conns = {}
+    local yaw, pitch, dist, wantDist = 0, 0, CAM.Dist, CAM.Dist
+    local touches = {} -- [InputObject] = true (นิ้วที่ใช้หมุนกล้อง)
+    local lastPinch = nil
+    local rmb = false
+
+    local function onBegan(i, gp)
+        if gp then return end
+        if i.UserInputType == Enum.UserInputType.Touch then
+            local cam = workspace.CurrentCamera
+            local vp = cam and cam.ViewportSize or Vector2.new(800, 360)
+            if i.Position.X > vp.X * 0.4 then
+                touches[i] = true
+                lastPinch = nil
+            end
+        elseif i.UserInputType == Enum.UserInputType.MouseButton2 then
+            rmb = true
+            UIS.MouseBehavior = Enum.MouseBehavior.LockCurrentPosition
+        end
+    end
+
+    local function onChanged(i, gp)
+        local t = i.UserInputType
+        if t == Enum.UserInputType.Touch and touches[i] then
+            local n = 0
+            for _ in pairs(touches) do n += 1 end
+            if n == 1 then
+                yaw = yaw - i.Delta.X * CAM.TouchSens
+                pitch = math.clamp(pitch - i.Delta.Y * CAM.TouchSens, math.rad(CAM.PitchMin), math.rad(CAM.PitchMax))
+            elseif n >= 2 then
+                -- ถ่างสองนิ้ว = ซูมเข้า, หนีบ = ซูมออก
+                local a, b
+                for tt in pairs(touches) do
+                    if not a then a = tt elseif not b then b = tt end
+                end
+                local d = (Vector2.new(a.Position.X, a.Position.Y) - Vector2.new(b.Position.X, b.Position.Y)).Magnitude
+                if lastPinch and d > 1 then
+                    wantDist = math.clamp(wantDist * (lastPinch / d), CAM.MinDist, CAM.MaxDist)
+                end
+                lastPinch = d
+            end
+        elseif t == Enum.UserInputType.MouseMovement then
+            if rmb then
+                yaw = yaw - i.Delta.X * CAM.MouseSens
+                pitch = math.clamp(pitch - i.Delta.Y * CAM.MouseSens, math.rad(CAM.PitchMin), math.rad(CAM.PitchMax))
+            end
+        elseif t == Enum.UserInputType.MouseWheel and not gp then
+            wantDist = math.clamp(wantDist - i.Position.Z * math.max(1, wantDist * 0.12), CAM.MinDist, CAM.MaxDist)
+        end
+    end
+
+    local function onEnded(i)
+        if touches[i] then
+            touches[i] = nil
+            lastPinch = nil
+        end
+        if i.UserInputType == Enum.UserInputType.MouseButton2 then
+            rmb = false
+            UIS.MouseBehavior = Enum.MouseBehavior.Default
+        end
+    end
+
+    local function step(dt)
+        local cam = workspace.CurrentCamera
+        local char = lp.Character
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        local hrp = hum and (hum.RootPart or char:FindFirstChild("HumanoidRootPart"))
+        if not (cam and hum and hrp) then return end
+        if cam.CameraType ~= Enum.CameraType.Scriptable then
+            cam.CameraType = Enum.CameraType.Scriptable
+        end
+
+        dist = dist + (wantDist - dist) * (1 - math.exp(-14 * dt))
+        local focus = hrp.Position + Vector3.new(0, CAM.Height, 0)
+        local rotCF = CFrame.fromOrientation(pitch, yaw, 0)
+        local d = dist
+
+        if CAM.Occlusion then
+            local params = RaycastParams.new()
+            params.FilterType = Enum.RaycastFilterType.Exclude
+            params.IgnoreWater = true
+            local ignore = { char }
+            local dir = rotCF * Vector3.new(0, 0, dist)
+            for _ = 1, 4 do
+                params.FilterDescendantsInstances = ignore
+                local hit = workspace:Raycast(focus, dir, params)
+                if not hit then break end
+                local p = hit.Instance
+                if p.CanCollide and p.Transparency < 0.9 then
+                    d = math.max((hit.Position - focus).Magnitude - 0.4, CAM.MinDist * 0.5)
+                    break
+                end
+                ignore[#ignore + 1] = p
+            end
+        end
+
+        cam.CFrame = CFrame.new(focus) * rotCF * CFrame.new(0, 0, d)
+
+        -- ตัวละครหันตามกล้อง (ไม่หันตอนนั่งรถ/ล้ม/ตาย)
+        if hum.AutoRotate then hum.AutoRotate = false end
+        if hum.Health > 0 and not hum.Sit and not hum.PlatformStand and hum.SeatPart == nil then
+            local look = hrp.CFrame.LookVector
+            local cur = math.atan2(-look.X, -look.Z)
+            local diff = (yaw - cur + math.pi) % (2 * math.pi) - math.pi
+            local nxt = cur + diff * (1 - math.exp(-CAM.TurnSpeed * dt))
+            hrp.CFrame = CFrame.new(hrp.Position) * CFrame.Angles(0, nxt, 0)
+        end
+    end
+
+    local function enable()
+        local cam = workspace.CurrentCamera
+        if cam then
+            local ox, oy = cam.CFrame:ToOrientation()
+            pitch = math.clamp(ox, math.rad(CAM.PitchMin), math.rad(CAM.PitchMax))
+            yaw = oy
+        end
+        dist, wantDist = CAM.Dist, CAM.Dist
+        table.clear(touches)
+        lastPinch, rmb = nil, false
+        conns[#conns + 1] = UIS.InputBegan:Connect(onBegan)
+        conns[#conns + 1] = UIS.InputChanged:Connect(onChanged)
+        conns[#conns + 1] = UIS.InputEnded:Connect(onEnded)
+        RunService:BindToRenderStep(BIND, Enum.RenderPriority.Camera.Value + 1, step)
+    end
+
+    local function disable()
+        pcall(function() RunService:UnbindFromRenderStep(BIND) end)
+        for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
+        table.clear(conns)
+        table.clear(touches)
+        rmb = false
+        pcall(function() UIS.MouseBehavior = Enum.MouseBehavior.Default end)
+        local cam = workspace.CurrentCamera
+        local hum = lp.Character and lp.Character:FindFirstChildOfClass("Humanoid")
+        if hum then
+            hum.AutoRotate = true
+            if cam then cam.CameraSubject = hum end
+        end
+        if cam then cam.CameraType = Enum.CameraType.Custom end
+    end
+
+    local function setFixCamera(v)
+        v = v and true or false
+        if on == v then return end
+        on = v
+        if on then enable() else disable() end
+    end
+    env.FixCamOff = function() setFixCamera(false) end
+    _G.FixCamera = setFixCamera
+
+    if CheaterTab then
+        local okUI, uiErr = pcall(function()
+            ConfigTab:Toggle({
+                Title = "📷 Fix Camera",
+                Desc = "กล้องใหม่ด้านหลังตัวละคร ซูมเข้า/ออกได้ปกติ ตัวละครหันตามกล้อง | ลากจอขวา/เมาส์ขวา = หมุน | หนีบสองนิ้ว/ล้อเมาส์ = ซูม",
+                Flag = "FixCamera",
+                Value = false,
+                Callback = setFixCamera,
+            })
+        end)
+        if not okUI then warn("[FixCamera] สร้าง UI ไม่ได้: " .. tostring(uiErr)) end
+    end
+end)
+if not okCM then warn("[FixCamera] " .. tostring(errCM)) end
+
 -- ===== Anti AFK (กันโดนเตะเพราะไม่ขยับนาน) =====
 do
     local Players = game:GetService("Players")
