@@ -232,7 +232,9 @@ infoTab:Button({
         HideLines = false,
         FOVMode = "Mouse",
         Lead = false,
-        LeadTime = 0.1,
+        LeadBase = 0.04,   -- เวลานำหน้าพื้นฐาน (วินาที)
+        LeadPingMul = 1,   -- ตัวคูณปิง: ยิ่งปิง/ความหน่วงสูง ยิ่งนำหน้ามาก (1 = นำตามปิงเต็ม)
+        LeadMax = 0.5,     -- เพดานเวลานำหน้า (วินาที)
         PredictY = false,
         MinSpeed = 2,
         MaxLead = 8,
@@ -247,17 +249,19 @@ infoTab:Button({
         DotSize = 8,
         DotRotation = 45,
         HitGui = true,
-        HitGuiPos = UDim2.fromScale(0.5, 0.6),
+        HitGuiPos = UDim2.fromScale(0.5, 0.22),
         HitWindow = 1,
-        ComboWindow = 2,
-        HitShowTime = 2,
+        ComboWindow = 1.5,
+        HitShowTime = 1.5,
         FovRainbow = false,
-        FovRainbowSpeed = 0.02,
+        FovRainbowSpeed = 0.3, -- รอบต่อวินาที (วงสีรุ้งวิ่งวน)
         HitGuiRandom = true,
+        HitRandX = { 0.25, 0.75 }, -- ช่วงสุ่มแนวนอน (สัดส่วนจอ)
+        HitRandY = { 0.16, 0.30 }, -- ช่วงสุ่มแนวตั้ง: เฉพาะแถบด้านบนของจอ
         DmgRedFrom = 75,
         DmgOrangeColor = Color3.fromRGB(255, 140, 30),
         DmgRedColor = Color3.fromRGB(255, 50, 50),
-        ComboFullAt = 6,
+        ComboFullAt = 3,
     }
     local Excluded = {}
     local env = (typeof(getgenv) == "function" and getgenv()) or _G
@@ -364,17 +368,38 @@ infoTab:Button({
             return
         end
         if dt > 0 then
-            s.v = s.v:Lerp((pos - s.p) / dt, 0.3)
+            s.v = s.v:Lerp((pos - s.p) / dt, 1 - math.exp(-dt * 20))
             s.p, s.t = pos, now
         end
+    end
+    -- ปิง (ความหน่วง) ของเรา: อ่านต่อเนื่องทุก 0.25 วิ แล้วเฉลี่ยให้นิ่ง ใช้ปรับระยะนำหน้าอัตโนมัติ
+    local Stats = game:GetService("Stats")
+    local pingMs, pingAt = 0, 0
+    local function readPing()
+        local ok, v = pcall(function() return Stats.Network.ServerStatsItem["Data Ping"]:GetValue() end)
+        if ok and type(v) == "number" and v > 0 then return v end
+        local ok2, p = pcall(function() return LP:GetNetworkPing() * 1000 end)
+        return (ok2 and type(p) == "number") and p or 0
+    end
+    local function pingTick()
+        local now = os.clock()
+        if now - pingAt < 0.25 then return end
+        pingAt = now
+        local v = readPing()
+        pingMs = (pingMs == 0) and v or (pingMs + (v - pingMs) * 0.35)
+    end
+    local function leadTime()
+        return math.clamp(CFG.LeadBase + (pingMs / 1000) * CFG.LeadPingMul, 0, CFG.LeadMax)
     end
     local function lead(spot, root)
         local s = track[root]
         local v = s and s.v or Vector3.zero
         if not CFG.PredictY then v = Vector3.new(v.X, 0, v.Z) end
-        if not CFG.Lead or CFG.LeadTime <= 0 or v.Magnitude < CFG.MinSpeed then return spot end
-        local off = v * CFG.LeadTime
-        if off.Magnitude > CFG.MaxLead then off = off.Unit * CFG.MaxLead end
+        local lt = leadTime()
+        if not CFG.Lead or lt <= 0 or v.Magnitude < CFG.MinSpeed then return spot end
+        local off = v * lt
+        local cap = CFG.MaxLead * math.max(lt / 0.1, 1) -- เพดานระยะขยายตามเวลานำหน้า
+        if off.Magnitude > cap then off = off.Unit * cap end
         return spot + off
     end
     local function anchorPart(pos)
@@ -501,6 +526,18 @@ infoTab:Button({
     rs.Color = Color3.new(1, 1, 1)
     rs.Thickness = 1
     rs.Transparency = 0
+    local rsGrad = Instance.new("UIGradient") -- ไล่สีรุ้งทุกสีในวงเดียว แล้วหมุนวนเหมือนไฟ RGB
+    rsGrad.Color = ColorSequence.new({
+        ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 0, 0)),
+        ColorSequenceKeypoint.new(1 / 6, Color3.fromRGB(255, 255, 0)),
+        ColorSequenceKeypoint.new(2 / 6, Color3.fromRGB(0, 255, 0)),
+        ColorSequenceKeypoint.new(3 / 6, Color3.fromRGB(0, 255, 255)),
+        ColorSequenceKeypoint.new(4 / 6, Color3.fromRGB(0, 0, 255)),
+        ColorSequenceKeypoint.new(5 / 6, Color3.fromRGB(255, 0, 255)),
+        ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 0, 0)),
+    })
+    rsGrad.Enabled = false
+    rsGrad.Parent = rs
     local line = Instance.new("Frame")
     line.AnchorPoint = Vector2.new(0.5, 0.5)
     line.BackgroundTransparency = CFG.LineTransparency
@@ -540,52 +577,110 @@ infoTab:Button({
         line.BackgroundTransparency = CFG.LineTransparency
     end
     local function hideLine() line.Visible, dot.Visible = false, false end
+    -- Hit Damage GUI: ตัวเลขดาเมจ + "N HITS COMBO" แบบไล่สีบน→ล่าง มีขอบเข้ม มีอนิเมชันเข้า/ออก (รวม ~HitShowTime วินาที)
+    local HIT_IN, HIT_OUT = 0.22, 0.35 -- เวลาอนิเมชันเข้า / ออก (วินาที)
+    print("[Aim] Hit GUI v4 loaded")
     local hitGui = Instance.new("Frame")
     hitGui.AnchorPoint = Vector2.new(0.5, 0.5)
     hitGui.BackgroundTransparency = 1
     hitGui.Position = CFG.HitGuiPos
-    hitGui.Size = UDim2.fromOffset(120, 34)
+    hitGui.Size = UDim2.fromOffset(260, 70)
     hitGui.Visible = false
     hitGui.Active = false
     hitGui.Parent = gui
     local hitScale = Instance.new("UIScale", hitGui)
-    local function hitLabel(size, y, h)
+    local hitBox = Instance.new("Frame")
+    hitBox.BackgroundTransparency = 1
+    hitBox.Size = UDim2.fromScale(1, 1)
+    hitBox.Active = false
+    hitBox.Parent = hitGui
+    local function hitLabel(font, size, y, h, thick)
         local t = Instance.new("TextLabel")
         t.BackgroundTransparency = 1
-        t.Font = Enum.Font.GothamBlack
+        t.Font = font
         t.TextSize = size
+        t.TextColor3 = Color3.new(1, 1, 1) -- สีจริงมาจาก UIGradient
         t.AnchorPoint = Vector2.new(0.5, 0)
         t.Position = UDim2.new(0.5, 0, 0, y)
         t.Size = UDim2.new(1, 0, 0, h)
-        t.TextStrokeColor3 = Color3.new(0, 0, 0)
-        t.TextStrokeTransparency = 0.2
         t.Active = false
-        t.Parent = hitGui
-        return t
+        t.Parent = hitBox
+        local grad = Instance.new("UIGradient")
+        grad.Rotation = 90
+        grad.Parent = t
+        local st = Instance.new("UIStroke")
+        st.ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual
+        st.LineJoinMode = Enum.LineJoinMode.Round
+        st.Thickness = thick
+        st.Parent = t
+        return t, grad, st
     end
-    local dmgLabel = hitLabel(18, 0, 22)
-    local comboLabel = hitLabel(10, 22, 12)
+    local dmgLabel, dmgGrad, dmgStroke = hitLabel(Enum.Font.FredokaOne, 40, 0, 44, 3)
+    local comboLabel, comboGrad, comboStroke = hitLabel(Enum.Font.GothamBlack, 17, 45, 22, 2.5)
     local combo = { n = 0, t = 0, total = 0 }
     local hitToken = 0
     local fades = {}
+    local WHITE, BLACK = Color3.new(1, 1, 1), Color3.new(0, 0, 0)
     local function dmgColor(d)
         if d >= CFG.DmgRedFrom then return CFG.DmgRedColor end
         return CFG.DmgOrangeColor
     end
+    -- สีคอมโบเปลี่ยนตามจำนวนฮิต: เหลือง → ส้ม → แดง → ชมพู → ม่วง → ฟ้า → เขียวมิ้นต์ (แก้ตารางนี้ได้)
+    local COMBO_STOPS = {
+        { 1, Color3.fromRGB(255, 200, 60) },
+        { 2, Color3.fromRGB(255, 140, 30) },
+        { 3, Color3.fromRGB(255, 60, 50) },
+        { 5, Color3.fromRGB(255, 50, 140) },
+        { 7, Color3.fromRGB(190, 70, 255) },
+        { 10, Color3.fromRGB(70, 170, 255) },
+        { 14, Color3.fromRGB(60, 255, 200) },
+    }
     local function comboColor(n)
-        local t = math.clamp((n - 2) / math.max(CFG.ComboFullAt - 2, 1), 0, 1)
-        return CFG.DmgOrangeColor:Lerp(CFG.DmgRedColor, t)
-    end
-    local function randPos()
-        for _ = 1, 12 do
-            local x = 0.08 + math.random() * 0.84
-            local y = 0.12 + math.random() * 0.76
-            local dx, dy = x - 0.5, y - 0.5
-            if math.sqrt(dx * dx + dy * dy) > 0.16 then
-                return UDim2.fromScale(x, y)
+        local first, last = COMBO_STOPS[1], COMBO_STOPS[#COMBO_STOPS]
+        if n <= first[1] then return first[2] end
+        if n >= last[1] then return last[2] end
+        for i = 2, #COMBO_STOPS do
+            local a, b = COMBO_STOPS[i - 1], COMBO_STOPS[i]
+            if n <= b[1] then
+                return a[2]:Lerp(b[2], (n - a[1]) / (b[1] - a[1]))
             end
         end
-        return CFG.HitGuiPos
+        return last[2]
+    end
+    -- สุ่มตำแหน่งเฉพาะแถบด้านบนของจอ (ปรับช่วงได้ที่ CFG.HitRandX / CFG.HitRandY)
+    local function randPos()
+        local x = CFG.HitRandX[1] + math.random() * (CFG.HitRandX[2] - CFG.HitRandX[1])
+        local y = CFG.HitRandY[1] + math.random() * (CFG.HitRandY[2] - CFG.HitRandY[1])
+        return UDim2.fromScale(math.clamp(x, 0.1, 0.9), math.min(y, 0.35)) -- ไม่ให้ต่ำกว่า 35% ของจอ
+    end
+    -- ไล่สีบน→ล่าง: ดาเมจ เหลือง/ส้ม → แดง | คอมโบ แดงอ่อน → แดงเข้ม | ขอบเข้มตามสี
+    local function paintHit(d, n)
+        local t = math.clamp(d / math.max(CFG.DmgRedFrom, 1), 0, 1)
+        local bottom = CFG.DmgOrangeColor:Lerp(CFG.DmgRedColor, t)
+        local top = bottom:Lerp(Color3.fromRGB(255, 175, 45), 0.65)
+        dmgGrad.Color = ColorSequence.new(top, bottom)
+        dmgStroke.Color = bottom:Lerp(BLACK, 0.75)
+        local cb = comboColor(n)
+        comboGrad.Color = ColorSequence.new(cb:Lerp(WHITE, 0.25), cb:Lerp(BLACK, 0.2))
+        comboStroke.Color = cb:Lerp(BLACK, 0.75)
+    end
+    local function setAlpha(a) -- 0 = ทึบ, 1 = จาง
+        dmgLabel.TextTransparency = a
+        comboLabel.TextTransparency = a
+        dmgStroke.Transparency = a
+        comboStroke.Transparency = a
+    end
+    local function playTween(inst, info, goal)
+        local tw = TweenService:Create(inst, info, goal)
+        fades[#fades + 1] = tw
+        tw:Play()
+        return tw
+    end
+    local function tweenAlpha(a, info)
+        playTween(dmgLabel, info, { TextTransparency = a })
+        playTween(comboLabel, info, { TextTransparency = a })
+        playTween(dmgStroke, info, { Transparency = a })
+        return playTween(comboStroke, info, { Transparency = a })
     end
     local function showHit(d)
         if not CFG.HitGui then return end
@@ -601,44 +696,57 @@ infoTab:Button({
         local token = hitToken
         for _, f in ipairs(fades) do pcall(function() f:Cancel() end) end
         table.clear(fades)
+
         dmgLabel.Text = tostring(math.floor(combo.total + 0.5))
-        dmgLabel.TextColor3 = dmgColor(combo.total)
-        dmgLabel.TextTransparency = 0
-        dmgLabel.TextStrokeTransparency = 0.2
-        comboLabel.Visible = combo.n >= 2
+        comboLabel.Visible = true -- แสดงตั้งแต่นัดแรก (1 HITS COMBO)
         comboLabel.Text = combo.n .. " HITS COMBO"
-        comboLabel.TextColor3 = comboColor(combo.n)
-        comboLabel.TextTransparency = 0
-        comboLabel.TextStrokeTransparency = 0.2
+        paintHit(combo.total, combo.n)
+
         if combo.n == 1 then
+            -- เข้า: เด้งขยายจาก 0.5 + เลื่อนลงจากด้านบนเล็กน้อย + จางเข้า
             hitGui.Position = CFG.HitGuiRandom and randPos() or CFG.HitGuiPos
+            hitGui.Visible = true
+            setAlpha(1)
+            hitScale.Scale = 0.5
+            hitBox.Position = UDim2.fromOffset(0, -18)
+            playTween(hitScale, TweenInfo.new(HIT_IN, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 })
+            playTween(hitBox, TweenInfo.new(HIT_IN, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Position = UDim2.fromOffset(0, 0) })
+            tweenAlpha(0, TweenInfo.new(HIT_IN * 0.7, Enum.EasingStyle.Quad, Enum.EasingDirection.Out))
+        else
+            -- โดนต่อเนื่อง: เด้งเน้นตัวเลข
+            hitGui.Visible = true
+            setAlpha(0)
+            hitBox.Position = UDim2.fromOffset(0, 0)
+            hitScale.Scale = 1.25
+            playTween(hitScale, TweenInfo.new(0.14, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 })
         end
-        hitGui.Visible = true
-        hitScale.Scale = 1.35
-        TweenService:Create(hitScale, TweenInfo.new(0.12, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
-        task.delay(CFG.HitShowTime, function()
+
+        -- ค้าง แล้วออก: อนิเมชันออกจบพอดี HitShowTime (รวมทั้งหมด ~1.5 วิ นับจากโดนครั้งล่าสุด)
+        task.delay(math.max(CFG.HitShowTime - HIT_OUT, HIT_IN), function()
             if token ~= hitToken or not alive() then return end
             combo.n = 0
             combo.total = 0
-            local info = TweenInfo.new(0.3)
-            local goal = { TextTransparency = 1, TextStrokeTransparency = 1 }
-            local f1 = TweenService:Create(dmgLabel, info, goal)
-            local f2 = TweenService:Create(comboLabel, info, goal)
-            fades[1], fades[2] = f1, f2
-            f1.Completed:Connect(function(state)
+            local out = TweenInfo.new(HIT_OUT, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+            playTween(hitScale, out, { Scale = 0.85 })
+            playTween(hitBox, out, { Position = UDim2.fromOffset(0, -10) })
+            local last = tweenAlpha(1, out)
+            last.Completed:Connect(function(state)
                 if state == Enum.PlaybackState.Completed and token == hitToken then
                     hitGui.Visible = false
                 end
             end)
-            f1:Play()
-            f2:Play()
         end)
     end
     local acc, warned = 0, false
     conns[#conns + 1] = RunService.RenderStepped:Connect(function(dt)
         if not alive() then return end
+        pingTick()
         ring.Visible = CFG.On and CFG.ShowFOV
-        rs.Color = CFG.FovRainbow and Color3.fromHSV((os.clock() * CFG.FovRainbowSpeed) % 1, 0.9, 1) or Color3.new(1, 1, 1)
+        rs.Color = Color3.new(1, 1, 1)
+        rsGrad.Enabled = CFG.FovRainbow
+        if CFG.FovRainbow then
+            rsGrad.Rotation = (os.clock() * CFG.FovRainbowSpeed * 360) % 360
+        end
         ring.Size = UDim2.fromOffset(CFG.FOV * 2, CFG.FOV * 2)
         local cam = workspace.CurrentCamera
         local center = cam and aimCenter(cam)
@@ -704,31 +812,24 @@ CombatTab:Space()
     })
     CombatTab:Toggle({
         Title = "FOV Rainbow",
-        Desc = "เปลี่ยนวง FOV เป็นสีรุ้งที่ค่อย ๆ เปลี่ยนช้ามาก (ปิด = สีขาว)",
+        Desc = "วง FOV ไล่สีรุ้งทุกสีในวงเดียว วิ่งวนเหมือนไฟ RGB (ปิด = สีขาว)",
         Flag = "AimFovRainbow",
         Value = CFG.FovRainbow,
         Callback = function(s) CFG.FovRainbow = s end,
     })
     CombatTab:Toggle({
         Title = "Hit Damage GUI",
-        Desc = "แสดงดาเมจและคอมโบตอนยิงโดน ส้ม = เบา, แดง = แรง ขึ้นตำแหน่งสุ่มบนจอ",
+        Desc = "แสดงดาเมจและคอมโบตอนยิงโดน ส้ม = เบา, แดง = แรง ขึ้นตำแหน่งสุ่มเฉพาะด้านบนจอ",
         Flag = "AimHitGui",
         Value = CFG.HitGui,
         Callback = function(s) CFG.HitGui = s end,
     })
     CombatTab:Toggle({
         Title = "Prediction (Lead)",
-        Desc = "คาดเดาทิศทางเป้าที่กำลังวิ่ง (ปิด = เล็งตำแหน่งจริงตรง ๆ)",
+        Desc = "คาดเดาทิศทางเป้าที่กำลังวิ่ง ปรับตามปิงของเราอัตโนมัติ ยิ่งหน่วงยิ่งนำหน้ามาก (ปิด = เล็งตำแหน่งจริงตรง ๆ)",
         Flag = "AimLead",
         Value = CFG.Lead,
         Callback = function(s) CFG.Lead = s end,
-    })
-    CombatTab:Slider({
-        Title = "Lead Time (ms)",
-        Desc = "ยิ่งมากยิ่งเล็งนำหน้าเป้า ใช้เมื่อเปิด Prediction",
-        Flag = "AimLeadTime",
-        Value = { Min = 20, Max = 300, Default = math.floor(CFG.LeadTime * 1000) },
-        Callback = function(v) CFG.LeadTime = v / 1000 end,
     })
     CombatTab:Toggle({
         Title = "Hide Lines",
@@ -837,7 +938,6 @@ CombatTab:Space()
         tryRefreshDropdown()
     end)
 end)()
-
 -- PART 1/2: แต่งปืน (No Recoil / No Spread / Reset / Weapon Info)
 -- รันเดี่ยวๆ ก็ได้ (ถ้าไม่มี applyTab จะสร้างหน้าต่าง WindUI เอง)
 do
