@@ -4069,6 +4069,7 @@ local okCM, errCM = pcall(function()
         TurnSpeed = 18,     -- ความไวที่ตัวละครหันตามกล้อง
         Height = 1.7,       -- จุดโฟกัสเหนือ HumanoidRootPart
         Occlusion = false,  -- (แก้ในโค้ด) true = กล้องชนกำแพงแล้วซูมเข้า
+        TouchIdle = 1,      -- (แก้ในโค้ด) นิ้วที่ค้างไม่ขยับเกินกี่วินาทีให้ล้างทิ้ง กันนิ้วผีค้าง
     }
     local BIND = "FixCameraStep"
 
@@ -4078,29 +4079,40 @@ local okCM, errCM = pcall(function()
     local on = false
     local conns = {}
     local yaw, pitch, dist, wantDist = 0, 0, CAM.Dist, CAM.Dist
-    local touches = {} -- [InputObject] = true (นิ้วที่ใช้หมุนกล้อง)
+    local touches = {} -- [InputObject] = เวลาที่ขยับล่าสุด (นิ้วที่ใช้หมุน/ซูมกล้อง)
     local lastPinch = nil
-    local rmb = false
+    local rmbAllowed = false -- เริ่มกดเมาส์ขวานอก GUI
+    local rmbLocked = false
+
+    local function rightZone(i)
+        local cam = workspace.CurrentCamera
+        local vp = cam and cam.ViewportSize or Vector2.new(800, 360)
+        return i.Position.X > vp.X * 0.4
+    end
 
     local function onBegan(i, gp)
         if gp then return end
         if i.UserInputType == Enum.UserInputType.Touch then
-            local cam = workspace.CurrentCamera
-            local vp = cam and cam.ViewportSize or Vector2.new(800, 360)
-            if i.Position.X > vp.X * 0.4 then
-                touches[i] = true
+            if rightZone(i) then
+                touches[i] = os.clock()
                 lastPinch = nil
             end
         elseif i.UserInputType == Enum.UserInputType.MouseButton2 then
-            rmb = true
-            UIS.MouseBehavior = Enum.MouseBehavior.LockCurrentPosition
+            rmbAllowed = true
         end
     end
 
     local function onChanged(i, gp)
         local t = i.UserInputType
         local k = CAM.Speed / 10
-        if t == Enum.UserInputType.Touch and touches[i] then
+        if t == Enum.UserInputType.Touch then
+            if gp then return end
+            if not touches[i] then
+                -- ซ่อมตัวเอง: นิ้วที่ถูกล้างทิ้งหรือพลาดตอนเริ่มกด ถ้าขยับในโซนขวาให้จับกลับมา
+                if i.UserInputState ~= Enum.UserInputState.Change or not rightZone(i) then return end
+                lastPinch = nil
+            end
+            touches[i] = os.clock()
             local n = 0
             for _ in pairs(touches) do n += 1 end
             if n == 1 then
@@ -4112,14 +4124,16 @@ local okCM, errCM = pcall(function()
                 for tt in pairs(touches) do
                     if not a then a = tt elseif not b then b = tt end
                 end
-                local d = (Vector2.new(a.Position.X, a.Position.Y) - Vector2.new(b.Position.X, b.Position.Y)).Magnitude
-                if lastPinch and d > 1 then
-                    wantDist = math.clamp(wantDist * (lastPinch / d), CAM.MinDist, CAM.MaxDist)
+                if a and b then
+                    local d = (Vector2.new(a.Position.X, a.Position.Y) - Vector2.new(b.Position.X, b.Position.Y)).Magnitude
+                    if lastPinch and d > 1 then
+                        wantDist = math.clamp(wantDist * (lastPinch / d), CAM.MinDist, CAM.MaxDist)
+                    end
+                    lastPinch = d
                 end
-                lastPinch = d
             end
         elseif t == Enum.UserInputType.MouseMovement then
-            if rmb then
+            if rmbAllowed and UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) then
                 yaw = yaw - i.Delta.X * CAM.MouseSens * k
                 pitch = math.clamp(pitch - i.Delta.Y * CAM.MouseSens * k, math.rad(CAM.PitchMin), math.rad(CAM.PitchMax))
             end
@@ -4134,12 +4148,42 @@ local okCM, errCM = pcall(function()
             lastPinch = nil
         end
         if i.UserInputType == Enum.UserInputType.MouseButton2 then
-            rmb = false
-            UIS.MouseBehavior = Enum.MouseBehavior.Default
+            rmbAllowed = false
         end
     end
 
     local function step(dt)
+        local now = os.clock()
+
+        -- ล้างนิ้วที่ปล่อยแล้ว/ค้างนานเกิน (กันนิ้วผีทำให้กล้องไปซูมแทนหมุน)
+        for ti, tt in pairs(touches) do
+            if ti.UserInputState == Enum.UserInputState.End
+                or ti.UserInputState == Enum.UserInputState.Cancel
+                or now - tt > CAM.TouchIdle then
+                touches[ti] = nil
+                lastPinch = nil
+            end
+        end
+
+        -- เมาส์ขวา: ยึดสถานะจริงของเมาส์ทุกเฟรม (ไม่พึ่งแค่เหตุการณ์กดปล่อย)
+        if not UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) then
+            rmbAllowed = false
+        end
+        if rmbAllowed then
+            UIS.MouseBehavior = Enum.MouseBehavior.LockCurrentPosition
+            rmbLocked = true
+        elseif rmbLocked then
+            rmbLocked = false
+            UIS.MouseBehavior = Enum.MouseBehavior.Default
+        end
+
+        -- กันค่าเพี้ยน (NaN) ที่ทำให้กล้องค้าง
+        if yaw ~= yaw then yaw = 0 end
+        if pitch ~= pitch then pitch = 0 end
+        if dist ~= dist or wantDist ~= wantDist then
+            dist, wantDist = CAM.Dist, CAM.Dist
+        end
+
         local cam = workspace.CurrentCamera
         local char = lp.Character
         local hum = char and char:FindFirstChildOfClass("Humanoid")
@@ -4195,10 +4239,15 @@ local okCM, errCM = pcall(function()
         end
         dist, wantDist = CAM.Dist, CAM.Dist
         table.clear(touches)
-        lastPinch, rmb = nil, false
+        lastPinch, rmbAllowed, rmbLocked = nil, false, false
         conns[#conns + 1] = UIS.InputBegan:Connect(onBegan)
         conns[#conns + 1] = UIS.InputChanged:Connect(onChanged)
         conns[#conns + 1] = UIS.InputEnded:Connect(onEnded)
+        -- ออกจากหน้าต่างเกมแล้วกลับมา: ล้างสถานะค้างทั้งหมด
+        conns[#conns + 1] = UIS.WindowFocusReleased:Connect(function()
+            table.clear(touches)
+            lastPinch, rmbAllowed = nil, false
+        end)
         RunService:BindToRenderStep(BIND, Enum.RenderPriority.Camera.Value + 1, step)
     end
 
@@ -4207,7 +4256,7 @@ local okCM, errCM = pcall(function()
         for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
         table.clear(conns)
         table.clear(touches)
-        rmb = false
+        rmbAllowed, rmbLocked = false, false
         pcall(function() UIS.MouseBehavior = Enum.MouseBehavior.Default end)
         local cam = workspace.CurrentCamera
         local hum = lp.Character and lp.Character:FindFirstChildOfClass("Humanoid")
@@ -4248,6 +4297,7 @@ local okCM, errCM = pcall(function()
     end
 end)
 if not okCM then warn("[FixCamera] " .. tostring(errCM)) end
+
 
 local okFL, errFL = pcall(function()
     local Lighting = game:GetService("Lighting")
