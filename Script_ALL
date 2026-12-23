@@ -2296,7 +2296,6 @@ do
     _G.StartAntiAFK, _G.StopAntiAFK = startAFK, stopAFK
 end
 
--- ESP 1/2 | วางแทนบล็อก ESP เดิมทั้งก้อน (ที่ขึ้นต้น do ... local CoreGui) แล้ววางส่วน 2/2 ต่อทันที
 do
     local Players = game:GetService("Players")
     local RunService = game:GetService("RunService")
@@ -2320,10 +2319,10 @@ do
         CardW = 14,
         CardH = 14,
         CardGap = 3,
-        Profile = true,   -- รูปโปรไฟล์เหนือชื่อ
+        Profile = true,
         AvatarSize = 22,
-        SkelThick = 2,    -- ความหนาเส้นกระดูก (พิกเซล)
-        SkelDist = 800,   -- วาดโครงกระดูกเฉพาะคนที่อยู่ใกล้กว่านี้ (ลดภาระเครื่อง)
+        SkelThick = 1.5,
+        SkelDist = 800,
     }
     local env = (typeof(getgenv) == "function" and getgenv()) or _G
     env.EspGen = (env.EspGen or 0) + 1
@@ -2340,7 +2339,7 @@ do
     gui.Parent = (okU and ui) or CoreGui
     env.EspGui = gui
     for _, r in ipairs({ (okU and ui) or CoreGui, CoreGui }) do
-        local old = r and r:FindFirstChild("EspHighlights") -- ไฮไลท์ของรุ่นเก่าที่ค้างอยู่
+        local old = r and r:FindFirstChild("EspHighlights")
         if old then pcall(function() old:Destroy() end) end
     end
     local WHITE = Color3.new(1, 1, 1)
@@ -2441,7 +2440,7 @@ do
             if not info or not info.ImageId or info.ImageId == "" then return end
             if ImageOK[info.ImageId] ~= true then return end
             local dk = tostring(info.ImageId) .. "|" .. tostring(info.Name)
-            if seen[dk] then return end -- ไอเทมซ้ำ (เช่นถุงเลือด 3 อัน) แสดงอันเดียว ช่องที่เหลือให้ไอเทมอื่น
+            if seen[dk] then return end
             seen[dk] = true
             out[#out + 1] = { img = info.ImageId, color = RARITY_COLORS[info.Rarity] or UNKNOWN_BG, name = tostring(info.Name or "") }
         end
@@ -2521,12 +2520,31 @@ do
             f.AnchorPoint = Vector2.new(0.5, 0.5)
             f.BorderSizePixel = 0
             f.BackgroundColor3 = WHITE
-            f.BackgroundTransparency = 0.1
+            f.BackgroundTransparency = 0
             f.Active = false
             f.Visible = false
+            f.ZIndex = 2
             f.Parent = gui
+            Instance.new("UICorner", f).CornerRadius = UDim.new(1, 0)
+            local fs = Instance.new("UIStroke", f)
+            fs.Color = Color3.new(0, 0, 0)
+            fs.Thickness = 1
+            fs.Transparency = 0.5
             o.bones[i] = f
         end
+        local ring = Instance.new("Frame")
+        ring.AnchorPoint = Vector2.new(0.5, 0.5)
+        ring.BackgroundTransparency = 1
+        ring.BorderSizePixel = 0
+        ring.Active = false
+        ring.Visible = false
+        ring.ZIndex = 2
+        ring.Parent = gui
+        Instance.new("UICorner", ring).CornerRadius = UDim.new(1, 0)
+        local ringStroke = Instance.new("UIStroke", ring)
+        ringStroke.Color = WHITE
+        ringStroke.Thickness = 1.5
+        o.ring, o.ringStroke = ring, ringStroke
         local av = Instance.new("ImageLabel")
         av.AnchorPoint = Vector2.new(0.5, 0.5)
         av.Size = UDim2.fromOffset(CFG.AvatarSize, CFG.AvatarSize)
@@ -2552,13 +2570,11 @@ do
         for i = 1, CFG.MaxItems do o.items[i] = itemCard() end
         return o
     end
-
--- ESP 2/2 | วางต่อท้ายส่วน 1/2 ทันที (ห้ามมีโค้ดคั่นกลาง)
     local function partOf(char, n)
         local x = char:FindFirstChild(n)
         return (x and x:IsA("BasePart")) and x or nil
     end
-    local function joint(p, name) -- จุดข้อต่อ (ไม่มี attachment ใช้กลางชิ้นส่วนแทน)
+    local function joint(p, name)
         if not p then return nil end
         local a = p:FindFirstChild(name)
         return (a and a:IsA("Attachment")) and a.WorldPosition or p.Position
@@ -2569,11 +2585,12 @@ do
             if a and b then B[#B + 1] = a B[#B + 1] = b end
         end
         local head = partOf(char, "Head")
+        local headBase = head and (head.Position - head.CFrame.UpVector * (head.Size.Y * 0.5))
         local ut = partOf(char, "UpperTorso")
-        if ut then -- R15
+        if ut then
             local lt = partOf(char, "LowerTorso")
             local neck, waist = joint(ut, "NeckRigAttachment"), joint(ut, "WaistRigAttachment")
-            add(head and head.Position, neck)
+            add(headBase, neck)
             add(neck, waist)
             for _, s in ipairs({ "Left", "Right" }) do
                 local sh = joint(ut, s .. "ShoulderRigAttachment")
@@ -2587,12 +2604,12 @@ do
                 local foot = partOf(char, s .. "Foot")
                 add(waist, hip) add(hip, kn) add(kn, an) add(an, foot and foot.Position)
             end
-        else -- R6
+        else
             local torso = partOf(char, "Torso")
             if torso then
                 local up, h = torso.CFrame.UpVector, torso.Size.Y / 2
                 local neck, pelvis = torso.Position + up * h, torso.Position - up * h
-                add(head and head.Position, neck)
+                add(headBase, neck)
                 add(neck, pelvis)
                 for _, s in ipairs({ "Left", "Right" }) do
                     local arm, leg = partOf(char, s .. " Arm"), partOf(char, s .. " Leg")
@@ -2613,16 +2630,18 @@ do
         if o.bonesOn then
             o.bonesOn = false
             for _, f in ipairs(o.bones) do f.Visible = false end
+            o.ring.Visible = false
         end
     end
-    local function drawSkeleton(o, char, cam, color)
+    local function drawSkeleton(o, char, cam, color, dist)
         local pts = boneList(char)
         if o.boneColor ~= color then
             o.boneColor = color
             for _, f in ipairs(o.bones) do f.BackgroundColor3 = color end
+            o.ringStroke.Color = color
         end
         o.bonesOn = true
-        local thick = CFG.SkelThick
+        local thick = CFG.SkelThick * math.clamp(45 / math.max(dist, 1), 1, 2)
         for i = 1, #o.bones do
             local f = o.bones[i]
             local a, b = pts[i * 2 - 1], pts[i * 2]
@@ -2631,7 +2650,7 @@ do
                 local pa, pb = cam:WorldToViewportPoint(a), cam:WorldToViewportPoint(b)
                 if pa.Z > 0 and pb.Z > 0 then
                     local dx, dy = pb.X - pa.X, pb.Y - pa.Y
-                    f.Size = UDim2.fromOffset(math.sqrt(dx * dx + dy * dy) + 1, thick)
+                    f.Size = UDim2.fromOffset(math.sqrt(dx * dx + dy * dy) + thick, thick)
                     f.Position = UDim2.fromOffset((pa.X + pb.X) / 2, (pa.Y + pb.Y) / 2)
                     f.Rotation = math.deg(math.atan2(dy, dx))
                     drawn = true
@@ -2639,6 +2658,20 @@ do
             end
             f.Visible = drawn
         end
+        local head = char:FindFirstChild("Head")
+        local ringOn = false
+        if head and head:IsA("BasePart") then
+            local hc = cam:WorldToViewportPoint(head.Position)
+            if hc.Z > 0 then
+                local topP = cam:WorldToViewportPoint(head.Position + head.CFrame.UpVector * (head.Size.Y * 0.5))
+                local d = math.clamp(math.abs(topP.Y - hc.Y) * 2, 4, 120)
+                o.ring.Size = UDim2.fromOffset(d, d)
+                o.ring.Position = UDim2.fromOffset(hc.X, hc.Y)
+                o.ringStroke.Thickness = math.clamp(thick, 1, 3)
+                ringOn = true
+            end
+        end
+        o.ring.Visible = ringOn
     end
     local function hide(o)
         o.name.Visible, o.dist.Visible, o.hpText.Visible = false, false, false
@@ -2651,13 +2684,14 @@ do
     local function destroyObj(p)
         local o = objs[p]
         if not o then return end
-        for _, k in ipairs({ "name", "dist", "hpText", "hpBack", "hpFill", "av" }) do pcall(function() o[k]:Destroy() end) end
+        for _, k in ipairs({ "name", "dist", "hpText", "hpBack", "hpFill", "av", "ring" }) do pcall(function() o[k]:Destroy() end) end
         for _, f in ipairs(o.bones) do pcall(function() f:Destroy() end) end
         for _, it in ipairs(o.items) do
             pcall(function() it.card:Destroy() end)
         end
         objs[p] = nil
     end
+
     local function update(dt)
         if GEN ~= env.EspGen then return end
         local cam = workspace.CurrentCamera
@@ -2735,7 +2769,7 @@ do
                             o.av.Visible = false
                         end
                         if CFG.Skeleton and dist <= CFG.SkelDist then
-                            drawSkeleton(o, char, cam, isLocked and SKEL_RED or (isExcluded and EXCL_GREEN or WHITE))
+                            drawSkeleton(o, char, cam, isLocked and SKEL_RED or (isExcluded and EXCL_GREEN or WHITE), dist)
                         else
                             hideBones(o)
                         end
