@@ -4697,7 +4697,6 @@ else
         setBtn("total", btnTotal,
             "รายได้รวมทุกงาน: $" .. fmt(dIncome + lIncome),
             "ส่งอาหาร: $" .. fmt(dIncome) .. " | งานอื่น: " .. (l and ("$" .. fmt(lIncome)) or "ไม่มีข้อมูล"))
-
         local bank = (d and (d.bank or 0) > 0 and d.bank) or (l and l.bank) or nil
         local deposited = (d and d.deposited or 0) + (l and l.deposited or 0)
         local cash = (d and d.cash) or (l and l.cash) or 0
@@ -4708,7 +4707,45 @@ else
 
         if d then
             local total = d.delivered + d.missed
-       
+            local rate = total > 0 and math.floor(d.delivered * 100 / total + 0.5) or 0
+            setBtn("ok", btnOk,
+                "ส่งสำเร็จ: " .. fmt(d.delivered) .. " ออเดอร์",
+                tostring(d.status) .. " | รอบฝาก: " .. d.round .. "/" .. d.every
+                    .. " | เลเวลส่งของ: " .. (d.level and ("Lv" .. d.level) or "?"))
+            setBtn("fail", btnFail,
+                "ส่งไม่สำเร็จ: " .. fmt(d.missed) .. " ครั้ง",
+                "บินไปไม่ได้ / หมดเวลา / สั่งออเดอร์ไม่ได้ | อัตราสำเร็จ: " .. rate .. "%")
+            local perHour = (d.seconds > 30) and (d.income / (d.seconds / 3600)) or nil
+            setBtn("orderIncome", btnOrderIncome,
+                "รายได้งาน Order: $" .. fmt(d.income),
+                "เฉลี่ยต่อออเดอร์: $" .. fmt(d.delivered > 0 and d.income / d.delivered or 0)
+                    .. " | ต่อชั่วโมง: " .. (perHour and ("$" .. fmt(perHour)) or "-"))
+        end
+
+        if l then
+            local held = ""
+            pcall(function() held = "ถืออยู่: " .. boxCount() .. "/" .. tostring(capacity() or "?") .. " | " end)
+            setBtn("legacy", btnLegacy,
+                "สำเร็จ: " .. fmt(l.delivered) .. " กล่อง",
+                held .. "พลาด: " .. fmt(l.missed) .. " กล่อง | รายได้งานนี้: $" .. fmt(l.income))
+        else
+            setBtn("legacy", btnLegacy, "งานอื่น: ไม่มีข้อมูล", "อ่านตัวเลขงานเดิมไม่ได้ (stats / S / boxCount)")
+        end
+    end
+
+    local function stillAlive()
+        if type(JF) == "table" and JF.alive ~= nil then return JF.alive and true or false end
+        return DF ~= nil and DF.alive()
+    end
+    task.spawn(function()
+        while stillAlive() do
+            pcall(refresh)
+            task.wait(0.5)
+        end
+    end)
+end
+end            
+      
 
 ;(function()
 local want = false
