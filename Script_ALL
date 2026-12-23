@@ -3803,6 +3803,24 @@ _G.AutoDumpsterToggle = function(s)
     want = s and true or false
     if api.set then api.set(want) end
 end
+
+local dumpTab = farmingTab or farmingTabTab
+if dumpTab then
+    local dumpToggle = dumpTab:Toggle({
+        Title = "Auto Dumpster (ค้นถังขยะวนไปเรื่อยๆ)",
+        Flag = "AutoDumpster",
+        Value = false,
+        Callback = function(s) _G.AutoDumpsterToggle(s) end,
+    })
+    _G.AutoDumpsterOnStop = function()
+        pcall(function()
+            if dumpToggle.Set then dumpToggle:Set(false) elseif dumpToggle.SetValue then dumpToggle:SetValue(false) end
+        end)
+    end
+else
+    warn("[Dumpster] ไม่เจอแท็บ farmingTab (ต้องวางหลังสร้างแท็บ FARMING แล้ว)")
+end
+
 task.spawn(function()
     local ok, err = pcall(function()
 local Players = game:GetService("Players")
@@ -4257,13 +4275,7 @@ if want then setRunning(true) end
 end)
 end)()
 
-local dumpToggle = farmingTab:Toggle({
-    Title = "Auto Dumpster (ค้นถังขยะวนไปเรื่อยๆ)",
-    Flag = "AutoDumpster",
-    Value = false,
-    Callback = function(s) _G.AutoDumpsterToggle(s) end,
-})
-_G.AutoDumpsterOnStop = function() pcall(function() dumpToggle:Set(false) end) end
+
 -- Server tab (XXSpin) | วางหลังประกาศ MainSection / ConfigTab / Window ของฮับ
 do
     local Players = game:GetService("Players")
