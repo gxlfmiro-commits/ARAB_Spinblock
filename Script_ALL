@@ -150,7 +150,6 @@ local MainSection = Window:Section({
 })
 
 local CombatTab = MainSection:Tab({ Title = "COMBAT :", Icon = "swords" })
-local applyTab = MainSection:Tab({ Title = "Apply Gun :", Icon = "box" })
 local CheaterTab = MainSection:Tab({ Title = "CHARACTER :", Icon = "user-pen" })
 local EspTab = MainSection:Tab({ Title = "VISUAL :", Icon = "scan-eye" })
 local CarTab = MainSection:Tab({ Title = "CAR :", Icon = "car" })
@@ -794,98 +793,92 @@ infoTab:Button({
         end
         hideLine()
     end)
-    CombatTab:Section({ Title = "Aim Silent :" })
-    CombatTab:Toggle({
-        Title = "Aim Silent",
-        Desc = "เปิด/ปิดระบบล็อกเป้า ตอนยิงกระสุนจะพุ่งไปหาเป้าที่อยู่ในวง FOV",
-        Flag = "AimOn",
-        Value = CFG.On,
-        Callback = function(s) CFG.On = s end,
-    })
-CombatTab:Divider()
-CombatTab:Space()
+    CombatTab:Section({ Title = "Fov :" })
     CombatTab:Toggle({
         Title = "Show FOV",
-        Desc = "แสดงวงกลม FOV บนจอ ไว้ดูขอบเขตที่ล็อกเป้า",
         Flag = "AimShowFOV",
         Value = CFG.ShowFOV,
         Callback = function(s) CFG.ShowFOV = s end,
     })
     CombatTab:Toggle({
         Title = "FOV Rainbow",
-        Desc = "วง FOV ไล่สีรุ้งทุกสีในวงเดียว วิ่งวนเหมือนไฟ RGB (ปิด = สีขาว)",
         Flag = "AimFovRainbow",
         Value = CFG.FovRainbow,
         Callback = function(s) CFG.FovRainbow = s end,
     })
+    CombatTab:Slider({
+        Title = "FOV Size :",
+        Flag = "AimFOVSize",
+        Value = { Min = 100, Max = 2000, Default = CFG.FOV },
+        Callback = function(v) CFG.FOV = v end,
+    })
+
+CombatTab:Divider()
+CombatTab:Section({ Title = "Aim Silent :" })
+CombatTab:Space()
+
     CombatTab:Toggle({
-        Title = "Hit Damage GUI",
-        Desc = "แสดงดาเมจและคอมโบตอนยิงโดน ส้ม = เบา, แดง = แรง ขึ้นตำแหน่งสุ่มเฉพาะด้านบนจอ",
-        Flag = "AimHitGui",
-        Value = CFG.HitGui,
-        Callback = function(s) CFG.HitGui = s end,
+        Title = "Aim Silent",
+        Flag = "AimOn",
+        Value = CFG.On,
+        Callback = function(s) CFG.On = s end,
     })
     CombatTab:Toggle({
-        Title = "Prediction (Lead)",
-        Desc = "คาดเดาทิศทางเป้าที่กำลังวิ่ง ปรับตามปิงของเราอัตโนมัติ ยิ่งหน่วงยิ่งนำหน้ามาก (ปิด = เล็งตำแหน่งจริงตรง ๆ)",
+        Title = "Attack Anti lock",
         Flag = "AimLead",
         Value = CFG.Lead,
         Callback = function(s) CFG.Lead = s end,
     })
     CombatTab:Toggle({
         Title = "Hide Lines",
-        Desc = "ซ่อนเส้นสีรุ้งที่ลากจากจุดศูนย์กลางวง FOV ไปหาเป้า",
         Flag = "AimHideLines",
         Value = CFG.HideLines,
         Callback = function(s) CFG.HideLines = s end,
     })
+    CombatTab:Toggle({
+        Title = "Ui Hit Damage",
+        Flag = "AimHitGui",
+        Value = CFG.HitGui,
+        Callback = function(s) CFG.HitGui = s end,
+    })
+
+
+CombatTab:Divider()
+CombatTab:Space()
     CombatTab:Dropdown({
         Title = "FOV Mode",
-        Desc = "วง FOV อยู่ที่ไหน: ตามเมาส์ = วงและการเลือกเป้าขยับตามเมาส์ | กลางจอ = ตรึงไว้กลางจอ",
-        Values = { "ตามเมาส์", "กลางจอ" },
+        Values = { "Mouse", "Center" },
         Multi = false,
         AllowNone = false,
         Flag = "AimFOVMode",
-        Value = "ตามเมาส์",
+        Value = "Center",
         Callback = function(v)
             local name = v
             if type(v) == "table" then name = v.Title or v.Name or v[1] end
-            CFG.FOVMode = (name == "กลางจอ") and "Center" or "Mouse"
+            CFG.FOVMode = (name == "Center") and "Center" or "Mouse"
         end,
     })
-CombatTab:Divider()
-CombatTab:Space()
     CombatTab:Slider({
         Title = "Lock Range",
-        Desc = "ระยะไกลสุดที่จะล็อกเป้า (studs)",
         Flag = "AimLockRange",
         Value = { Min = 100, Max = 1500, Default = CFG.LockRange },
         Callback = function(v) CFG.LockRange = v end,
     })
     CombatTab:Slider({
         Title = "Hit Position",
-        Desc = "ตำแหน่งที่ล็อก: 100 = หัว, 80 ≈ คอ, 50 = ตัว",
         Flag = "AimHitPercent",
         Value = { Min = 50, Max = 100, Default = CFG.HitPercent },
         Callback = function(v) CFG.HitPercent = v end,
     })
     CombatTab:Toggle({
         Title = "Lock Through Walls",
-        Desc = "ล็อกเป้าได้แม้มีกำแพงบัง (ปิด = ไม่ล็อกเป้าที่อยู่หลังกำแพง)",
         Flag = "AimWallCheck",
         Value = not CFG.WallCheck,
         Callback = function(s) CFG.WallCheck = not s end,
     })
-    CombatTab:Slider({
-        Title = "FOV Size",
-        Desc = "ขนาดวงกลม FOV (ใหญ่ = ล็อกกว้างขึ้น)",
-        Flag = "AimFOVSize",
-        Value = { Min = 100, Max = 2000, Default = CFG.FOV },
-        Callback = function(v) CFG.FOV = v end,
-    })
+
     CombatTab:Slider({
         Title = "Skip Low Health",
-        Desc = "เป้าที่เลือดต่ำกว่าค่านี้จะไม่ถูกล็อก",
         Flag = "AimMinHealthSkip",
         Value = { Min = 0, Max = 30, Default = CFG.MinHealthSkip },
         Callback = function(v) CFG.MinHealthSkip = v end,
@@ -897,12 +890,9 @@ CombatTab:Space()
         end
         return names
     end
-CombatTab:Divider()
-CombatTab:Space()
     local excludeDropdown
     excludeDropdown = CombatTab:Dropdown({
         Title = "Exclude Players",
-        Desc = "เลือกผู้เล่นที่จะไม่ล็อก (ชื่อและไฮไลท์ใน ESP จะเป็นสีเขียว) กดซ้ำเพื่อเอาออกได้จนว่าง",
         Values = playerNames(),
         Multi = true,
         AllowNone = true,
@@ -940,16 +930,16 @@ CombatTab:Space()
     end)
 end)()
 
--- GUN MOD 1/3 | No Recoil / No Spread / Fire Rate (มีสวิตช์เปิดปิด) / Reset / Weapon Info
--- ใช้ applyTab ตัวเดิม | วางแทนบล็อก "PART 1/2: แต่งปืน" เดิม แล้ววางส่วน 2/3 กับ 3/3 ต่อท้ายตามลำดับ
--- แก้ให้ไม่ต้องกดเปิดปิดซ้ำ: สวิตช์เป็นตัวกำหนดสถานะ ลูปบังคับใช้ซ้ำทุก 0.25 วินาที (ปืนใหม่/เกิดใหม่/เซิร์ฟเวอร์รีเซ็ตค่า ก็ติดเอง)
+CombatTab:Divider()
+CombatTab:Space()
+
 local okGM, errGM = pcall(function()
     local Players = game:GetService("Players")
     local RunService = game:GetService("RunService")
     local RS = game:GetService("ReplicatedStorage")
     local LocalPlayer = Players.LocalPlayer
     local UI = WindUI
-    local tab = applyTab
+    local tab = CombatTab
 
     local env = (typeof(getgenv) == "function" and getgenv()) or _G
     if env.GunModStop then pcall(env.GunModStop) end
@@ -1169,7 +1159,6 @@ local okGM, errGM = pcall(function()
         toggles[key] = build(title, function()
             return tab:Toggle({
                 Title = title,
-                Desc = desc,
                 Flag = flag,
                 Value = false,
                 Callback = function(on)
@@ -1180,14 +1169,13 @@ local okGM, errGM = pcall(function()
         end)
     end
 
-    addToggle("NoRecoil", "No Recoil", "ยิงแล้วกล้องกับปืนไม่ดีด", "WM_NoRecoil")
-    addToggle("NoSpread", "No Spread", "กระสุนไม่กระจาย ยิงตรงเป๊ะ", "WM_NoSpread")
-    addToggle("FireRate", "Fire Rate", "เปิดใช้ความรัวตามสไลด์ด้านล่าง (ปิด = ใช้ความรัวเดิมของปืน)", "WM_FireRate")
+    addToggle("NoRecoil", "No Recoil", "WM_NoRecoil")
+    addToggle("NoSpread", "No Spread", "WM_NoSpread")
+    addToggle("FireRate", "Fire Rate", "WM_FireRate")
 
     build("สไลด์ Fire Rate", function()
         return tab:Slider({
-            Title = "Fire Rate (นัด/นาที)",
-            Desc = "ค่าที่ใช้เมื่อเปิดสวิตช์ Fire Rate | เซิร์ฟเวอร์อาจจำกัดความรัวเอง ยิงถี่เกินอาจไม่นับ",
+            Title = "Fire Rate",
             Flag = "WM_FireRateValue",
             Step = 50,
             Value = { Min = 100, Max = 3000, Default = S.Rate },
@@ -1209,7 +1197,7 @@ local okHF, errHF = pcall(function()
     local RunService = game:GetService("RunService")
     local RS = game:GetService("ReplicatedStorage")
     local LP = Players.LocalPlayer
-    local UITab = applyTab
+    local UITab = CombatTab
 
     local ON = (UITab == nil)
     local SYNC_SERVER = true -- ส่งสถานะ aim ให้เซิร์ฟเวอร์เหมือนตอนเล็งจริง (ภายใน ไม่มีสวิตช์)
@@ -1506,8 +1494,7 @@ local okHF, errHF = pcall(function()
         UITab:Divider()
         UITab:Space()
         UITab:Toggle({
-            Title = "ยิงแบบไม่เข้าสโคป",
-            Desc = "ยิงได้เลยโดยไม่ต้องเข้าสโคป ไม่ซูม ไม่ขึ้นเป้า ถือปืนแล้วกดยิงออกทันที",
+            Title = "No scope",
             Flag = "WM_HipFire",
             Value = ON,
             Callback = function(s) setOn(s) end,
@@ -1526,7 +1513,7 @@ local okAR, errAR = pcall(function()
     local RunService = game:GetService("RunService")
     local RS = game:GetService("ReplicatedStorage")
     local LP = Players.LocalPlayer
-    local UITab = applyTab
+    local UITab = CombatTab
 
     local ON = (UITab == nil)
     local COOLDOWN = 1.0 -- วินาที ระหว่างการส่งรีโหลดแต่ละครั้ง กันยิงคำสั่งซ้ำรัว ๆ
@@ -1583,7 +1570,6 @@ local okAR, errAR = pcall(function()
     if UITab then
         UITab:Toggle({
             Title = "Auto Reload",
-            Desc = "กระสุนหมดแล้วรีโหลดให้เองทันที ไม่ต้องกดปุ่มหรือยิงซ้ำ",
             Flag = "WM_AutoReload",
             Value = ON,
             Callback = function(s) ON = s and true or false end,
