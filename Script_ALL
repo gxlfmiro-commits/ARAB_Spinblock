@@ -2307,7 +2307,7 @@ do
     local UITab = EspTab
     local SHRINK = 1.5
     local CFG = {
-        On = (UITab == nil), Name = true, Health = true, Distance = true, Highlight = true, Items = true,
+        On = (UITab == nil), Name = true, Health = true, Distance = true, Skeleton = true, Items = true,
         MaxDist = 2000,
         NameSize = 7,
         DistSize = 6,
@@ -2320,14 +2320,10 @@ do
         CardW = 14,
         CardH = 14,
         CardGap = 3,
-        HiExclFillTr = 0.55,
-        HiFillTr = 0.75,
-        HiLockFillTr = 0.45,
-        Profile = true,        -- รูปโปรไฟล์เหนือชื่อ
-        SafeColor = true,      -- ชื่อ/ขอบโปรไฟล์เป็นสีฟ้าเมื่ออยู่ในโซนปลอดภัย
+        Profile = true,   -- รูปโปรไฟล์เหนือชื่อ
         AvatarSize = 22,
-        ChamsTr = 0.8,         -- ชั้นเรืองแสงสำรอง (ไม่หายตอนไฮไลท์ถูกเกมแย่งไป)
-        ChamsTrSafe = 0.5,
+        SkelThick = 2,    -- ความหนาเส้นกระดูก (พิกเซล)
+        SkelDist = 800,   -- วาดโครงกระดูกเฉพาะคนที่อยู่ใกล้กว่านี้ (ลดภาระเครื่อง)
     }
     local env = (typeof(getgenv) == "function" and getgenv()) or _G
     env.EspGen = (env.EspGen or 0) + 1
@@ -2343,33 +2339,15 @@ do
     gui.DisplayOrder = 900
     gui.Parent = (okU and ui) or CoreGui
     env.EspGui = gui
-    local hiFolder = Instance.new("Folder")
-    hiFolder.Name = "EspHighlights"
-    hiFolder.Parent = (okU and ui) or CoreGui
-    -- ไฮไลท์ของเกม: ในเซฟโซนเกมจะใส่ไฮไลท์ของมันเอง ซึ่งแย่งการแสดงผลจากของเรา
-    -- ใช้เป็นสัญญาณว่าคนนั้นอยู่ในโซนปลอดภัยด้วย
-    if env.EspHiConn then pcall(function() env.EspHiConn:Disconnect() end) end
-    local gameHi = {}
-    local function trackHi(d)
-        if d:IsA("Highlight") and not d:IsDescendantOf(hiFolder) then
-            gameHi[d] = true
-            d.Destroying:Connect(function() gameHi[d] = nil end)
-        end
+    for _, r in ipairs({ (okU and ui) or CoreGui, CoreGui }) do
+        local old = r and r:FindFirstChild("EspHighlights") -- ไฮไลท์ของรุ่นเก่าที่ค้างอยู่
+        if old then pcall(function() old:Destroy() end) end
     end
-    env.EspHiConn = game.DescendantAdded:Connect(trackHi)
-    task.spawn(function()
-        local n = 0
-        for _, d in ipairs(game:GetDescendants()) do
-            pcall(trackHi, d)
-            n += 1
-            if n % 4000 == 0 then task.wait() end
-        end
-    end)
     local WHITE = Color3.new(1, 1, 1)
     local LOCK_RED = Color3.fromRGB(255, 120, 130)
     local NAME_RED = Color3.fromRGB(255, 45, 45)
     local EXCL_GREEN = Color3.fromRGB(80, 255, 120)
-    local SAFE_BLUE = Color3.fromRGB(80, 170, 255)
+    local SKEL_RED = Color3.fromRGB(255, 50, 50)
     local AVATAR_RED = Color3.fromRGB(255, 50, 50)
     local RARITY_COLORS = {
         Common    = Color3.fromRGB(150, 150, 150),
@@ -2482,34 +2460,6 @@ do
         end
         return out
     end
-    local SAFE_WORDS = { "safe", "zone", "protect", "invinc", "immun", "god" }
-    local function truthy(v)
-        return v == true or (type(v) == "number" and v ~= 0) or (type(v) == "string" and v ~= "" and v:lower() ~= "false")
-    end
-    local function attrReason(inst)
-        if not inst then return nil end
-        for k, v in pairs(inst:GetAttributes()) do
-            if truthy(v) then
-                local lk = k:lower()
-                for _, w in ipairs(SAFE_WORDS) do
-                    if lk:find(w, 1, true) then return inst.Name .. "." .. k end
-                end
-            end
-        end
-        return nil
-    end
-    local function protectedReason(char, hum, p)
-        if char:FindFirstChildOfClass("ForceField") then return "ForceField" end
-        local r = attrReason(char) or attrReason(hum) or attrReason(p)
-        if r then return "attr " .. r end
-        for hi in pairs(gameHi) do
-            if hi.Enabled then
-                local ad = hi.Adornee or hi.Parent
-                if ad and (ad == char or ad:IsDescendantOf(char)) then return "game Highlight" end
-            end
-        end
-        return nil
-    end
     local objs = {}
     local function label(size)
         local t = Instance.new("TextLabel")
@@ -2560,17 +2510,23 @@ do
         return { card = card, img = img, stroke = stroke, lastImg = nil }
     end
     local function newObj(p)
-        local hi = Instance.new("Highlight")
-        hi.FillColor, hi.OutlineColor = WHITE, WHITE
-        hi.FillTransparency, hi.OutlineTransparency = CFG.HiFillTr, 0.3
-        hi.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-        hi.Parent = hiFolder
         local o = {
             name = label(CFG.NameSize), dist = label(CFG.DistSize), hpText = label(CFG.HpTextSize),
             hpBack = frame(Color3.fromRGB(235, 235, 240)),
             hpFill = frame(Color3.fromRGB(190, 255, 205)),
-            hi = hi, items = {}, chams = {},
+            items = {}, bones = {},
         }
+        for i = 1, 18 do
+            local f = Instance.new("Frame")
+            f.AnchorPoint = Vector2.new(0.5, 0.5)
+            f.BorderSizePixel = 0
+            f.BackgroundColor3 = WHITE
+            f.BackgroundTransparency = 0.1
+            f.Active = false
+            f.Visible = false
+            f.Parent = gui
+            o.bones[i] = f
+        end
         local av = Instance.new("ImageLabel")
         av.AnchorPoint = Vector2.new(0.5, 0.5)
         av.Size = UDim2.fromOffset(CFG.AvatarSize, CFG.AvatarSize)
@@ -2598,35 +2554,97 @@ do
     end
 
 -- ESP 2/2 | วางต่อท้ายส่วน 1/2 ทันที (ห้ามมีโค้ดคั่นกลาง)
-    local function clearChams(o)
-        for _, a in ipairs(o.chams) do pcall(function() a:Destroy() end) end
-        table.clear(o.chams)
-        o.chamsChar = nil
+    local function partOf(char, n)
+        local x = char:FindFirstChild(n)
+        return (x and x:IsA("BasePart")) and x or nil
     end
-    local function buildChams(o, char)
-        clearChams(o)
-        o.chamsChar, o.chamsN, o.chamsAt = char, #char:GetChildren(), os.clock()
-        for _, part in ipairs(char:GetChildren()) do
-            if part:IsA("BasePart") and part.Name ~= "HumanoidRootPart" then
-                local a = Instance.new("BoxHandleAdornment")
-                a.Adornee = part
-                a.Size = part.Size
-                a.AlwaysOnTop = true
-                a.ZIndex = 5
-                a.Transparency = CFG.ChamsTr
-                a.Color3 = WHITE
-                a.Parent = hiFolder
-                o.chams[#o.chams + 1] = a
+    local function joint(p, name) -- จุดข้อต่อ (ไม่มี attachment ใช้กลางชิ้นส่วนแทน)
+        if not p then return nil end
+        local a = p:FindFirstChild(name)
+        return (a and a:IsA("Attachment")) and a.WorldPosition or p.Position
+    end
+    local function boneList(char)
+        local B = {}
+        local function add(a, b)
+            if a and b then B[#B + 1] = a B[#B + 1] = b end
+        end
+        local head = partOf(char, "Head")
+        local ut = partOf(char, "UpperTorso")
+        if ut then -- R15
+            local lt = partOf(char, "LowerTorso")
+            local neck, waist = joint(ut, "NeckRigAttachment"), joint(ut, "WaistRigAttachment")
+            add(head and head.Position, neck)
+            add(neck, waist)
+            for _, s in ipairs({ "Left", "Right" }) do
+                local sh = joint(ut, s .. "ShoulderRigAttachment")
+                local el = joint(partOf(char, s .. "UpperArm"), s .. "ElbowRigAttachment")
+                local wr = joint(partOf(char, s .. "LowerArm"), s .. "WristRigAttachment")
+                local hand = partOf(char, s .. "Hand")
+                add(neck, sh) add(sh, el) add(el, wr) add(wr, hand and hand.Position)
+                local hip = joint(lt, s .. "HipRigAttachment")
+                local kn = joint(partOf(char, s .. "UpperLeg"), s .. "KneeRigAttachment")
+                local an = joint(partOf(char, s .. "LowerLeg"), s .. "AnkleRigAttachment")
+                local foot = partOf(char, s .. "Foot")
+                add(waist, hip) add(hip, kn) add(kn, an) add(an, foot and foot.Position)
+            end
+        else -- R6
+            local torso = partOf(char, "Torso")
+            if torso then
+                local up, h = torso.CFrame.UpVector, torso.Size.Y / 2
+                local neck, pelvis = torso.Position + up * h, torso.Position - up * h
+                add(head and head.Position, neck)
+                add(neck, pelvis)
+                for _, s in ipairs({ "Left", "Right" }) do
+                    local arm, leg = partOf(char, s .. " Arm"), partOf(char, s .. " Leg")
+                    if arm then
+                        local u, ah = arm.CFrame.UpVector, arm.Size.Y / 2
+                        add(neck, arm.Position + u * ah) add(arm.Position + u * ah, arm.Position - u * ah)
+                    end
+                    if leg then
+                        local u, lh = leg.CFrame.UpVector, leg.Size.Y / 2
+                        add(pelvis, leg.Position + u * lh) add(leg.Position + u * lh, leg.Position - u * lh)
+                    end
+                end
             end
         end
-        o.chamsKey = nil
+        return B
+    end
+    local function hideBones(o)
+        if o.bonesOn then
+            o.bonesOn = false
+            for _, f in ipairs(o.bones) do f.Visible = false end
+        end
+    end
+    local function drawSkeleton(o, char, cam, color)
+        local pts = boneList(char)
+        if o.boneColor ~= color then
+            o.boneColor = color
+            for _, f in ipairs(o.bones) do f.BackgroundColor3 = color end
+        end
+        o.bonesOn = true
+        local thick = CFG.SkelThick
+        for i = 1, #o.bones do
+            local f = o.bones[i]
+            local a, b = pts[i * 2 - 1], pts[i * 2]
+            local drawn = false
+            if a and b then
+                local pa, pb = cam:WorldToViewportPoint(a), cam:WorldToViewportPoint(b)
+                if pa.Z > 0 and pb.Z > 0 then
+                    local dx, dy = pb.X - pa.X, pb.Y - pa.Y
+                    f.Size = UDim2.fromOffset(math.sqrt(dx * dx + dy * dy) + 1, thick)
+                    f.Position = UDim2.fromOffset((pa.X + pb.X) / 2, (pa.Y + pb.Y) / 2)
+                    f.Rotation = math.deg(math.atan2(dy, dx))
+                    drawn = true
+                end
+            end
+            f.Visible = drawn
+        end
     end
     local function hide(o)
         o.name.Visible, o.dist.Visible, o.hpText.Visible = false, false, false
         o.hpBack.Visible, o.hpFill.Visible = false, false
-        o.hi.Enabled = false
+        hideBones(o)
         o.av.Visible = false
-        if #o.chams > 0 then clearChams(o) end
         o.shown = nil
         for _, it in ipairs(o.items) do it.card.Visible = false end
     end
@@ -2634,8 +2652,7 @@ do
         local o = objs[p]
         if not o then return end
         for _, k in ipairs({ "name", "dist", "hpText", "hpBack", "hpFill", "av" }) do pcall(function() o[k]:Destroy() end) end
-        pcall(function() o.hi:Destroy() end)
-        pcall(clearChams, o)
+        for _, f in ipairs(o.bones) do pcall(function() f:Destroy() end) end
         for _, it in ipairs(o.items) do
             pcall(function() it.card:Destroy() end)
         end
@@ -2703,57 +2720,24 @@ do
                             o.hpFill.BackgroundColor3 = Color3.fromHSV(ratio * 0.33, 0.5, 1)
                             y = y - CFG.BarH - 2
                         end
-                        local now = os.clock()
-                        if now - (o.protAt or 0) > 0.25 then
-                            o.protAt = now
-                            local why = protectedReason(char, hum, p)
-                            if why ~= o.protWhy then
-                                o.protWhy = why
-                                if why then print("[ESP] " .. p.Name .. " อยู่ในโซนปลอดภัย (" .. why .. ")") end
-                            end
-                        end
-                        local isSafe = CFG.SafeColor and o.protWhy ~= nil
                         o.name.Visible = CFG.Name
                         if CFG.Name then
                             o.name.Text = p.DisplayName
-                            o.name.TextColor3 = isLocked and NAME_RED or (isSafe and SAFE_BLUE or (isExcluded and EXCL_GREEN or WHITE))
+                            o.name.TextColor3 = isLocked and NAME_RED or (isExcluded and EXCL_GREEN or WHITE)
                             o.name.Position = UDim2.fromOffset(cx, y - 4)
                         end
                         if CFG.Profile then
                             local ay = (CFG.Name and (y - 10) or (y - 1)) - CFG.AvatarSize / 2
                             o.av.Position = UDim2.fromOffset(cx, ay)
-                            o.avStroke.Color = isLocked and AVATAR_RED or (isSafe and SAFE_BLUE or WHITE)
+                            o.avStroke.Color = isLocked and AVATAR_RED or WHITE
                             o.av.Visible = true
                         else
                             o.av.Visible = false
                         end
-                        o.hi.Adornee = char
-                        o.hi.Enabled = CFG.Highlight
-                        if lockedChar == char then
-                            o.hi.FillColor, o.hi.OutlineColor = LOCK_RED, LOCK_RED
-                            o.hi.FillTransparency = CFG.HiLockFillTr
-                        elseif isExcluded then
-                            o.hi.FillColor, o.hi.OutlineColor = EXCL_GREEN, EXCL_GREEN
-                            o.hi.FillTransparency = CFG.HiExclFillTr
+                        if CFG.Skeleton and dist <= CFG.SkelDist then
+                            drawSkeleton(o, char, cam, isLocked and SKEL_RED or (isExcluded and EXCL_GREEN or WHITE))
                         else
-                            o.hi.FillColor, o.hi.OutlineColor = WHITE, WHITE
-                            o.hi.FillTransparency = CFG.HiFillTr
-                        end
-                        -- ชั้นสำรอง: แสดงตลอดแม้ไฮไลท์ของเราถูกเกมแย่งตอนอยู่ในโซนปลอดภัย
-                        if CFG.Highlight then
-                            if o.chamsChar ~= char or (now - (o.chamsAt or 0) > 1 and #char:GetChildren() ~= o.chamsN) then
-                                buildChams(o, char)
-                            end
-                            local col = isLocked and LOCK_RED or (isExcluded and EXCL_GREEN or WHITE)
-                            local tr = isLocked and 0.65 or CFG.ChamsTr
-                            if o.protWhy then tr = math.min(tr, CFG.ChamsTrSafe) end
-                            local key = tostring(col) .. tr
-                            if o.chamsKey ~= key then
-                                o.chamsKey = key
-                                for _, a in ipairs(o.chams) do a.Color3, a.Transparency = col, tr end
-                            end
-                        elseif #o.chams > 0 then
-                            clearChams(o)
+                            hideBones(o)
                         end
                         if CFG.Items then
                             local ok, items = pcall(getItems, char, p)
@@ -2800,9 +2784,7 @@ do
         CFG.On = false
         pcall(function() env.EspConn:Disconnect() end)
         pcall(function() env.EspRemoving:Disconnect() end)
-        pcall(function() env.EspHiConn:Disconnect() end)
         pcall(function() gui:Destroy() end)
-        pcall(function() hiFolder:Destroy() end)
         env.EspStop = nil
     end
     _G.EspConfig = CFG
@@ -2839,25 +2821,18 @@ EspTab:Space()
             Callback = function(s) CFG.Distance = s end,
         })
         EspTab:Toggle({
-            Title = "ESP Highlight",
-            Desc = "เรืองแสงรอบตัวผู้เล่น สีขาวโปร่งใส (แดงอ่อนเมื่อถูกล็อกเป้า เขียวเมื่ออยู่ในรายชื่อที่ไม่ล็อก) มีชั้นสำรองไม่หายแม้ผู้เล่นอยู่ในโซนปลอดภัย",
-            Flag = "EspHighlight",
-            Value = CFG.Highlight,
-            Callback = function(s) CFG.Highlight = s end,
+            Title = "ESP Skeleton",
+            Desc = "โครงกระดูกเป็นเส้นต่อกันทุกส่วนของตัว มองทะลุกำแพง สีขาว (แดงเมื่อถูกล็อกเป้า เขียวเมื่ออยู่ในรายชื่อที่ไม่ล็อก)",
+            Flag = "EspSkeleton",
+            Value = CFG.Skeleton,
+            Callback = function(s) CFG.Skeleton = s end,
         })
         EspTab:Toggle({
             Title = "ESP Profile",
-            Desc = "รูปโปรไฟล์ผู้เล่นเหนือชื่อ ขอบขาว (แดงเมื่อถูกล็อก ฟ้าเมื่ออยู่ในโซนปลอดภัย)",
+            Desc = "รูปโปรไฟล์ผู้เล่นเหนือชื่อ ขอบขาว (แดงเมื่อถูกล็อกเป้า)",
             Flag = "EspProfile",
             Value = CFG.Profile,
             Callback = function(s) CFG.Profile = s end,
-        })
-        EspTab:Toggle({
-            Title = "ESP Safe Zone (ฟ้า)",
-            Desc = "ชื่อเป็นสีฟ้าเมื่อผู้เล่นอยู่ในโซนที่ยิงหรือทำอะไรไม่ได้ (ตรวจจาก ForceField / แอตทริบิวต์ / ไฮไลท์ของเกม) ดูเหตุผลที่ตรวจเจอในคอนโซล",
-            Flag = "EspSafeZone",
-            Value = CFG.SafeColor,
-            Callback = function(s) CFG.SafeColor = s end,
         })
         EspTab:Toggle({
             Title = "ESP Items",
@@ -3821,27 +3796,13 @@ if not okFC then warn("[FreeCar] " .. tostring(errFC)) end
 if not okFC then warn("[FreeCar] " .. tostring(errFC)) end
 if not okFC then warn("[FreeCar] " .. tostring(errFC)) end 
 
--- AUTO DUMPSTER 1/2 | วางหลังสร้าง farmingTab แล้ว (ที่เดิมคือก่อนส่วน Config Manager) แล้ววางส่วน 2/2 ต่อทันที
 ;(function()
 local want = false
 local api = {}
-local toggleEl
-local tab = farmingTab
-
-if farmingTab then
-    toggleEl = farmingTab:Toggle({
-        Title = "Auto Dumpster (ค้นถังขยะวนไปเรื่อยๆ)",
-        Flag = "AutoDumpster",
-        Value = false,
-        Callback = function(s)
-            want = s
-            if api.set then api.set(s) end
-        end,
-    })
-else
-    warn("[Dumpster] ไม่เจอตัวแปร farmingTab (ต้องวางต่อท้ายหลังสร้างแท็บแล้ว)")
+_G.AutoDumpsterToggle = function(s)
+    want = s and true or false
+    if api.set then api.set(want) end
 end
-
 task.spawn(function()
     local ok, err = pcall(function()
 local Players = game:GetService("Players")
@@ -3849,7 +3810,6 @@ local RS = game:GetService("ReplicatedStorage")
 local StarterGui = game:GetService("StarterGui")
 local RunService = game:GetService("RunService")
 local lp = Players.LocalPlayer
-
 local CFG = {
     FOLDER_PATH = { "Map" },
     NAMES = { Dumpster = true, Bin = true },
@@ -3858,7 +3818,6 @@ local CFG = {
     WARP = true,
     NEAR = 10,
     DELAY = 0,
-
     SEAT_TRIES = 3,
     ANIM_WAIT = 1.0,
     SIT_COOLDOWN = 0.12,
@@ -3867,23 +3826,22 @@ local CFG = {
     SEAT_RESCAN = 30,
     REOPEN_AFTER = 900,
 }
-
 local function notify(t, d)
     print("[Dumpster] " .. tostring(t))
     pcall(function()
         StarterGui:SetCore("SendNotification", { Title = "Auto Dumpster", Text = tostring(t):sub(1, 150), Duration = d or 2 })
     end)
 end
-
 local XX = RS:WaitForChild("XXSpin", 10)
-local LHE = XX and XX:FindFirstChild("LimitedHuntEvent")
-local netMod = XX and XX:FindFirstChild("XXNet")
+local LHE = XX and (XX:FindFirstChild("LimitedHuntEvent") or XX:WaitForChild("LimitedHuntEvent", 5))
+local netMod = XX and (XX:FindFirstChild("XXNet") or XX:WaitForChild("XXNet", 5))
 if not (LHE and netMod) then
-    notify("ไม่เจอ LimitedHuntEvent (อีเวนต์อาจจบแล้ว)", 5)
+    local why = "ไม่เจอ XXSpin.LimitedHuntEvent (อีเวนต์อาจจบแล้วหรือเกมเปลี่ยนชื่อ) ฟังก์ชันนี้เลยใช้ไม่ได้"
+    notify(why, 6)
+    api.set = function(on) if on then notify(why, 6) end end
     return
 end
 local XXNet = require(netMod)
-
 local running = false
 local results = {}
 local stats = { searched = 0, empty = 0, other = 0 }
@@ -3891,12 +3849,10 @@ local lastStatus = ""
 local function setStatus(t)
     if t ~= lastStatus then lastStatus = t print("[Dumpster] " .. t) end
 end
-
 local function fmt(v)
     if typeof(v) == "Instance" then return v:GetFullName() end
     return tostring(v)
 end
-
 LHE.OnClientEvent:Connect(function(kind, inst, ...)
     local extra = { ... }
     local parts = {}
@@ -3906,7 +3862,6 @@ LHE.OnClientEvent:Connect(function(kind, inst, ...)
         results[inst] = { kind = kind, msg = extra[1], t = os.clock() }
     end
 end)
-
 local function getFolder()
     local f = workspace
     for _, n in ipairs(CFG.FOLDER_PATH) do
@@ -3914,14 +3869,11 @@ local function getFolder()
     end
     return f
 end
-
 local function pivotPos(m)
     local ok, cf = pcall(function() return m:GetPivot() end)
     return ok and cf.Position or nil
 end
-
 local binCache, binScanAt = {}, 0
-
 local function scanBins()
     local list, n = {}, 0
     local folder = getFolder() or workspace
@@ -3937,7 +3889,6 @@ local function scanBins()
     end
     binCache, binScanAt = list, os.clock()
 end
-
 local function listDumpsters(hrp)
     if #binCache == 0 or os.clock() - binScanAt > CFG.LIST_REFRESH then scanBins() end
     local out = {}
@@ -3950,9 +3901,7 @@ local function listDumpsters(hrp)
     table.sort(out, function(a, b) return a.dist < b.dist end)
     return out
 end
-
 local opened, skipUntil = {}, {}
-
 local function markOpened(model)
     opened[model] = os.clock()
     if model:FindFirstChild("OpenedMark") then return end
@@ -3966,14 +3915,12 @@ local function markOpened(model)
     hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
     hl.Parent = model
 end
-
 local function unmark(model)
     opened[model] = nil
     for _, d in ipairs(model:GetChildren()) do
         if d.Name == "OpenedMark" then d:Destroy() end
     end
 end
-
 local function isDone(model)
     local t = opened[model]
     if not t then return false end
@@ -3981,7 +3928,6 @@ local function isDone(model)
     unmark(model)
     return false
 end
-
 local function fireSearch(model)
     local t0 = os.clock()
     stats.searched += 1
@@ -3995,14 +3941,12 @@ local function fireSearch(model)
     local r = results[model]
     return (r and r.t >= t0) and r or nil
 end
-
 local moved = {}
 local seatBad = {}
 local colBackup = setmetatable({}, { __mode = "k" })
 local seatCache, seatScanAt = {}, 0
 local lockedSeat = nil
 local BAD_WORDS = { "submarine", "boat", "ship", "yacht", "vehicle", "helicopter", "heli", "plane", "jet", "ferry", "train", "tank", "kayak", "jetski", "cart" }
-
 local function isVehicleSeat(seat)
     local p = seat
     while p and p ~= workspace do
@@ -4014,7 +3958,6 @@ local function isVehicleSeat(seat)
     end
     return false
 end
-
 local function seatGhost(seat)
     if colBackup[seat] == nil then colBackup[seat] = seat.CanCollide end
     seat.CanCollide = false
@@ -4035,7 +3978,6 @@ local function calm(seat, hrp, n)
         RunService.Heartbeat:Wait()
     end
 end
-
 local function usable(seat)
     if not (seat.Parent and seat:IsA("Seat")) or seat.Occupant or seat.Disabled then return false end
     local veh = workspace:FindFirstChild("Vehicles")
@@ -4046,7 +3988,6 @@ local function usable(seat)
     end
     return true
 end
-
 local function scanSeats()
     local list, n = {}, 0
     for _, d in ipairs(workspace:GetDescendants()) do
@@ -4056,7 +3997,6 @@ local function scanSeats()
     end
     seatCache, seatScanAt = list, os.clock()
 end
-
 local function seatCandidates(hrp)
     if #seatCache == 0 or os.clock() - seatScanAt > CFG.SEAT_RESCAN then scanSeats() end
     local function build()
@@ -4084,9 +4024,6 @@ local function seatCandidates(hrp)
     end)
     return list
 end
-
--- AUTO DUMPSTER 2/2 | วางต่อท้ายส่วน 1/2 ทันที (ห้ามมีโค้ดคั่นกลาง)
-
 local function sitAnimId(ch)
     local a = ch and ch:FindFirstChild("Animate")
     local s0 = a and a:FindFirstChild("sit")
@@ -4107,7 +4044,6 @@ end
 local function isSeated(hum, hrp, seat)
     return hum.SeatPart == seat and hum.Sit and (hrp.Position - seat.Position).Magnitude < 8
 end
-
 local function pullSeat(seat, hrp)
     seatGhost(seat)
     local want = hrp.CFrame * CFrame.new(0, -2.5, 0)
@@ -4121,7 +4057,6 @@ local function pullSeat(seat, hrp)
     end
     return (seat.Position - hrp.Position).Magnitude < 6
 end
-
 local function sitOn(seat, hum, hrp)
     for _ = 1, 2 do
         if hum.Health <= 0 then return false end
@@ -4140,7 +4075,6 @@ local function sitOn(seat, hum, hrp)
     end
     return false
 end
-
 local function warpSeat(seat, toCF, hum)
     local t0 = os.clock()
     repeat
@@ -4152,7 +4086,6 @@ local function warpSeat(seat, toCF, hum)
     until os.clock() - t0 >= CFG.WARP_HOLD
     return true
 end
-
 local function dropSeat(seat)
     if moved[seat] and seat.Parent then seat.CFrame = moved[seat] end
     seatUnghost(seat)
@@ -4160,7 +4093,6 @@ local function dropSeat(seat)
     seatBad[seat] = os.clock() + 90
     if seat == lockedSeat then lockedSeat = nil end
 end
-
 local function restoreSeats()
     local hum = lp.Character and lp.Character:FindFirstChildOfClass("Humanoid")
     if hum and hum.SeatPart and moved[hum.SeatPart] then hum.Sit = false task.wait(0.2) end
@@ -4170,7 +4102,6 @@ local function restoreSeats()
         moved[seat] = nil
     end
 end
-
 local function landingNear(pos, from)
     local dir = Vector3.new(from.X - pos.X, 0, from.Z - pos.Z)
     dir = dir.Magnitude > 0.1 and dir.Unit or Vector3.new(0, 0, 1)
@@ -4182,7 +4113,6 @@ local function landingNear(pos, from)
     local y = hit and (hit.Position.Y + 3) or (pos.Y + 2)
     return Vector3.new(flat.X, y, flat.Z)
 end
-
 local function seatWarpTo(pos)
     local ch = lp.Character
     local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
@@ -4235,9 +4165,7 @@ local function seatWarpTo(pos)
     end
     return false
 end
-
 local farWorks = nil
-
 local function handle(item, hum)
     local hrp = hum.Parent and hum.Parent:FindFirstChild("HumanoidRootPart")
     local r
@@ -4264,7 +4192,6 @@ local function handle(item, hum)
     notify(("ผลไม่ใช่ empty: %s %s"):format(tostring(r.kind), tostring(r.msg or "")), 4)
     return "other"
 end
-
 local function loop()
     while running do
         local ch = lp.Character
@@ -4296,11 +4223,7 @@ local function loop()
                     for m in pairs(opened) do unmark(m) end
                     running = false
                     notify("เปิดครบทุกถังแล้ว ปิดฟังก์ชันอัตโนมัติ", 4)
-                    if toggleEl then
-                        pcall(function()
-                            if toggleEl.Set then toggleEl:Set(false) elseif toggleEl.SetValue then toggleEl:SetValue(false) end
-                        end)
-                    end
+                    if _G.AutoDumpsterOnStop then pcall(_G.AutoDumpsterOnStop) end
                     return
                 end
                 setStatus(("เปิดครบแล้ว %d/%d ถัง รอรอบใหม่ | ว่าง %d อื่นๆ %d"):format(
@@ -4312,7 +4235,6 @@ local function loop()
         end
     end
 end
-
 local function setRunning(on)
     if on == running then return end
     running = on
@@ -4328,16 +4250,20 @@ local function setRunning(on)
         task.spawn(restoreSeats)
     end
 end
-
 api.set = setRunning
-_G.AutoDumpsterToggle = setRunning
 if want then setRunning(true) end
     end)
     if not ok then warn("[Dumpster] โหลดไม่สำเร็จ: " .. tostring(err)) end
 end)
 end)()
 
-
+local dumpToggle = farmingTab:Toggle({
+    Title = "Auto Dumpster (ค้นถังขยะวนไปเรื่อยๆ)",
+    Flag = "AutoDumpster",
+    Value = false,
+    Callback = function(s) _G.AutoDumpsterToggle(s) end,
+})
+_G.AutoDumpsterOnStop = function() pcall(function() dumpToggle:Set(false) end) end
 -- Server tab (XXSpin) | วางหลังประกาศ MainSection / ConfigTab / Window ของฮับ
 do
     local Players = game:GetService("Players")
