@@ -4556,147 +4556,159 @@ if not okDF then
 end
 
 -- ===================== WindUI : Auto Farm (เลือกงานได้) =====================
--- แทนที่บล็อกเดิมตั้งแต่ FarmTab:Section({ Title = "Auto Farm :" }) จนถึงลูป refresh ท้ายบล็อก
--- (ไม่มี Anti AFK แล้ว เพราะฮับหลักมีอยู่แล้ว) | งานเดิมทำงานเหมือนเดิม ส่งอาหารเพิ่มเข้ามาในรายการเลือกงาน
-local DELIVERY = "ส่งอาหาร (Delivery)"
-local farmOn, switching, syncing = false, false, false
+-- แทนที่บล็อกเดิมตั้งแต่ Section "Auto Farm :" จนถึงลูป refresh ท้ายบล็อก (ใช้ tab: farmingTab)
+-- ไม่มี Anti AFK (ฮับหลักมีอยู่แล้ว) | งานเดิมทำงานเหมือนเดิม ส่งอาหารเพิ่มเข้ามาในรายการเลือกงาน
+do
+local tab = farmingTab or FarmTab
+if not tab then
+    warn("[DEKOI] ไม่เจอ farmingTab ข้ามส่วน UI ฟาร์ม")
+else
+    local DELIVERY = "ส่งอาหาร (Delivery)"
+    local farmOn, switching, syncing = false, false, false
 
-local names = {}
-if type(jobNames) == "table" then
-    for _, n in ipairs(jobNames) do names[#names + 1] = n end
-end
-if DF then names[#names + 1] = DELIVERY end
-local current = (type(selected) == "string" and selected) or names[1]
+    local names = {}
+    if type(jobNames) == "table" then
+        for _, n in ipairs(jobNames) do names[#names + 1] = n end
+    end
+    if DF then names[#names + 1] = DELIVERY end
+    local current = (type(selected) == "string" and selected) or names[1]
 
-local function isDelivery() return DF ~= nil and current == DELIVERY end
-local function legacyOK() return type(startFarm) == "function" and type(stopFarm) == "function" end
--- หยุดงานส่งอาหารแบบเงียบ (ไม่ให้สวิตช์ในเมนูเด้งปิดตาม)
-local function quietDeliveryStop()
-    if not DF then return end
-    switching = true
-    pcall(DF.stop)
-    switching = false
-end
-local function stopAll()
-    quietDeliveryStop()
-    if legacyOK() then pcall(stopFarm) end
-end
-local function startCurrent()
-    if isDelivery() then
-        DF.start()
-    else
+    local function isDelivery() return DF ~= nil and current == DELIVERY end
+    local function legacyOK() return type(startFarm) == "function" and type(stopFarm) == "function" end
+    -- หยุดงานส่งอาหารแบบเงียบ (ไม่ให้สวิตช์ในเมนูเด้งปิดตาม)
+    local function quietDeliveryStop()
+        if not DF then return end
+        switching = true
+        pcall(DF.stop)
+        switching = false
+    end
+    local function stopAll()
         quietDeliveryStop()
-        if legacyOK() then startFarm() end
+        if legacyOK() then pcall(stopFarm) end
     end
-end
-
-if DF then
-    DF.hooks.notify = function(text)
-        print("[DEKOI] " .. tostring(text))
-        pcall(function()
-            WindUI:Notify({ Title = "Delivery Farm", Content = tostring(text):sub(1, 200), Duration = 3 })
-        end)
-    end
-end
-
-FarmTab:Section({ Title = "Auto Farm :" })
-farmingTab:Dropdown({
-    Title = "Job :",
-    Flag = "JobFarmJob",
-    Values = names,
-    Value = current,
-    Callback = function(v)
-        if type(v) == "table" then v = v[1] end
-        if not table.find(names, v) or v == current then return end
-        current = v
-        if type(Jobs) == "table" and Jobs[v] then selected = v end
-        if farmOn then -- สลับงานตอนกำลังฟาร์ม: หยุดงานเดิม แล้วเริ่มงานใหม่
-            stopAll()
-            startCurrent()
+    local function startCurrent()
+        if isDelivery() then
+            DF.start()
+        else
+            quietDeliveryStop()
+            if legacyOK() then startFarm() end
         end
-    end,
-})
-autoToggle = farmingTab:Toggle({
-    Title = "Auto Farm",
-    Flag = "JobFarmOn",
-    Value = false,
-    Callback = function(v)
-        if syncing then return end
-        farmOn = v and true or false
-        if farmOn then startCurrent() else stopAll() end
-    end,
-})
--- งานส่งอาหารเริ่ม/หยุดจากที่อื่น (เช่น _G.DekoiFarm) -> สวิตช์ในเมนูตามให้
-if DF then
-    DF.hooks.running = function(on)
-        if switching then return end
-        farmOn = on and true or false
-        syncing = true
-        pcall(function() autoToggle:Set(on) end)
-        syncing = false
     end
-end
 
-farmingTab:Divider()
-farmingTab:Section({ Title = "Status :" })
-local function fmt(n)
-    local s = tostring(math.floor(n or 0))
-    local neg = s:sub(1, 1) == "-"
-    if neg then s = s:sub(2) end
-    s = s:reverse():gsub("(%d%d%d)", "%1,"):reverse()
-    s = s:gsub("^,", "")
-    return (neg and "-" or "") .. s
-end
-local cache = {}
-local function setBtn(key, btn, title, desc)
-    if cache[key] == title .. "\n" .. desc then return end
-    cache[key] = title .. "\n" .. desc
-    pcall(function() btn:SetTitle(title) end)
-    pcall(function() btn:SetDesc(desc) end)
-end
-local btnIncome, btnBank, btnBoxes
-
-local function refreshDelivery()
-    local s = DF.stats()
-    local bank = (s.bank or 0) > 0 and s.bank or nil
-    setBtn("income", btnIncome,
-        "รายได้: $" .. fmt(s.income),
-        "เงินที่ได้จากส่งออเดอร์ (ไม่นับเงินที่ฝาก) | เงินติดตัว: $" .. fmt(s.cash))
-    setBtn("bank", btnBank,
-        "ATM : " .. (bank and ("$" .. fmt(bank)) or "ยังไม่ทราบ"),
-        "ฝากเข้า ATM รอบนี้: $" .. fmt(s.deposited) .. (bank and "" or " | ยอดจริงจะขึ้นหลังฝากครั้งแรก/เปิดหน้า ATM"))
-    setBtn("boxes", btnBoxes,
-        "สำเร็จ: " .. fmt(s.delivered) .. " ออเดอร์",
-        tostring(s.status) .. " | พลาด: " .. fmt(s.missed) .. " ครั้ง | รอบฝาก: " .. s.round .. "/" .. s.every)
-end
-local function refreshLegacy() -- เหมือนบล็อกเดิมทุกตัวอักษร
-    setBtn("income", btnIncome,
-        "รายได้: $" .. fmt(stats.income),
-        "เงินที่ได้จากงาน/ส่งorder (ไม่นับเงินที่ฝาก) | เงินติดตัว: " .. (S.cash and ("$" .. fmt(S.cash)) or "ยังไม่ทราบ"))
-    setBtn("bank", btnBank,
-        "ATM : " .. (stats.bank and ("$" .. fmt(stats.bank)) or "ยังไม่ทราบ"),
-        "ฝากเข้า ATM รอบนี้: $" .. fmt(stats.deposited) .. (stats.bank and "" or " | ยอดจริงจะขึ้นหลังฝากครั้งแรก/เปิดหน้า ATM"))
-    setBtn("boxes", btnBoxes,
-        "สำเร็จ: " .. fmt(stats.delivered) .. " กล่อง",
-        "ถืออยู่: " .. boxCount() .. "/" .. tostring(capacity() or "?") .. " | พลาด: " .. fmt(stats.missed) .. " กล่อง")
-end
-local function refresh()
-    if isDelivery() then refreshDelivery() else refreshLegacy() end
-end
-btnIncome = farmingTab:Button({ Title = "รายได้: ", Desc = "...", Icon = "banknote", Callback = refresh })
-btnBank = farmingTab:Button({ Title = "ATM :", Desc = "...", Icon = "landmark", Callback = refresh })
-btnBoxes = farmingTab:Button({ Title = "สำเร็จ :", Desc = "...", Icon = "package", Callback = refresh })
-local function stillAlive()
-    if type(JF) == "table" and JF.alive ~= nil then return JF.alive and true or false end
-    return DF ~= nil and DF.alive()
-end
-task.spawn(function()
-    while stillAlive() do
-        pcall(refresh)
-        task.wait(0.5)
+    if DF then
+        DF.hooks.notify = function(text)
+            print("[DEKOI] " .. tostring(text))
+            pcall(function()
+                WindUI:Notify({ Title = "Delivery Farm", Content = tostring(text):sub(1, 200), Duration = 3 })
+            end)
+        end
     end
-end)
 
+    tab:Section({ Title = "Auto Farm :" })
+    tab:Dropdown({
+        Title = "Job :",
+        Flag = "JobFarmJob",
+        Values = names,
+        Value = current,
+        Callback = function(v)
+            if type(v) == "table" then v = v[1] end
+            if not table.find(names, v) or v == current then return end
+            current = v
+            if type(Jobs) == "table" and Jobs[v] then selected = v end
+            if farmOn then -- สลับงานตอนกำลังฟาร์ม: หยุดงานเดิม แล้วเริ่มงานใหม่
+                stopAll()
+                startCurrent()
+            end
+        end,
+    })
+    autoToggle = tab:Toggle({
+        Title = "Auto Farm",
+        Flag = "JobFarmOn",
+        Value = false,
+        Callback = function(v)
+            if syncing then return end
+            farmOn = v and true or false
+            if farmOn then startCurrent() else stopAll() end
+        end,
+    })
+    -- งานส่งอาหารเริ่ม/หยุดจากที่อื่น (เช่น _G.DekoiFarm) -> สวิตช์ในเมนูตามให้
+    if DF then
+        DF.hooks.running = function(on)
+            if switching then return end
+            farmOn = on and true or false
+            syncing = true
+            pcall(function() autoToggle:Set(on) end)
+            syncing = false
+        end
+    end
+
+    tab:Divider()
+    local function fmt(n)
+        local s = tostring(math.floor(n or 0))
+        local neg = s:sub(1, 1) == "-"
+        if neg then s = s:sub(2) end
+        s = s:reverse():gsub("(%d%d%d)", "%1,"):reverse()
+        s = s:gsub("^,", "")
+        return (neg and "-" or "") .. s
+    end
+    local cache = {}
+    local function setBtn(key, btn, title, desc)
+        if not btn then return end
+        if cache[key] == title .. "\n" .. desc then return end
+        cache[key] = title .. "\n" .. desc
+        pcall(function() btn:SetTitle(title) end)
+        pcall(function() btn:SetDesc(desc) end)
+    end
+    -- ตัวเลขของงานเดิม (ยกกล่อง) อ่านจากตัวแปรเดิมของฮับ ถ้าอ่านไม่ได้จะเป็น nil
+    local function legacy()
+        local ok, r = pcall(function()
+            return {
+                income = tonumber(stats.income) or 0,
+                bank = stats.bank,
+                deposited = tonumber(stats.deposited) or 0,
+                delivered = tonumber(stats.delivered) or 0,
+                missed = tonumber(stats.missed) or 0,
+                cash = S and S.cash,
+            }
+        end)
+        return ok and r or nil
+    end
+
+    tab:Section({ Title = "Status :" })
+    local btnTotal = tab:Button({ Title = "รายได้รวมทุกงาน: ", Desc = "...", Icon = "wallet", Callback = function() end })
+    local btnBank = tab:Button({ Title = "ATM :", Desc = "...", Icon = "landmark", Callback = function() end })
+
+    local btnOk, btnFail, btnOrderIncome
+    if DF then
+        tab:Section({ Title = "งานส่งอาหาร (Order) :" })
+        btnOk = tab:Button({ Title = "ส่งสำเร็จ :", Desc = "...", Icon = "package-check", Callback = function() end })
+        btnFail = tab:Button({ Title = "ส่งไม่สำเร็จ :", Desc = "...", Icon = "package-x", Callback = function() end })
+        btnOrderIncome = tab:Button({ Title = "รายได้งาน Order :", Desc = "...", Icon = "banknote", Callback = function() end })
+    end
+    tab:Section({ Title = "งานอื่น (ยกกล่อง) :" })
+    local btnLegacy = tab:Button({ Title = "สำเร็จ :", Desc = "...", Icon = "package", Callback = function() end })
+
+    local function refresh()
+        local d = DF and DF.stats() or nil
+        local l = legacy()
+        local dIncome = d and d.income or 0
+        local lIncome = l and l.income or 0
+
+        setBtn("total", btnTotal,
+            "รายได้รวมทุกงาน: $" .. fmt(dIncome + lIncome),
+            "ส่งอาหาร: $" .. fmt(dIncome) .. " | งานอื่น: " .. (l and ("$" .. fmt(lIncome)) or "ไม่มีข้อมูล"))
+
+        local bank = (d and (d.bank or 0) > 0 and d.bank) or (l and l.bank) or nil
+        local deposited = (d and d.deposited or 0) + (l and l.deposited or 0)
+        local cash = (d and d.cash) or (l and l.cash) or 0
+        setBtn("bank", btnBank,
+            "ATM : " .. (bank and ("$" .. fmt(bank)) or "ยังไม่ทราบ"),
+            "ฝากเข้า ATM รอบนี้: $" .. fmt(deposited) .. " | เงินติดตัว: $" .. fmt(cash)
+                .. (bank and "" or " | ยอดจริงจะขึ้นหลังฝากครั้งแรก/เปิดหน้า ATM"))
+
+        if d then
+            local total = d.delivered + d.missed
+       
 
 ;(function()
 local want = false
