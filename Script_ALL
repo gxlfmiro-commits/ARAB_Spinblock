@@ -938,17 +938,18 @@ CombatTab:Space()
         tryRefreshDropdown()
     end)
 end)()
--- PART 1/2: แต่งปืน (No Recoil / No Spread / Reset / Weapon Info)
--- รันเดี่ยวๆ ก็ได้ (ถ้าไม่มี applyTab จะสร้างหน้าต่าง WindUI เอง)
-do
+
+-- GUN MOD 1/3 | No Recoil / No Spread / Fire Rate (มีสวิตช์เปิดปิด) / Reset / Weapon Info
+-- ใช้ applyTab ตัวเดิม | วางแทนบล็อก "PART 1/2: แต่งปืน" เดิม แล้ววางส่วน 2/3 กับ 3/3 ต่อท้ายตามลำดับ
+-- แก้ให้ไม่ต้องกดเปิดปิดซ้ำ: สวิตช์เป็นตัวกำหนดสถานะ ลูปบังคับใช้ซ้ำทุก 0.25 วินาที (ปืนใหม่/เกิดใหม่/เซิร์ฟเวอร์รีเซ็ตค่า ก็ติดเอง)
+local okGM, errGM = pcall(function()
     local Players = game:GetService("Players")
     local RunService = game:GetService("RunService")
     local RS = game:GetService("ReplicatedStorage")
     local LocalPlayer = Players.LocalPlayer
-    local UI = WindUI -- ในฮับมีอยู่แล้ว ถ้ารันเดี่ยวจะโหลดเองด้านล่าง
+    local UI = WindUI
     local tab = applyTab
 
-    -- รันซ้ำแล้วไม่ซ้อนกัน (เก็บกวาดของรอบก่อน + สคริปต์ No Recoil แยกที่เคยรัน)
     local env = (typeof(getgenv) == "function" and getgenv()) or _G
     if env.GunModStop then pcall(env.GunModStop) end
     if env.NoRecoilStop then pcall(env.NoRecoilStop) end
@@ -961,9 +962,9 @@ do
         pcall(function() UI:Notify({ Title = title, Content = text, Duration = 3 }) end)
     end
 
-    -- ---------- ตัวกลาง: อ่าน/เขียน stat ของปืน (ของเดิม ใช้ได้อยู่ ไม่แตะ) ----------
-    local active = {}                                      -- [ชื่อ stat] = ค่าที่ตั้งไว้
-    local originals = setmetatable({}, { __mode = "k" })   -- [tool] = { [stat] = ค่าเดิม }
+    -- ---------- อ่าน/เขียน stat ของปืน ----------
+    local active = {}                                    -- [ชื่อ stat] = ค่าที่บังคับอยู่
+    local originals = setmetatable({}, { __mode = "k" }) -- [tool] = { [stat] = ค่าเดิม }
 
     local function containers(tool)
         local list = { tool }
@@ -1024,12 +1025,6 @@ do
         writeStat(holder, kind, real, value)
     end
 
-    local function setStat(name, value)
-        active[name] = value
-        pcall(eachTool, function(tool) applyStatToTool(tool, name, value) end)
-    end
-
-    -- คืนค่าเดิมเฉพาะ stat เดียว (ตอนปิดสวิตช์)
     local function clearStat(name)
         active[name] = nil
         for tool, saved in pairs(originals) do
@@ -1055,10 +1050,40 @@ do
         table.clear(active)
     end
 
-    -- ---------- ฮุกโมดูลเกม (ตัวที่ทำให้ไม่ดีด/กระสุนเร็วจริง) ----------
-    -- สคริปต์ปืนเรียกฟังก์ชันพวกนี้ผ่านตารางโมดูลทุกนัด จึงเขียนทับที่ตารางได้
-    local CFG = { NoRecoil = false }
-    env.GunCfg = CFG
+    -- ---------- สถานะ (สวิตช์เป็นตัวกำหนด) ----------
+    local S = { NoRecoil = false, NoSpread = false, FireRate = false, Rate = 1200 }
+    env.GunCfg = S
+    local STATS = {
+        NoRecoil = { Recoil = 0, DisplayRecoil = 0, Base_DisplayRecoil = 0 },
+        NoSpread = { XXSpreadMul = 0, SpreadDegrees = 0, accuracy = 1 },
+    }
+
+    local function desired()
+        local d = {}
+        for key, stats in pairs(STATS) do
+            if S[key] then
+                for k, v in pairs(stats) do d[k] = v end
+            end
+        end
+        if S.FireRate then d.fire_rate = S.Rate end
+        return d
+    end
+
+    -- ทำให้ค่าที่บังคับตรงกับสวิตช์เสมอ แล้วใส่ให้ทุกกระบอก (เขียนเมื่อค่าต่างเท่านั้น)
+    local function sync()
+        local d = desired()
+        for name in pairs(active) do
+            if d[name] == nil then clearStat(name) end
+        end
+        for name, value in pairs(d) do active[name] = value end
+        if next(active) ~= nil then
+            eachTool(function(tool)
+                for name, value in pairs(active) do applyStatToTool(tool, name, value) end
+            end)
+        end
+    end
+
+    -- ---------- ฮุกโมดูลเกม (ไม่ดีด) ----------
     local XX = RS:FindFirstChild("XXSpin") or RS:WaitForChild("XXSpin", 5)
     local function loadMod(name)
         local m = XX and (XX:FindFirstChild(name) or XX:WaitForChild(name, 5))
@@ -1068,35 +1093,38 @@ do
         warn(("[Weapon] require %s ไม่สำเร็จ: %s"):format(name, tostring(res)))
         return nil
     end
-    local Cam = loadMod("XXSpinAimCamera")
-    local Ball = loadMod("WeaponBallistics")
-    local orig = {}
-    if Cam and type(Cam.kick) == "function" then
-        orig.kick = Cam.kick
-        Cam.kick = function(...)
-            if CFG.NoRecoil then return end
-            return orig.kick(...)
+
+    local hooks = {}
+    local function hook(tbl, key, ret)
+        if not (tbl and type(tbl[key]) == "function") then return end
+        local h = { tbl = tbl, key = key, orig = tbl[key] }
+        h.wrap = function(...)
+            if S.NoRecoil then return ret end
+            return h.orig(...)
         end
+        tbl[key] = h.wrap
+        hooks[#hooks + 1] = h
     end
-    if Ball then
-        if type(Ball.kickOf) == "function" then
-            orig.kickOf = Ball.kickOf
-            Ball.kickOf = function(...)
-                if CFG.NoRecoil then return 0 end
-                return orig.kickOf(...)
-            end
-        end
-    end
-    local hooksOk = (orig.kick ~= nil) or (orig.kickOf ~= nil)
+    hook(loadMod("XXSpinAimCamera"), "kick", nil)
+    hook(loadMod("WeaponBallistics"), "kickOf", 0)
+    local hooksOk = #hooks > 0
     if not hooksOk then warn("[Weapon] ไม่เจอโมดูลปืนของเกม ตัวไม่ดีดจะไม่ทำงาน") end
 
-    env.GunModStop = function()
-        pcall(function()
-            if Cam and orig.kick then Cam.kick = orig.kick end
-            if Ball then
-                if orig.kickOf then Ball.kickOf = orig.kickOf end
+    -- ฮุกถูกเขียนทับ (สคริปต์อื่น/โหลดซ้ำ) -> ครอบใหม่เอง ไม่ต้องกดเปิดปิด
+    local function healHooks()
+        for _, h in ipairs(hooks) do
+            local cur = h.tbl[h.key]
+            if cur ~= h.wrap then
+                if type(cur) == "function" then h.orig = cur end
+                h.tbl[h.key] = h.wrap
             end
-        end)
+        end
+    end
+
+    env.GunModStop = function()
+        for _, h in ipairs(hooks) do
+            pcall(function() if h.tbl[h.key] == h.wrap then h.tbl[h.key] = h.orig end end)
+        end
         pcall(resetAll)
         if env.GunModConn then pcall(function() env.GunModConn:Disconnect() end) env.GunModConn = nil end
         env.GunCfg, env.GunModStop = nil, nil
@@ -1107,26 +1135,17 @@ do
         local okL, lib = pcall(function()
             return UI or loadstring(game:HttpGet("https://github.com/Footagesus/WindUI/releases/latest/download/main.lua"))()
         end)
-        if not (okL and lib) then
-            warn("[Weapon] โหลด WindUI ไม่สำเร็จ: " .. tostring(lib))
-            return
-        end
+        if not (okL and lib) then error("โหลด WindUI ไม่สำเร็จ: " .. tostring(lib)) end
         UI = lib
-        local okW, win = pcall(function()
-            return lib:CreateWindow({
-                Title = "Weapon Mods",
-                Icon = "box",
-                Folder = "WeaponMods",
-                Size = UDim2.fromOffset(520, 420),
-                Theme = "Dark",
-                Resizable = true,
-                ToggleKey = Enum.KeyCode.RightShift,
-            })
-        end)
-        if not (okW and win) then
-            warn("[Weapon] สร้างหน้าต่างไม่สำเร็จ: " .. tostring(win))
-            return
-        end
+        local win = lib:CreateWindow({
+            Title = "Weapon Mods",
+            Icon = "box",
+            Folder = "WeaponMods",
+            Size = UDim2.fromOffset(520, 420),
+            Theme = "Dark",
+            Resizable = true,
+            ToggleKey = Enum.KeyCode.RightShift,
+        })
         tab = win:Tab({ Title = "apply gun :", Icon = "box" })
     end
 
@@ -1136,9 +1155,6 @@ do
         return res
     end
 
-    -- WindUI เรียก Callback ตอนสร้างด้วยค่าเริ่มต้น: ข้ามช่วงนั้น จะได้ไม่ใส่ค่าเองก่อนนายขยับ
-    local ready = false
-
     local applyWeaponBtn = build("ปุ่มชื่อปืน", function()
         return tab:Button({ Title = "apply weapon :", Desc = "None", Locked = false, Callback = function() end })
     end)
@@ -1146,195 +1162,42 @@ do
     tab:Divider()
     tab:Space()
 
-    local RECOIL_STATS = { Recoil = 0, DisplayRecoil = 0, Base_DisplayRecoil = 0 }
-    local SPREAD_STATS = { XXSpreadMul = 0, SpreadDegrees = 0, accuracy = 1 }
-
-    build("สวิตช์ No Recoil", function()
-        return tab:Toggle({
-            Title = "No Recoil",
-            Desc = "ยิงแล้วกล้องกับปืนไม่ดีด",
-            Flag = "WM_NoRecoil",
-            Value = false,
-            Callback = function(on)
-                if not ready then return end
-                CFG.NoRecoil = on and true or false
-                for k, v in pairs(RECOIL_STATS) do
-                    if on then setStat(k, v) else clearStat(k) end
-                end
-            end,
-        })
-    end)
-
-    build("สวิตช์ No Spread", function()
-        return tab:Toggle({
-            Title = "No Spread",
-            Desc = "กระสุนไม่กระจาย ยิงตรงเป๊ะ",
-            Flag = "WM_NoSpread",
-            Value = false,
-            Callback = function(on)
-                if not ready then return end
-                for k, v in pairs(SPREAD_STATS) do
-                    if on then setStat(k, v) else clearStat(k) end
-                end
-            end,
-        })
-    end)
-
-    tab:Divider()
-    tab:Space()
-
-    build("ปุ่ม Reset Weapons", function()
-        return tab:Button({
-            Title = "Reset Weapons",
-            Desc = "Restore all weapon stats to the original values",
-            Callback = function()
-                resetAll()
-                CFG.NoRecoil = false
-                notify("Weapon", "คืนค่าปืนเดิมแล้ว (เปิดสวิตช์/ขยับสไลด์ใหม่เพื่อตั้งอีกครั้ง)")
-            end,
-        })
-    end)
-
-    build("ปุ่ม Weapon Info", function()
-        return tab:Button({
-            Title = "Weapon Info",
-            Desc = "Copy the stats of the weapon you are holding",
-            Callback = function()
-                local char = LocalPlayer.Character
-                local tool = char and char:FindFirstChildOfClass("Tool")
-                if not tool then return notify("Weapon", "ถือปืนก่อน") end
-                local lines = { "Tool: " .. tool.Name }
-                for _, c in ipairs(containers(tool)) do
-                    for k, v in pairs(c:GetAttributes()) do
-                        lines[#lines + 1] = ("%s attr %s = %s"):format(c.Name, k, tostring(v))
-                    end
-                    for _, ch in ipairs(c:GetChildren()) do
-                        if ch:IsA("ValueBase") then
-                            lines[#lines + 1] = ("%s %s %s = %s"):format(c.Name, ch.ClassName, ch.Name, tostring(ch.Value))
-                        end
-                    end
-                end
-                local text = table.concat(lines, "\n")
-                print(text)
-                if typeof(setclipboard) == "function" then pcall(setclipboard, text) end
-                notify("Weapon", "คัดลอกค่าปืนแล้ว")
-            end,
-        })
-    end)
-
-    task.delay(1.5, function() ready = true end)
-    notify("Weapon", hooksOk and "โหลดระบบแต่งปืนแล้ว" or "โหลดแล้ว แต่ไม่เจอโมดูลปืน ตัวไม่ดีดจะไม่ทำงาน")
-
-    -- ---------- ลูปหลัก ----------
-    -- ใส่ค่าซ้ำเฉพาะ stat ที่เปิด/ขยับแล้ว (เขียนเมื่อค่าต่างเท่านั้น) + แสดงชื่อปืนที่ถืออยู่
-    local acc, fails = 0, 0
-    env.GunModConn = RunService.Heartbeat:Connect(function(dt)
-        if not alive() then return end
-        acc += dt
-        if acc < 0.25 then return end
-        acc = 0
-
-        local ok, err = pcall(function()
-            if applyWeaponBtn and applyWeaponBtn.SetDesc then
-                local char = LocalPlayer.Character
-                local tool = char and char:FindFirstChildOfClass("Tool")
-                applyWeaponBtn:SetDesc(tool and tool.Name or "None")
-            end
-            if next(active) ~= nil then
-                eachTool(function(tool)
-                    for name, value in pairs(active) do applyStatToTool(tool, name, value) end
-                end)
-            end
+    -- สวิตช์ทุกตัวแค่ตั้งสถานะ แล้ว sync (Callback ตอนสร้าง/ตอนโหลด config ก็ใช้ได้ ไม่ถูกข้าม)
+    local toggles = {}
+    local function addToggle(key, title, desc, flag)
+        toggles[key] = build(title, function()
+            return tab:Toggle({
+                Title = title,
+                Desc = desc,
+                Flag = flag,
+                Value = false,
+                Callback = function(on)
+                    S[key] = on and true or false
+                    pcall(sync)
+                end,
+            })
         end)
-        if ok then
-            fails = 0
-        else
-            fails += 1
-            if fails == 1 then warn("[Weapon] error: " .. tostring(err)) end
-            if fails >= 30 then
-                table.clear(active)
-                warn("[Weapon] พังซ้ำ 30 ครั้ง หยุดใส่ค่าปืน")
-            end
-        end
-    end)
-end
--- PART 3: AUTO RELOAD | กระสุนหมดแล้วรีโหลดให้เอง ไม่ต้องกดปุ่ม/ไม่ต้องยิงซ้ำ
--- ส่งคำสั่ง "reload" ชุดเดียวกับที่เกมส่งเอง (SpawnAnacondaAction) เมื่อ Rounds = 0
--- วางต่อท้าย Part 1/2 ได้เลย (ใช้ applyTab ตัวเดิม)
-local okAR, errAR = pcall(function()
-    local Players = game:GetService("Players")
-    local RunService = game:GetService("RunService")
-    local RS = game:GetService("ReplicatedStorage")
-    local LP = Players.LocalPlayer
-    local UITab = applyTab
-
-    local ON = (UITab == nil)
-    local COOLDOWN = 1.0 -- วินาที ระหว่างการส่งรีโหลดแต่ละครั้ง กันยิงคำสั่งซ้ำรัว ๆ
-
-    local env = (typeof(getgenv) == "function" and getgenv()) or _G
-    if env.AutoReloadStop then pcall(env.AutoReloadStop) end
-    env.AutoReloadGen = (env.AutoReloadGen or 0) + 1
-    local GEN = env.AutoReloadGen
-    local function alive() return env.AutoReloadGen == GEN end
-
-    local Remote = RS:FindFirstChild("SpawnAnacondaAction")
-    local net
-    local function getNet()
-        if net then return net end
-        local x = RS:FindFirstChild("XXSpin")
-        local m = x and x:FindFirstChild("XXNet")
-        if m then pcall(function() net = require(m) end) end
-        return net
     end
 
-    local lastSent = setmetatable({}, { __mode = "k" })
+    addToggle("NoRecoil", "No Recoil", "ยิงแล้วกล้องกับปืนไม่ดีด", "WM_NoRecoil")
+    addToggle("NoSpread", "No Spread", "กระสุนไม่กระจาย ยิงตรงเป๊ะ", "WM_NoSpread")
+    addToggle("FireRate", "Fire Rate", "เปิดใช้ความรัวตามสไลด์ด้านล่าง (ปิด = ใช้ความรัวเดิมของปืน)", "WM_FireRate")
 
-    local conn
-    conn = RunService.Heartbeat:Connect(function()
-        if not alive() then conn:Disconnect() return end
-        if not ON then return end
-
-        local char = LP.Character
-        local hum = char and char:FindFirstChildOfClass("Humanoid")
-        local tool = char and char:FindFirstChildOfClass("Tool")
-        if not tool or not hum or hum.Health <= 0 then return end
-
-        local rounds = tool:GetAttribute("Rounds")
-        local mag = tool:GetAttribute("MagSize")
-        if type(rounds) ~= "number" or type(mag) ~= "number" or mag <= 0 then return end -- ไม่ใช่ปืน
-        if rounds > 0 then return end
-        if tool:GetAttribute("Reloading") then return end
-        if not LP:GetAttribute("XXSpinEntryComplete") then return end
-
-        local now = os.clock()
-        if now - (lastSent[tool] or 0) < COOLDOWN then return end
-        local n = getNet()
-        if not (Remote and n) then return end
-        lastSent[tool] = now
-        pcall(function() Remote:FireServer(n.token(), "reload", tool) end)
-    end)
-
-    env.AutoReloadStop = function()
-        ON = false
-        pcall(function() conn:Disconnect() end)
-        env.AutoReloadStop = nil
-    end
-
-    if UITab then
-        UITab:Toggle({
-            Title = "Auto Reload",
-            Desc = "กระสุนหมดแล้วรีโหลดให้เองทันที ไม่ต้องกดปุ่มหรือยิงซ้ำ",
-            Flag = "WM_AutoReload",
-            Value = ON,
-            Callback = function(s) ON = s and true or false end,
+    build("สไลด์ Fire Rate", function()
+        return tab:Slider({
+            Title = "Fire Rate (นัด/นาที)",
+            Desc = "ค่าที่ใช้เมื่อเปิดสวิตช์ Fire Rate | เซิร์ฟเวอร์อาจจำกัดความรัวเอง ยิงถี่เกินอาจไม่นับ",
+            Flag = "WM_FireRateValue",
+            Step = 50,
+            Value = { Min = 100, Max = 3000, Default = S.Rate },
+            Callback = function(v)
+                S.Rate = tonumber(v) or S.Rate
+                if S.FireRate then pcall(sync) end
+            end,
         })
-    else
-        print("[AutoReload] เปิดแล้ว (ปิดด้วย getgenv().AutoReloadStop())")
-    end
-end)
-if not okAR then warn("[AutoReload] " .. tostring(errAR)) end
+    end)
 
--- PART 2/2: ยิงแบบไม่เข้าสโคป (วางต่อท้าย Part 1 หรือตำแหน่งไหนก็ได้หลังประกาศ applyTab/WindUI)
+    -- GUN MOD 2/3 | ยิงแบบไม่เข้าสโคป (วางต่อท้ายส่วน 1/3)
 -- HIP FIRE: เปิดแล้วยิงได้เลยโดยไม่ต้องเข้าสโคป ไม่ขึ้นเป้าอะไรทั้งนั้น | วางต่อท้ายบล็อก Gun Mod (ใช้ applyTab ตัวเดิม)
 -- หลักการ: ตัวแปร "กำลังเล็ง" ในสคริปต์ปืน (AnacondaControls) เป็น upvalue
 --          ล็อกให้เป็น true ระหว่างถือปืน โดยไม่เรียกกล้องเล็ง (ไม่ซูม) ด่าน "ต้องเล็งก่อนยิง" จึงผ่านเอง
@@ -1535,7 +1398,7 @@ local okHF, errHF = pcall(function()
     end
 
     local ctxs = setmetatable({}, { __mode = "k" })
-    local patching = false
+    local patching, patchStart = false, 0
     local nextBackpackScan = 0
 
     local function wants(tool)
@@ -1546,22 +1409,22 @@ local okHF, errHF = pcall(function()
     local function needs(tool)
         if not wants(tool) then return false end
         local c = ctxs[tool]
-        return c == nil or (not c.ok and not c.busy and c.tries < MAX_TRIES and os.clock() >= (c.retryAt or 0))
+        return c == nil or (not c.ok and not c.busy and os.clock() >= (c.retryAt or 0)) -- ลองใหม่เรื่อย ๆ ไม่ยอมแพ้
     end
 
     local function startPatch(tool)
         local old = ctxs[tool]
         local tries = old and old.tries or 0
-        patching = true
+        patching, patchStart = true, os.clock()
         ctxs[tool] = { ok = false, busy = true, tries = tries }
         task.spawn(function()
             local okP, c = pcall(patch, tool)
             if not okP then c = { tool = tool, ok = false, forced = false, why = tostring(c) } end
             c.tries = tries + 1
-            c.retryAt = os.clock() + 1
+            c.retryAt = os.clock() + (c.tries < 5 and 1 or 4)
             ctxs[tool] = c
             patching = false
-            if not c.ok and c.tries >= MAX_TRIES then
+            if not c.ok and c.tries == MAX_TRIES then
                 notify("แพตช์ปืนไม่สำเร็จ: " .. tostring(c.why))
             end
         end)
@@ -1569,7 +1432,11 @@ local okHF, errHF = pcall(function()
 
     -- แพตช์ล่วงหน้า: ปืนที่ถืออยู่ก่อน แล้วค่อยปืนในกระเป๋า (ทีละกระบอก)
     local function prepatch()
-        if patching then return end
+        if patching then
+            if os.clock() - patchStart < 20 then return end
+            patching = false -- ค้างนานเกิน: ปล่อยคิวแล้วลองใหม่
+            for t, c in pairs(ctxs) do if c.busy then ctxs[t] = nil end end
+        end
         local char = LP.Character
         local held = char and char:FindFirstChildOfClass("Tool")
         if held and needs(held) then startPatch(held) return end
@@ -1607,6 +1474,7 @@ local okHF, errHF = pcall(function()
         if not tool then return end
         local ctx = ctxs[tool]
         if not ctx or not ctx.ok then return end
+        if ctx.get() == nil then ctxs[tool] = nil return end -- สคริปต์ปืนถูกสร้างใหม่ แพตช์ใหม่เอง
         if not LP:GetAttribute("XXSpinEntryComplete") or LP:GetAttribute("XXVirtualCursor") then return end
         if ctx.get() == false then
             ctx.set(true)
@@ -1648,6 +1516,156 @@ local okHF, errHF = pcall(function()
     end
 end)
 if not okHF then warn("[HipFire] " .. tostring(errHF)) end
+
+-- GUN MOD 3/3 | AUTO RELOAD | กระสุนหมดแล้วรีโหลดให้เอง ไม่ต้องกดปุ่ม/ไม่ต้องยิงซ้ำ
+-- ส่งคำสั่ง "reload" ชุดเดียวกับที่เกมส่งเอง (SpawnAnacondaAction) เมื่อ Rounds = 0
+-- วางต่อท้าย Part 1/2 ได้เลย (ใช้ applyTab ตัวเดิม)
+local okAR, errAR = pcall(function()
+    local Players = game:GetService("Players")
+    local RunService = game:GetService("RunService")
+    local RS = game:GetService("ReplicatedStorage")
+    local LP = Players.LocalPlayer
+    local UITab = applyTab
+
+    local ON = (UITab == nil)
+    local COOLDOWN = 1.0 -- วินาที ระหว่างการส่งรีโหลดแต่ละครั้ง กันยิงคำสั่งซ้ำรัว ๆ
+
+    local env = (typeof(getgenv) == "function" and getgenv()) or _G
+    if env.AutoReloadStop then pcall(env.AutoReloadStop) end
+    env.AutoReloadGen = (env.AutoReloadGen or 0) + 1
+    local GEN = env.AutoReloadGen
+    local function alive() return env.AutoReloadGen == GEN end
+
+    local Remote = RS:FindFirstChild("SpawnAnacondaAction")
+    local net
+    local function getNet()
+        if net then return net end
+        local x = RS:FindFirstChild("XXSpin")
+        local m = x and x:FindFirstChild("XXNet")
+        if m then pcall(function() net = require(m) end) end
+        return net
+    end
+
+    local lastSent = setmetatable({}, { __mode = "k" })
+
+    local conn
+    conn = RunService.Heartbeat:Connect(function()
+        if not alive() then conn:Disconnect() return end
+        if not ON then return end
+
+        local char = LP.Character
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        local tool = char and char:FindFirstChildOfClass("Tool")
+        if not tool or not hum or hum.Health <= 0 then return end
+
+        local rounds = tool:GetAttribute("Rounds")
+        local mag = tool:GetAttribute("MagSize")
+        if type(rounds) ~= "number" or type(mag) ~= "number" or mag <= 0 then return end -- ไม่ใช่ปืน
+        if rounds > 0 then return end
+        if tool:GetAttribute("Reloading") then return end
+        if not LP:GetAttribute("XXSpinEntryComplete") then return end
+
+        local now = os.clock()
+        if now - (lastSent[tool] or 0) < COOLDOWN then return end
+        local n = getNet()
+        if not (Remote and n) then return end
+        lastSent[tool] = now
+        pcall(function() Remote:FireServer(n.token(), "reload", tool) end)
+    end)
+
+    env.AutoReloadStop = function()
+        ON = false
+        pcall(function() conn:Disconnect() end)
+        env.AutoReloadStop = nil
+    end
+
+    if UITab then
+        UITab:Toggle({
+            Title = "Auto Reload",
+            Desc = "กระสุนหมดแล้วรีโหลดให้เองทันที ไม่ต้องกดปุ่มหรือยิงซ้ำ",
+            Flag = "WM_AutoReload",
+            Value = ON,
+            Callback = function(s) ON = s and true or false end,
+        })
+    else
+        print("[AutoReload] เปิดแล้ว (ปิดด้วย getgenv().AutoReloadStop())")
+    end
+end)
+if not okAR then warn("[AutoReload] " .. tostring(errAR)) end
+
+
+    tab:Divider()
+    tab:Space()
+
+    build("ปุ่ม Reset Weapons", function()
+        return tab:Button({
+            Title = "Reset Weapons",
+            Desc = "คืนค่าปืนเดิมทั้งหมด และปิดสวิตช์ No Recoil / No Spread / Fire Rate ให้ตรงกัน",
+            Callback = function()
+                S.NoRecoil, S.NoSpread, S.FireRate = false, false, false
+                resetAll()
+                for _, t in pairs(toggles) do
+                    pcall(function() t:Set(false) end) -- ให้สวิตช์บนจอตรงกับสถานะจริง
+                end
+                notify("Weapon", "คืนค่าปืนเดิมแล้ว (เปิดสวิตช์ใหม่เพื่อใช้อีกครั้ง)")
+            end,
+        })
+    end)
+
+    build("ปุ่ม Weapon Info", function()
+        return tab:Button({
+            Title = "Weapon Info",
+            Desc = "Copy the stats of the weapon you are holding",
+            Callback = function()
+                local char = LocalPlayer.Character
+                local tool = char and char:FindFirstChildOfClass("Tool")
+                if not tool then return notify("Weapon", "ถือปืนก่อน") end
+                local lines = { "Tool: " .. tool.Name }
+                for _, c in ipairs(containers(tool)) do
+                    for k, v in pairs(c:GetAttributes()) do
+                        lines[#lines + 1] = ("%s attr %s = %s"):format(c.Name, k, tostring(v))
+                    end
+                    for _, ch in ipairs(c:GetChildren()) do
+                        if ch:IsA("ValueBase") then
+                            lines[#lines + 1] = ("%s %s %s = %s"):format(c.Name, ch.ClassName, ch.Name, tostring(ch.Value))
+                        end
+                    end
+                end
+                local text = table.concat(lines, "\n")
+                print(text)
+                if typeof(setclipboard) == "function" then pcall(setclipboard, text) end
+                notify("Weapon", "คัดลอกค่าปืนแล้ว")
+            end,
+        })
+    end)
+
+    notify("Weapon", hooksOk and "โหลดระบบแต่งปืนแล้ว" or "โหลดแล้ว แต่ไม่เจอโมดูลปืน ตัวไม่ดีดจะไม่ทำงาน")
+
+    -- ---------- ลูปหลัก: แต่ละงานแยก pcall ไม่ให้งานหนึ่งพังแล้วลากงานอื่นพังตาม ----------
+    local acc, lastWarn = 0, 0
+    env.GunModConn = RunService.Heartbeat:Connect(function(dt)
+        if not alive() then return end
+        acc += dt
+        if acc < 0.25 then return end
+        acc = 0
+
+        pcall(function()
+            if applyWeaponBtn and applyWeaponBtn.SetDesc then
+                local char = LocalPlayer.Character
+                local tool = char and char:FindFirstChildOfClass("Tool")
+                applyWeaponBtn:SetDesc(tool and tool.Name or "None")
+            end
+        end)
+        pcall(healHooks)
+        local ok, err = pcall(sync)
+        if not ok and os.clock() - lastWarn > 10 then
+            lastWarn = os.clock()
+            warn("[Weapon] error: " .. tostring(err))
+        end
+    end)
+end)
+if not okGM then warn("[Weapon] " .. tostring(errGM)) end
+
 
 
 local Players = game:GetService("Players")
