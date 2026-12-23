@@ -2296,6 +2296,7 @@ do
     _G.StartAntiAFK, _G.StopAntiAFK = startAFK, stopAFK
 end
 
+-- ESP 1/2 | วางแทนบล็อก ESP เดิมทั้งก้อน (ที่ขึ้นต้น do ... local CoreGui) แล้ววางส่วน 2/2 ต่อทันที
 do
     local Players = game:GetService("Players")
     local RunService = game:GetService("RunService")
@@ -2322,6 +2323,11 @@ do
         HiExclFillTr = 0.55,
         HiFillTr = 0.75,
         HiLockFillTr = 0.45,
+        Profile = true,        -- รูปโปรไฟล์เหนือชื่อ
+        SafeColor = true,      -- ชื่อ/ขอบโปรไฟล์เป็นสีฟ้าเมื่ออยู่ในโซนปลอดภัย
+        AvatarSize = 22,
+        ChamsTr = 0.8,         -- ชั้นเรืองแสงสำรอง (ไม่หายตอนไฮไลท์ถูกเกมแย่งไป)
+        ChamsTrSafe = 0.5,
     }
     local env = (typeof(getgenv) == "function" and getgenv()) or _G
     env.EspGen = (env.EspGen or 0) + 1
@@ -2340,10 +2346,31 @@ do
     local hiFolder = Instance.new("Folder")
     hiFolder.Name = "EspHighlights"
     hiFolder.Parent = (okU and ui) or CoreGui
+    -- ไฮไลท์ของเกม: ในเซฟโซนเกมจะใส่ไฮไลท์ของมันเอง ซึ่งแย่งการแสดงผลจากของเรา
+    -- ใช้เป็นสัญญาณว่าคนนั้นอยู่ในโซนปลอดภัยด้วย
+    if env.EspHiConn then pcall(function() env.EspHiConn:Disconnect() end) end
+    local gameHi = {}
+    local function trackHi(d)
+        if d:IsA("Highlight") and not d:IsDescendantOf(hiFolder) then
+            gameHi[d] = true
+            d.Destroying:Connect(function() gameHi[d] = nil end)
+        end
+    end
+    env.EspHiConn = game.DescendantAdded:Connect(trackHi)
+    task.spawn(function()
+        local n = 0
+        for _, d in ipairs(game:GetDescendants()) do
+            pcall(trackHi, d)
+            n += 1
+            if n % 4000 == 0 then task.wait() end
+        end
+    end)
     local WHITE = Color3.new(1, 1, 1)
     local LOCK_RED = Color3.fromRGB(255, 120, 130)
     local NAME_RED = Color3.fromRGB(255, 45, 45)
     local EXCL_GREEN = Color3.fromRGB(80, 255, 120)
+    local SAFE_BLUE = Color3.fromRGB(80, 170, 255)
+    local AVATAR_RED = Color3.fromRGB(255, 50, 50)
     local RARITY_COLORS = {
         Common    = Color3.fromRGB(150, 150, 150),
         Uncommon  = Color3.fromRGB(60, 170, 80),
@@ -2428,13 +2455,16 @@ do
         return key and WeaponDB[key]
     end
     local function getItems(char, player)
-        local out = {}
+        local out, seen = {}, {}
         local function add(tool)
             if #out >= CFG.MaxItems then return end
             if tool.Name == "Fists" then return end
             local info = getWeaponInfo(tool)
             if not info or not info.ImageId or info.ImageId == "" then return end
             if ImageOK[info.ImageId] ~= true then return end
+            local dk = tostring(info.ImageId) .. "|" .. tostring(info.Name)
+            if seen[dk] then return end -- ไอเทมซ้ำ (เช่นถุงเลือด 3 อัน) แสดงอันเดียว ช่องที่เหลือให้ไอเทมอื่น
+            seen[dk] = true
             out[#out + 1] = { img = info.ImageId, color = RARITY_COLORS[info.Rarity] or UNKNOWN_BG, name = tostring(info.Name or "") }
         end
         for _, c in ipairs(char:GetChildren()) do
@@ -2451,6 +2481,34 @@ do
             end
         end
         return out
+    end
+    local SAFE_WORDS = { "safe", "zone", "protect", "invinc", "immun", "god" }
+    local function truthy(v)
+        return v == true or (type(v) == "number" and v ~= 0) or (type(v) == "string" and v ~= "" and v:lower() ~= "false")
+    end
+    local function attrReason(inst)
+        if not inst then return nil end
+        for k, v in pairs(inst:GetAttributes()) do
+            if truthy(v) then
+                local lk = k:lower()
+                for _, w in ipairs(SAFE_WORDS) do
+                    if lk:find(w, 1, true) then return inst.Name .. "." .. k end
+                end
+            end
+        end
+        return nil
+    end
+    local function protectedReason(char, hum, p)
+        if char:FindFirstChildOfClass("ForceField") then return "ForceField" end
+        local r = attrReason(char) or attrReason(hum) or attrReason(p)
+        if r then return "attr " .. r end
+        for hi in pairs(gameHi) do
+            if hi.Enabled then
+                local ad = hi.Adornee or hi.Parent
+                if ad and (ad == char or ad:IsDescendantOf(char)) then return "game Highlight" end
+            end
+        end
+        return nil
     end
     local objs = {}
     local function label(size)
@@ -2511,8 +2569,23 @@ do
             name = label(CFG.NameSize), dist = label(CFG.DistSize), hpText = label(CFG.HpTextSize),
             hpBack = frame(Color3.fromRGB(235, 235, 240)),
             hpFill = frame(Color3.fromRGB(190, 255, 205)),
-            hi = hi, items = {},
+            hi = hi, items = {}, chams = {},
         }
+        local av = Instance.new("ImageLabel")
+        av.AnchorPoint = Vector2.new(0.5, 0.5)
+        av.Size = UDim2.fromOffset(CFG.AvatarSize, CFG.AvatarSize)
+        av.BackgroundColor3 = Color3.fromRGB(30, 30, 34)
+        av.BackgroundTransparency = 0.2
+        av.BorderSizePixel = 0
+        av.ScaleType = Enum.ScaleType.Crop
+        av.Image = ("rbxthumb://type=AvatarHeadShot&id=%d&w=150&h=150"):format(p.UserId)
+        av.Visible = false
+        av.Active = false
+        av.Parent = gui
+        Instance.new("UICorner", av).CornerRadius = UDim.new(1, 0)
+        local avStroke = Instance.new("UIStroke", av)
+        avStroke.Color, avStroke.Thickness = WHITE, 2
+        o.av, o.avStroke = av, avStroke
         o.hpBack.BackgroundTransparency = 0.5
         o.hpBack.ZIndex = 2
         o.hpFill.ZIndex = 3
@@ -2523,18 +2596,46 @@ do
         for i = 1, CFG.MaxItems do o.items[i] = itemCard() end
         return o
     end
+
+-- ESP 2/2 | วางต่อท้ายส่วน 1/2 ทันที (ห้ามมีโค้ดคั่นกลาง)
+    local function clearChams(o)
+        for _, a in ipairs(o.chams) do pcall(function() a:Destroy() end) end
+        table.clear(o.chams)
+        o.chamsChar = nil
+    end
+    local function buildChams(o, char)
+        clearChams(o)
+        o.chamsChar, o.chamsN, o.chamsAt = char, #char:GetChildren(), os.clock()
+        for _, part in ipairs(char:GetChildren()) do
+            if part:IsA("BasePart") and part.Name ~= "HumanoidRootPart" then
+                local a = Instance.new("BoxHandleAdornment")
+                a.Adornee = part
+                a.Size = part.Size
+                a.AlwaysOnTop = true
+                a.ZIndex = 5
+                a.Transparency = CFG.ChamsTr
+                a.Color3 = WHITE
+                a.Parent = hiFolder
+                o.chams[#o.chams + 1] = a
+            end
+        end
+        o.chamsKey = nil
+    end
     local function hide(o)
         o.name.Visible, o.dist.Visible, o.hpText.Visible = false, false, false
         o.hpBack.Visible, o.hpFill.Visible = false, false
         o.hi.Enabled = false
+        o.av.Visible = false
+        if #o.chams > 0 then clearChams(o) end
         o.shown = nil
         for _, it in ipairs(o.items) do it.card.Visible = false end
     end
     local function destroyObj(p)
         local o = objs[p]
         if not o then return end
-        for _, k in ipairs({ "name", "dist", "hpText", "hpBack", "hpFill" }) do pcall(function() o[k]:Destroy() end) end
+        for _, k in ipairs({ "name", "dist", "hpText", "hpBack", "hpFill", "av" }) do pcall(function() o[k]:Destroy() end) end
         pcall(function() o.hi:Destroy() end)
+        pcall(clearChams, o)
         for _, it in ipairs(o.items) do
             pcall(function() it.card:Destroy() end)
         end
@@ -2602,11 +2703,29 @@ do
                             o.hpFill.BackgroundColor3 = Color3.fromHSV(ratio * 0.33, 0.5, 1)
                             y = y - CFG.BarH - 2
                         end
+                        local now = os.clock()
+                        if now - (o.protAt or 0) > 0.25 then
+                            o.protAt = now
+                            local why = protectedReason(char, hum, p)
+                            if why ~= o.protWhy then
+                                o.protWhy = why
+                                if why then print("[ESP] " .. p.Name .. " อยู่ในโซนปลอดภัย (" .. why .. ")") end
+                            end
+                        end
+                        local isSafe = CFG.SafeColor and o.protWhy ~= nil
                         o.name.Visible = CFG.Name
                         if CFG.Name then
                             o.name.Text = p.DisplayName
-                            o.name.TextColor3 = isLocked and NAME_RED or (isExcluded and EXCL_GREEN or WHITE)
+                            o.name.TextColor3 = isLocked and NAME_RED or (isSafe and SAFE_BLUE or (isExcluded and EXCL_GREEN or WHITE))
                             o.name.Position = UDim2.fromOffset(cx, y - 4)
+                        end
+                        if CFG.Profile then
+                            local ay = (CFG.Name and (y - 10) or (y - 1)) - CFG.AvatarSize / 2
+                            o.av.Position = UDim2.fromOffset(cx, ay)
+                            o.avStroke.Color = isLocked and AVATAR_RED or (isSafe and SAFE_BLUE or WHITE)
+                            o.av.Visible = true
+                        else
+                            o.av.Visible = false
                         end
                         o.hi.Adornee = char
                         o.hi.Enabled = CFG.Highlight
@@ -2619,6 +2738,22 @@ do
                         else
                             o.hi.FillColor, o.hi.OutlineColor = WHITE, WHITE
                             o.hi.FillTransparency = CFG.HiFillTr
+                        end
+                        -- ชั้นสำรอง: แสดงตลอดแม้ไฮไลท์ของเราถูกเกมแย่งตอนอยู่ในโซนปลอดภัย
+                        if CFG.Highlight then
+                            if o.chamsChar ~= char or (now - (o.chamsAt or 0) > 1 and #char:GetChildren() ~= o.chamsN) then
+                                buildChams(o, char)
+                            end
+                            local col = isLocked and LOCK_RED or (isExcluded and EXCL_GREEN or WHITE)
+                            local tr = isLocked and 0.65 or CFG.ChamsTr
+                            if o.protWhy then tr = math.min(tr, CFG.ChamsTrSafe) end
+                            local key = tostring(col) .. tr
+                            if o.chamsKey ~= key then
+                                o.chamsKey = key
+                                for _, a in ipairs(o.chams) do a.Color3, a.Transparency = col, tr end
+                            end
+                        elseif #o.chams > 0 then
+                            clearChams(o)
                         end
                         if CFG.Items then
                             local ok, items = pcall(getItems, char, p)
@@ -2665,6 +2800,7 @@ do
         CFG.On = false
         pcall(function() env.EspConn:Disconnect() end)
         pcall(function() env.EspRemoving:Disconnect() end)
+        pcall(function() env.EspHiConn:Disconnect() end)
         pcall(function() gui:Destroy() end)
         pcall(function() hiFolder:Destroy() end)
         env.EspStop = nil
@@ -2704,10 +2840,24 @@ EspTab:Space()
         })
         EspTab:Toggle({
             Title = "ESP Highlight",
-            Desc = "เรืองแสงรอบตัวผู้เล่น สีขาวโปร่งใส (แดงอ่อนเมื่อถูกล็อกเป้า เขียวเมื่ออยู่ในรายชื่อที่ไม่ล็อก)",
+            Desc = "เรืองแสงรอบตัวผู้เล่น สีขาวโปร่งใส (แดงอ่อนเมื่อถูกล็อกเป้า เขียวเมื่ออยู่ในรายชื่อที่ไม่ล็อก) มีชั้นสำรองไม่หายแม้ผู้เล่นอยู่ในโซนปลอดภัย",
             Flag = "EspHighlight",
             Value = CFG.Highlight,
             Callback = function(s) CFG.Highlight = s end,
+        })
+        EspTab:Toggle({
+            Title = "ESP Profile",
+            Desc = "รูปโปรไฟล์ผู้เล่นเหนือชื่อ ขอบขาว (แดงเมื่อถูกล็อก ฟ้าเมื่ออยู่ในโซนปลอดภัย)",
+            Flag = "EspProfile",
+            Value = CFG.Profile,
+            Callback = function(s) CFG.Profile = s end,
+        })
+        EspTab:Toggle({
+            Title = "ESP Safe Zone (ฟ้า)",
+            Desc = "ชื่อเป็นสีฟ้าเมื่อผู้เล่นอยู่ในโซนที่ยิงหรือทำอะไรไม่ได้ (ตรวจจาก ForceField / แอตทริบิวต์ / ไฮไลท์ของเกม) ดูเหตุผลที่ตรวจเจอในคอนโซล",
+            Flag = "EspSafeZone",
+            Value = CFG.SafeColor,
+            Callback = function(s) CFG.SafeColor = s end,
         })
         EspTab:Toggle({
             Title = "ESP Items",
@@ -2729,6 +2879,7 @@ EspTab:Space()
         print("[ESP] เปิดแล้ว (ปิดด้วย getgenv().EspStop())")
     end
 end
+
 
 local okFC, errFC = pcall(function()
     local Players = game:GetService("Players")
