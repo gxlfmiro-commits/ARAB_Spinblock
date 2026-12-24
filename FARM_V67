@@ -906,9 +906,10 @@ if not okDF then
     warn("[DEKOI] ตัวฟาร์มส่งของพัง: " .. tostring(DF))
     DF = nil
 end
+
 -- FARM 3/4 | แท็กซี่ | วางต่อกันตามลำดับ 1 -> 2 -> 3 -> 4 ห้ามมีโค้ดอื่นคั่น
 -- TAXI FARM | ตัวฟาร์มงานแท็กซี่ (ไม่มี UI) | วางต่อจากตัวฟาร์มส่งอาหารทันที
--- ลำดับงาน: เปิดงาน (BaysideJobAction "taxi") -> รอลูกค้า (BaysideJobEvent "target") -> ขับรถไปถึงจุดรับ -> ไปถึงจุดส่ง
+-- ลำดับงาน: ผู้เล่นกดรับงานเอง -> รอลูกค้า (BaysideJobEvent "target") -> ขับรถไปถึงจุดรับ -> ไปถึงจุดส่ง
 local okTX, TX = pcall(function()
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -935,9 +936,14 @@ local CFG = {
     OWN_ONLY = true,
     Speed = 90,         -- ความเร็วรถ (studs/วินาที)
     ARRIVE = 5,         -- ห่างจากจุดไม่เกินนี้ (แนวราบ) ถือว่าถึงแล้ว
-    WAIT_ARRIVE = 4,    -- ถึงแล้วรอเซิร์ฟเวอร์ยืนยันกี่วินาทีก่อนลองวิธีถัดไป
+    LEAVE = 12,         -- จอดรอแล้ว จะขยับใหม่ก็ต่อเมื่อหลุดจากจุดเกินนี้
     VGain = 6,
     VSpeed = 60,
+    LookAhead = 45,    -- ระยะมองหาสิ่งกีดขวาง (studs)
+    StepUp = 4,        -- ของเตี้ยกว่านี้ถือเป็นพื้น/ฟุตบาท ไม่ต้องหลบ
+    Clearance = 0.5,   -- ช่องว่างใต้ท้องรถกับพื้น
+    OverGap = 3,       -- ช่องว่างตอนบินข้าม
+    MaxClimb = 40,     -- บินข้ามได้สูงสุดจากพื้นกี่ studs (สูงกว่านี้จะอ้อม)
 }
 
 -- จุดเชื่อม UI: ฝั่ง WindUI มาเปลี่ยนฟังก์ชันพวกนี้ (ตัวฟาร์มไม่รู้จัก UI)
@@ -954,43 +960,19 @@ end
 local function notify(text) Hooks.notify(text) end
 
 local XX = RS:WaitForChild("XXSpin", 5)
-local Action = XX and XX:FindFirstChild("BaysideJobAction")
 local Event = XX and XX:FindFirstChild("BaysideJobEvent")
-local READY = (Action ~= nil and Event ~= nil)
+local READY = (Event ~= nil)
 
-local running, moving, resetting = false, false, false
+local running, moving = false, false
 local runStart, runAccum = nil, 0
 local rides, fails, income = 0, 0, 0
-local target, stage, arrivedAt, attempt = nil, "idle", nil, 0
-local baseY, curCar
-local lastToggle = 0
+local target, stage, arrivedAt = nil, "idle", nil
+local curCar
+local askedJob = false
+local nav = {}
 
----------------------------------------------------------------- เปิด/ปิดงาน (remote เดียวสลับสถานะ)
-local toggling = false
-local function toggleTaxi()
-    if toggling or not READY then return end
-    toggling = true
-    task.spawn(function()
-        pcall(function() Action:InvokeServer(string.lower(HttpService:GenerateGUID(false)), "taxi") end)
-        lastToggle = os.clock()
-        toggling = false
-    end)
-end
+---------------------------------------------------------------- สถานะงาน (อ่านอย่างเดียว ผู้เล่นกดรับงานเอง)
 local function taxiOn() return lp:GetAttribute("XXTaxiOn") == true end
--- งานค้าง/รับ-ส่งไม่ผ่าน: ปิดแล้วเปิดใหม่ เพื่อให้เซิร์ฟเวอร์เริ่มรอบลูกค้าใหม่
-local function resetTaxi()
-    if resetting then return end
-    resetting = true
-    task.spawn(function()
-        pcall(function() Action:InvokeServer(string.lower(HttpService:GenerateGUID(false)), "taxi") end)
-        task.wait(1.5)
-        pcall(function() Action:InvokeServer(string.lower(HttpService:GenerateGUID(false)), "taxi") end)
-        lastToggle = os.clock()
-        target, stage, arrivedAt, attempt = nil, "idle", nil, 0
-        task.wait(1)
-        resetting = false
-    end)
-end
 
 ---------------------------------------------------------------- ข้อความจากเซิร์ฟเวอร์: เป้าหมาย / ผลลัพธ์
 if READY then
@@ -1000,7 +982,8 @@ if READY then
                 target = b
                 local txt = tostring(c or "")
                 stage = string.find(string.lower(txt), "drive to", 1, true) and "drop" or "pickup"
-                arrivedAt, attempt = nil, 0
+                arrivedAt = nil
+                nav = {}
                 if running then
                     status((stage == "pickup" and "ไปรับลูกค้า: " or "ไปส่งลูกค้า: ") .. txt)
                 end
@@ -1084,6 +1067,108 @@ local function stopCar()
     setNoClip(false)
 end
 
+---------------------------------------------------------------- หลบสิ่งกีดขวาง
+local rayParams = RaycastParams.new()
+rayParams.FilterType = Enum.RaycastFilterType.Exclude
+rayParams.RespectCanCollide = true
+rayParams.IgnoreWater = false
+
+local function updateFilter(car)
+    local list = { car }
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr.Character then list[#list + 1] = plr.Character end
+    end
+    rayParams.FilterDescendantsInstances = list
+end
+
+local ANGLES_NEAR = { 30, -30, 60, -60 }
+local ANGLES_WIDE = { 90, -90, 120, -120, 150, -150 }
+
+-- คืนความเร็ว (Vector3) ที่พารถไปหาเป้า โดยอ้อมก่อน ถ้าอ้อมไม่ได้ค่อยบินข้าม
+local function navigate(car, dir, dist, speed, now)
+    updateFilter(car)
+    local cf, size = car:GetBoundingBox()
+    local bottom = cf.Position.Y - size.Y / 2
+    local width = math.min(size.X, size.Z) + 2
+    local half = math.max(size.X, size.Z) / 2
+
+    -- พื้นใต้รถ: ยิงจากใต้ท้องรถลงไป จึงไม่นับหลังคา/สะพานที่อยู่เหนือหัว
+    local down = workspace:Blockcast(
+        CFrame.new(cf.Position.X, bottom + CFG.StepUp, cf.Position.Z),
+        Vector3.new(width, 0.2, width), Vector3.new(0, -500, 0), rayParams)
+    local ground = down and down.Position.Y
+
+    local boxH = math.max(size.Y - CFG.StepUp, 2)
+    local reach = math.min(CFG.LookAhead + half, dist)
+    local function probe(v)
+        local origin = Vector3.new(cf.Position.X, bottom + CFG.StepUp + boxH / 2, cf.Position.Z)
+        return workspace:Blockcast(CFrame.lookAt(origin, origin + v),
+            Vector3.new(width, boxH, 1), v * reach, rayParams)
+    end
+    local function turned(a)
+        return CFrame.Angles(0, math.rad(a), 0):VectorToWorldSpace(dir)
+    end
+
+    -- ไม่เข้าใกล้เป้าขึ้นเลยนานเกินไป = วนอยู่หน้าสิ่งกีดขวาง ให้บินข้าม
+    if not nav.best or dist < nav.best - 10 then nav.best, nav.bestAt = dist, now end
+    local looping = now - nav.bestAt > 4
+
+    local function climbOver(hit)
+        if not (hit and ground) then return false end
+        local p = hit.Position + dir * 1.5
+        local top = workspace:Raycast(
+            Vector3.new(p.X, ground + CFG.MaxClimb, p.Z),
+            Vector3.new(0, -CFG.MaxClimb, 0), rayParams)
+        -- ไม่โดนอะไรจากด้านบน = จุดเริ่มยิงอยู่ในตัวตึก หรือของบางมาก ให้ใช้วิธีอ้อม
+        if not top or top.Position.Y < hit.Position.Y - 0.5 or top.Position.Y > ground + CFG.MaxClimb - 1 then return false end
+        nav.climbY = math.max(nav.climbY or 0, top.Position.Y + CFG.OverGap, hit.Position.Y + CFG.OverGap)
+        nav.climbUntil = now + 1.2
+        nav.best, nav.bestAt = dist, now
+        return true
+    end
+
+    local heading = dir
+    local hit = probe(dir)
+    local climbing = nav.climbUntil and now < nav.climbUntil
+    if hit and (climbing or looping) and climbOver(hit) then
+        climbing = true
+    elseif hit then
+        local found
+        if nav.angle and now < nav.angleUntil and not probe(turned(nav.angle)) then
+            found = nav.angle
+        else
+            for _, a in ipairs(ANGLES_NEAR) do
+                if not probe(turned(a)) then found = a break end
+            end
+        end
+        if not found and climbOver(hit) then
+            climbing = true
+        else
+            if not found then
+                for _, a in ipairs(ANGLES_WIDE) do
+                    if not probe(turned(a)) then found = a break end
+                end
+            end
+            if found then
+                if found ~= nav.angle then nav.angle, nav.angleUntil = found, now + 0.6 end
+                heading = turned(found)
+            else
+                speed = 0
+                status("ทางตัน: หาทางอ้อม/บินข้ามไม่ได้ ลองขยับรถเอง")
+            end
+        end
+    end
+    if not climbing then nav.climbY = nil end
+
+    local wantBottom = ground and (ground + CFG.Clearance) or bottom
+    if nav.climbY then
+        wantBottom = math.max(wantBottom, nav.climbY)
+        if bottom < nav.climbY - 1 then speed = 0 end -- ยกขึ้นให้พ้นก่อนค่อยเดินหน้า
+    end
+    local vy = math.clamp((wantBottom - bottom) * CFG.VGain, -CFG.VSpeed, CFG.VSpeed)
+    return Vector3.new(heading.X * speed, vy, heading.Z * speed)
+end
+
 local function step()
     local char = lp.Character
     local hum = char and char:FindFirstChildOfClass("Humanoid")
@@ -1091,60 +1176,52 @@ local function step()
     local car = seat and carOfSeat(seat) or nil
     if car ~= curCar then
         if moving then stopCar() moving = false end
-        curCar, baseY = car, nil
+        curCar, nav = car, {}
     end
     if not car then
         status("ขึ้นรถของตัวเองก่อน (นั่งที่คนขับ)")
         return
     end
-    if resetting then
-        status("รีเซ็ตงานแท็กซี่...")
-        return
-    end
     if not taxiOn() then
         if moving then stopCar() moving = false end
-        if os.clock() - lastToggle > 3 then
-            toggleTaxi()
-            status("เปิดงานแท็กซี่...")
+        target, stage, arrivedAt = nil, "idle", nil
+        status("กรุณากดรับงานแท็กซี่ก่อน")
+        if not askedJob then
+            askedJob = true
+            notify("กรุณากดรับงานแท็กซี่ก่อน แล้วระบบจะเริ่มทำให้")
         end
         return
     end
-    if not target then
-        if moving then stopCar() moving = false end
-        status("รอลูกค้าเรียก...")
-        return
-    end
-
+    askedJob = false
     local P = car:GetPivot()
-    baseY = baseY or P.Position.Y
     refreshParts(car)
-    setNoClip(true)
+    setNoClip(true) -- กันรถกระเด็น/ล้อเกี่ยว (การหลบใช้ raycast)
     moving = true
 
     local d = Vector3.new(target.X - P.Position.X, 0, target.Z - P.Position.Z)
     local dist = d.Magnitude
     local now = os.clock()
-    local vh = Vector3.zero
-    if dist > CFG.ARRIVE then
+    local speed, dir = 0, Vector3.zAxis
+    -- เข้าวงแล้วให้จอดรอ ไม่ขยับจนกว่าจะหลุดเกิน LEAVE หรือมีเป้าใหม่
+    if dist > (arrivedAt and CFG.LEAVE or CFG.ARRIVE) then
         arrivedAt = nil
-        vh = d.Unit * math.min(CFG.Speed, math.max(dist * 6, 8)) -- ชะลอตอนใกล้จุด
+        dir = d.Unit
+        speed = math.min(CFG.Speed, math.max(dist * 6, 8)) -- ชะลอตอนใกล้จุด
         status(string.format("%s อีก %.0f studs", stage == "pickup" and "กำลังไปรับ" or "กำลังไปส่ง", dist))
     else
         arrivedAt = arrivedAt or now
-        local waited = now - arrivedAt
-        status(string.format("ถึงจุด%sแล้ว รอเซิร์ฟเวอร์ยืนยัน (%.0f วิ)", stage == "pickup" and "รับ" or "ส่ง", waited))
-        if attempt == 0 and waited > CFG.WAIT_ARRIVE then
-            attempt = 1 -- ลองลงมาที่ความสูงเดียวกับจุดจริง
-        elseif attempt == 1 and waited > CFG.WAIT_ARRIVE * 2 then
-            attempt = 2
-            fails = fails + 1
-            notify("ถึงจุดแล้วแต่เซิร์ฟเวอร์ไม่ยืนยัน -> รีเซ็ตงาน")
-            resetTaxi()
-        end
+        status(string.format("จอดรอลูกค้า%sรถ (%.0f วิ)", stage == "pickup" and "ขึ้น" or "ลง", now - arrivedAt))
     end
-    local holdY = (attempt == 1) and (target.Y + 3) or baseY
-    local vy = math.clamp((holdY - P.Position.Y) * CFG.VGain, -CFG.VSpeed, CFG.VSpeed)
-    driveParts(Vector3.new(vh.X, vy, vh.Z))
+    local v
+    if speed > 0 then
+        v = navigate(car, dir, dist, speed, now)
+    else
+        -- จอดนิ่ง: ไม่เลื่อนแนวราบ ปรับแค่ให้ติดพื้น
+        nav = {}
+        v = navigate(car, dir, 0.1, 0, now)
+        v = Vector3.new(0, v.Y, 0)
+    end
+    driveParts(v)
 end
 
 bind(RunService.Stepped, function()
@@ -1160,14 +1237,15 @@ end)
 local function startFarm()
     if running then return end
     if not READY then
-        status("ไม่พบ remote งานแท็กซี่ (BaysideJobAction / BaysideJobEvent)")
+        status("ไม่พบ remote งานแท็กซี่ (BaysideJobEvent)")
         Hooks.running(false)
         return
     end
     running = true
+    askedJob = false
     runStart = os.clock()
     status("เริ่มงานแท็กซี่")
-    notify("เริ่มงานแท็กซี่: นั่งรถตัวเองไว้ ระบบจะเปิดงานแล้วขับไปรับ-ส่งให้")
+    notify("เริ่มฟาร์มแท็กซี่: นั่งรถตัวเองแล้วกดรับงาน ระบบจะขับไปรับ-ส่งให้")
     Hooks.running(true)
 end
 local function stopFarm()
@@ -1193,7 +1271,7 @@ function TX.stats()
         running = running,
         status = lastStatus,
         rides = rides,             -- ส่งสำเร็จ (เที่ยว)
-        fails = fails,             -- ถึงจุดแล้วเซิร์ฟเวอร์ไม่ยืนยัน
+        fails = fails,             -- คงไว้ให้ UI ใช้
         income = income,           -- รายได้จากแท็กซี่ (นับจากข้อความ Ride done)
         xp = lp:GetAttribute("SkillXP_taxi"),
         cash = lp:GetAttribute("Cash"),
@@ -1207,6 +1285,7 @@ if not okTX then
     warn("[TAXI] ตัวฟาร์มแท็กซี่พัง: " .. tostring(TX))
     TX = nil
 end
+
 -- FARM 4/4 | เมนู WindUI เลือกงาน + สถานะ | วางต่อกันตามลำดับ 1 -> 2 -> 3 -> 4 ห้ามมีโค้ดอื่นคั่น
 -- ===================== WindUI : Auto Farm (เลือกงานได้: งานเดิม / ส่งอาหาร / แท็กซี่) =====================
 -- ใช้ tab: farmingTab | ไม่มี Anti AFK (ฮับหลักมีอยู่แล้ว) | งานเดิมทำงานเหมือนเดิม
