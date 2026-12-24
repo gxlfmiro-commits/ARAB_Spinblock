@@ -295,6 +295,7 @@ local ORDERS = {
 }
 local running, target, active, delivered, clearedAt, gain = false, nil, false, false, nil, 0
 local fails, stuck, trips, earned, rounds = 0, 0, 0, 0, 0
+local unpaid = 0 -- ส่งแล้วแต่ไม่ได้เงิน
 local failTotal, runAccum, runStart = 0, 0, nil
 local playerLevel, curOrder, needBeacon = nil, nil, false
 local jobExact = false
@@ -885,10 +886,12 @@ local function cycle()
         end
         refreshStats()
     elseif result == "cancelled" then
+        unpaid += 1
         stuck = 0
         active, target = false, nil
         status("ออเดอร์ถูกปิด สั่งใหม่", C.warn)
     else
+        unpaid += 1
         stuck += 1
         if stuck >= 2 then active, target, stuck = false, nil, 0 end
         failed("ไม่ได้รับผลส่งสำเร็จ")
@@ -938,7 +941,7 @@ function DF.stats()
         running = running,
         status = lastStatus,
         delivered = trips,       -- ส่งสำเร็จ (ออเดอร์)
-        missed = failTotal,      -- พลาดสะสม
+        missed = unpaid,         -- ส่งแล้วแต่ไม่ได้เงิน
         income = earned,         -- รายได้จากส่งออเดอร์ (ไม่นับเงินที่ฝาก)
         round = rounds,          -- นับรอบก่อนฝากเงิน
         every = BankCfg.mode == "count" and BankCfg.every or "-",
@@ -1044,6 +1047,7 @@ local READY = (Event ~= nil)
 local running, moving = false, false
 local runStart, runAccum = nil, 0
 local rides, fails, income = 0, 0, 0
+local checkedDrop = nil -- จุดส่งที่ตั้งตัวตรวจเงินไปแล้ว
 local target, stage, arrivedAt = nil, "idle", nil
 local curCar, baseY
 local askedJob = false
@@ -1069,6 +1073,7 @@ if READY then
             elseif kind == "toast" then
                 local msg = tostring(a)
                 if string.find(msg, "Ride done", 1, true) then
+                    checkedDrop = nil
                     rides = rides + 1
                     bank.count = bank.count + 1
                     local n = msg:match("%+%$([%d,]+)")
@@ -1076,12 +1081,6 @@ if READY then
                     notify("ส่งสำเร็จ: " .. msg)
                 end
             elseif kind == "clear" and a == "taxi" then
-                if stage == "drop" then -- เคลียร์ตอนมีผู้โดยสาร แล้วไม่มี Ride done ตามมา = ไม่สำเร็จ
-                    local before = rides
-                    task.delay(3, function()
-                        if rides == before then fails = fails + 1 end
-                    end)
-                end
                 target, stage, arrivedAt = nil, "idle", nil
             end
         end)
@@ -1533,6 +1532,14 @@ local function step(dt)
         end
     else
         arrivedAt = arrivedAt or now
+        -- ถึงจุดส่งแล้ว รอ 30 วิ ถ้าไม่มีเงินเข้า = ไม่สำเร็จ
+        if stage == "drop" and not bank.atm and checkedDrop ~= target then
+            checkedDrop = target
+            local before = rides
+            task.delay(30, function()
+                if running and rides == before then fails = fails + 1 end
+            end)
+        end
         status(string.format("จอดรอลูกค้า%sรถ (%.0f วิ)", stage == "pickup" and "ขึ้น" or "ลง", now - arrivedAt))
     end
     if bank.atm then
@@ -1736,31 +1743,30 @@ local function buildFarmUI(tab)
     end
     local function noop() end
 
-    tab:Section({ Title = "รายได้ :" })
-    local function row(title, icon) return tab:Button({ Title = title, Desc = "", Icon = icon, Callback = noop }) end
-    local btnTotal = row("รายได้รวมทุกงาน", "wallet")
-    local function jobRows(name)
-        tab:Section({ Title = name })
-        return { ok = row("สำเร็จ", "package-check"), fail = row("ไม่สำเร็จ", "package-x"), money = row("รายได้", "banknote") }
+    -- เปลี่ยนรูปได้: ใส่ "rbxassetid://เลขรูป" แทนชื่อไอคอน
+    local IMAGES = { total = "wallet", food = "utensils", taxi = "car", other = "package" }
+    local function card(key, title)
+        return tab:Paragraph({ Title = title, Desc = "...", Image = IMAGES[key], ImageSize = 48 })
     end
-    local foodRows = DF and jobRows("งานส่งอาหาร :")
-    local taxiRows = TX and jobRows("งานแท็กซี่ :")
-    local otherRows = jobRows("งานอื่น (ยกกล่อง) :")
+    tab:Section({ Title = "รายได้ :" })
+    local totalCard = card("total", "รายได้รวมทุกงาน")
+    local foodCard = DF and card("food", "งานส่งอาหาร")
+    local taxiCard = TX and card("taxi", "งานแท็กซี่")
+    local otherCard = card("other", "งานอื่น (ยกกล่อง)")
 
-    local function show(key, rows, ok, fail, money)
-        setBtn(key .. "ok", rows.ok, "สำเร็จ: " .. fmt(ok), "")
-        setBtn(key .. "fail", rows.fail, "ไม่สำเร็จ: " .. fmt(fail), "")
-        setBtn(key .. "money", rows.money, "รายได้: $" .. fmt(money), "")
+    local function show(key, box, title, ok, fail, money)
+        setBtn(key, box, title,
+            "สำเร็จ: " .. fmt(ok) .. "\nไม่สำเร็จ: " .. fmt(fail) .. "\nรายได้: $" .. fmt(money))
     end
     local function refresh()
         local d = DF and DF.stats() or nil
         local t = TX and TX.stats() or nil
         local l = legacy()
-        setBtn("total", btnTotal,
-            "รายได้รวมทุกงาน: $" .. fmt((d and d.income or 0) + (t and t.income or 0) + (l and l.income or 0)), "")
-        if d then show("food", foodRows, d.delivered, d.missed, d.income) end
-        if t then show("taxi", taxiRows, t.rides, t.fails, t.income) end
-        if l then show("other", otherRows, l.delivered, l.missed, l.income) end
+        setBtn("total", totalCard, "รายได้รวมทุกงาน",
+            "$" .. fmt((d and d.income or 0) + (t and t.income or 0) + (l and l.income or 0)))
+        if d then show("food", foodCard, "งานส่งอาหาร", d.delivered, d.missed, d.income) end
+        if t then show("taxi", taxiCard, "งานแท็กซี่", t.rides, t.fails, t.income) end
+        if l then show("other", otherCard, "งานอื่น (ยกกล่อง)", l.delivered, l.missed, l.income) end
     end
 
     local function stillAlive()
