@@ -398,7 +398,6 @@ local function isVehicleSeat(s)
     end
     return false
 end
-
 local function usable(s)
     if not (s.Parent and s:IsA("Seat")) or s.Occupant or s.Disabled then return false end
     local veh = workspace:FindFirstChild("Vehicles")
@@ -530,7 +529,7 @@ local function restoreSeats()
         moved[seat] = nil
     end
 end
-local function flyTo(dest)
+local function flyTo(dest, instant)
     local goalCF = typeof(dest) == "CFrame" and dest or CFrame.new(dest)
     local goal = goalCF.Position
     local ch, hrp, hum = chars()
@@ -575,7 +574,7 @@ local function flyTo(dest)
     local ok, err = pcall(function()
         local pos = hrp.Position
         local cruise = undergroundY(pos, goal, ch)
-        local route = { Vector3.new(pos.X, cruise, pos.Z), Vector3.new(goal.X, cruise, goal.Z), goal }
+        local route = instant and {} or { Vector3.new(pos.X, cruise, pos.Z), Vector3.new(goal.X, cruise, goal.Z), goal }
         local face = hrp.CFrame.Rotation
         for i, wp in ipairs(route) do
             local speed = (i == 2) and CFG.FLY_SPEED or CFG.ASCEND_SPEED
@@ -705,8 +704,12 @@ local function tryOrder()
     return false
 end
 local function goBeacon()
-    status("📦 กำลังไปส่งออเดอร์...")
-    local ok, why = flyTo(CFG.BEACON_POS)
+    status("⚡ เทเลพอร์ตไปรับงาน...")
+    local ok, why = flyTo(CFG.BEACON_POS, true)
+    if not ok and running then
+        status("โดนดึงกลับ เปลี่ยนเป็นบินไปรับงาน...")
+        ok, why = flyTo(CFG.BEACON_POS)
+    end
     if not ok then return false, why end
     if lp:GetAttribute("Job") ~= CFG.JOB_ATTR then
         local beacon = workspace:FindFirstChild("WacdonlasBeacon", true)
@@ -1007,11 +1010,13 @@ local CFG = {
     FOLDER = "Vehicles",
     OWNER_FIELD = "OwnerUserId",
     OWN_ONLY = true,
-    Speed = 100,         -- ความเร็วรถ (studs/วินาที)
+    Speed = 70,
+    CornerSpeed = 45,  -- ความเร็วเฉพาะตอนเข้าโค้งหักศอก
+            -- ความเร็วรถ (studs/วินาที)
     ARRIVE = 5,         -- ห่างจากจุดไม่เกินนี้ (แนวราบ) ถือว่าถึงแล้ว
     LEAVE = 12,         -- จอดรอแล้ว จะขยับใหม่ก็ต่อเมื่อหลุดจากจุดเกินนี้
     VGain = 10,
-    VSpeed = 100,
+    VSpeed = 90,
     TurnDist = 35,     -- เจอของสูงในระยะนี้ให้เลี้ยวหลบ
     TurnSpeed = 35,    -- ความเร็วตอนเลี้ยวหลบ
     JumpDist = 3,      -- หน้ารถห่างของเท่านี้ค่อยกระโดด (เกือบชิด)
@@ -1465,6 +1470,47 @@ local function bankStep(P, now)
     end)
 end
 
+---------------------------------------------------------------- ความเร็วตามรถ (XXSpeed) + จับจุดติด
+local carSpeed, speedReadAt = nil, 0
+local watch, stuckText = {}, "-"
+local function speedFrom(inst)
+    if not inst then return nil end
+    for k, v in pairs(inst:GetAttributes()) do
+        if string.find(string.lower(k), "xxspeed", 1, true) and tonumber(v) then return tonumber(v) end
+    end
+    if inst:IsA("ValueBase") and string.lower(inst.Name) == "xxspeed" then return tonumber(inst.Value) end
+end
+local function readCarSpeed(car, seat)
+    local v = speedFrom(seat) or speedFrom(car) or speedFrom(lp.Character) or speedFrom(lp)
+    if v then return v end
+    for _, d in ipairs(car:GetDescendants()) do
+        v = speedFrom(d)
+        if v then return v end
+    end
+end
+local function updateSpeed(car, seat, now)
+    if now - speedReadAt < 1 then return end
+    speedReadAt = now
+    local v = readCarSpeed(car, seat)
+    v = v and v > 0 and math.clamp(v, 20, 250) or nil
+    if v ~= carSpeed then
+        carSpeed = v
+        notify(v and ("ความเร็วรถคันนี้: " .. v) or ("อ่าน XXSpeed ไม่เจอ ใช้ " .. CFG.Speed))
+    end
+end
+-- ขยับน้อยกว่า 6 studs ใน 4 วิ หรือ 20 วิไม่เข้าใกล้เป้าเลย = ติด
+local function checkStuck(P, goal, dist, now)
+    if watch.goal ~= goal then watch = { goal = goal, count = 0 } end
+    if not watch.pos or (P - watch.pos).Magnitude > 6 then watch.pos, watch.posAt = P, now end
+    if not watch.best or dist < watch.best - 8 then watch.best, watch.bestAt = dist, now end
+    if now - watch.posAt < 4 and now - watch.bestAt < 20 then return end
+    watch.count += 1
+    watch.pos, watch.best = nil, nil
+    stuckText = string.format("X %.0f, Z %.0f (ครั้งที่ %d)", P.X, P.Z, watch.count)
+    route = nil -- คิดเส้นทางใหม่
+    if watch.count % 2 == 1 then watch.straightUntil = now + 5 end
+    notify("ติดที่ " .. stuckText .. " กำลังเปลี่ยนเส้นทาง")
+end
 local function step(dt)
     local char = lp.Character
     local hum = char and char:FindFirstChildOfClass("Humanoid")
@@ -1475,12 +1521,14 @@ local function step(dt)
         curCar, nav = car, {}
         baseY = car and car:GetPivot().Position.Y -- จำระดับถนนตอนขึ้นรถ
         resetDrive()
+        carSpeed, speedReadAt, watch = nil, 0, {}
         if car then describeCar(car, seat) end
     end
     if not car then
         status("ขึ้นรถของตัวเองก่อน (นั่งที่คนขับ)")
         return
     end
+    updateSpeed(car, seat, os.clock())
     if not taxiOn() then
         if moving then stopCar() moving = false end
         target, stage, arrivedAt = nil, "idle", nil
@@ -1519,16 +1567,28 @@ local function step(dt)
     if dist > (arrivedAt and CFG.LEAVE or CFG.ARRIVE) then
         arrivedAt = nil
         dir = d.Unit
-        speed = math.min(CFG.Speed, math.max(math.sqrt(CFG.Accel * dist), 6)) -- เบรกล่วงหน้า
+        speed = math.min(carSpeed or CFG.Speed, math.max(math.sqrt(CFG.Accel * dist), 6)) -- เบรกล่วงหน้า
         status(string.format("%s อีก %.0f studs", stage == "pickup" and "กำลังไปรับ" or "กำลังไปส่ง", dist))
-        local wp = nextPoint(car, P.Position, goal, now)
+        local straight = watch.straightUntil and now < watch.straightUntil
+        local wp
+        if straight then wp = goal else wp = nextPoint(car, P.Position, goal, now) end
         if not wp then
+            watch.pos, watch.best = nil, nil
             speed, dir = 0, Vector3.zero
             status("กำลังหาเส้นทาง...")
         else
             local to = Vector3.new(wp.X - P.Position.X, 0, wp.Z - P.Position.Z)
             if to.Magnitude > 0.5 then dir = to.Unit end
-            if flatDist(wp, goal) > 1 then speed = math.min(speed, 45) end -- ชะลอตามโค้ง
+            -- ชะลอเฉพาะใกล้โค้งหักจริงๆ ทางตรงวิ่งเต็ม Speed
+            local after = not straight and route and route.points and route.points[route.i + 1]
+            if after and to.Magnitude < 20 then
+                local turn = Vector3.new(after.Position.X - wp.X, 0, after.Position.Z - wp.Z)
+                if turn.Magnitude > 0.5 and turn.Unit:Dot(dir) < 0.8 then
+                    speed = math.min(speed, CFG.CornerSpeed)
+                end
+            end
+            checkStuck(P.Position, goal, dist, now)
+            if straight then status(string.format("ติด: ลองวิ่งตรง อีก %.0f studs", dist)) end
         end
     else
         arrivedAt = arrivedAt or now
@@ -1610,6 +1670,8 @@ function TX.stats()
         xp = lp:GetAttribute("SkillXP_taxi"),
         cash = lp:GetAttribute("Cash"),
         stage = stage,
+        speed = carSpeed or CFG.Speed,
+        stuck = stuckText,
         seconds = runAccum + (runStart and (os.clock() - runStart) or 0),
     }
 end
@@ -1748,6 +1810,8 @@ local function buildFarmUI(tab)
     local function card(key, title)
         return tab:Paragraph({ Title = title, Desc = "...", Image = IMAGES[key], ImageSize = 48 })
     end
+    tab:Section({ Title = "บอท :" })
+    local botCard = tab:Paragraph({ Title = "บอทสถานะ", Desc = "...", Image = "bot", ImageSize = 48 })
     tab:Section({ Title = "รายได้ :" })
     local totalCard = card("total", "รายได้รวมทุกงาน")
     local foodCard = DF and card("food", "งานส่งอาหาร")
@@ -1762,6 +1826,13 @@ local function buildFarmUI(tab)
         local d = DF and DF.stats() or nil
         local t = TX and TX.stats() or nil
         local l = legacy()
+        local lines = {}
+        if d then lines[#lines + 1] = "ส่งอาหาร: " .. tostring(d.status) end
+        if t then
+            lines[#lines + 1] = "แท็กซี่: " .. tostring(t.status)
+            lines[#lines + 1] = "ความเร็วรถ: " .. fmt(t.speed) .. "\nติดล่าสุด: " .. t.stuck
+        end
+        setBtn("bot", botCard, "บอทสถานะ", table.concat(lines, "\n"))
         setBtn("total", totalCard, "รายได้รวมทุกงาน",
             "$" .. fmt((d and d.income or 0) + (t and t.income or 0) + (l and l.income or 0)))
         if d then show("food", foodCard, "งานส่งอาหาร", d.delivered, d.missed, d.income) end
@@ -1795,3 +1866,4 @@ do
         warn("[DEKOI] ไม่เจอตัวแปร tab ฟาร์มตรงตำแหน่งที่วางโค้ด -> ย้ายโค้ดไปไว้หลังบรรทัดที่สร้าง farmingTab หรือเรียก _G.DekoiBuildFarmUI(<tab ของนาย>)")
     end
 end
+
