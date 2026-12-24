@@ -934,16 +934,21 @@ local CFG = {
     FOLDER = "Vehicles",
     OWNER_FIELD = "OwnerUserId",
     OWN_ONLY = true,
-    Speed = 90,         -- ความเร็วรถ (studs/วินาที)
+    Speed = 70,         -- ความเร็วรถ (studs/วินาที)
     ARRIVE = 5,         -- ห่างจากจุดไม่เกินนี้ (แนวราบ) ถือว่าถึงแล้ว
     LEAVE = 12,         -- จอดรอแล้ว จะขยับใหม่ก็ต่อเมื่อหลุดจากจุดเกินนี้
-    VGain = 6,
-    VSpeed = 60,
+    VGain = 4,
+    VSpeed = 30,
+    Accel = 60,        -- ความเร่ง/เบรกแนวราบ (ยิ่งน้อยยิ่งนุ่ม)
+    VAccel = 80,       -- ความเร่งแนวดิ่ง
+    TurnSmooth = 5,    -- ความนุ่มตอนเลี้ยว
+    LevelRate = 4,     -- ความเร็วในการตั้งรถให้ตรง
+    NoseOffsetDeg = 0, -- ถ้ารถหันข้าง/ถอยหลังให้ปรับเป็น 90, -90 หรือ 180
     LookAhead = 45,    -- ระยะมองหาสิ่งกีดขวาง (studs)
     StepUp = 4,        -- ของเตี้ยกว่านี้ถือเป็นพื้น/ฟุตบาท ไม่ต้องหลบ
     Clearance = 0.5,   -- ช่องว่างใต้ท้องรถกับพื้น
     OverGap = 3,       -- ช่องว่างตอนบินข้าม
-    MaxClimb = 40,     -- บินข้ามได้สูงสุดจากพื้นกี่ studs (สูงกว่านี้จะอ้อม)
+    MaxClimb = 18,     -- ข้ามได้เฉพาะของสูงไม่เกินนี้ (18 studs ประมาณ 5 เมตร)
 }
 
 -- จุดเชื่อม UI: ฝั่ง WindUI มาเปลี่ยนฟังก์ชันพวกนี้ (ตัวฟาร์มไม่รู้จัก UI)
@@ -1041,22 +1046,87 @@ local function driveParts(v)
         end
     end
 end
--- รถทะลุทุกอย่างระหว่างขับ (ไม่ชนตึก/รถคันอื่น) แล้วคืนค่าเดิมตอนหยุด
+-- NoClip + กันดาเมจ: แตะเฉพาะค่าที่เดิมเป็น true แล้วคืนให้ตอนหยุด
 local ncOriginal = setmetatable({}, { __mode = "k" })
+local ntOriginal = setmetatable({}, { __mode = "k" })
+local function restore(saved, prop)
+    for p in pairs(saved) do
+        if p.Parent then pcall(function() p[prop] = true end) end
+    end
+    table.clear(saved)
+end
+local function cut(p, saved, prop)
+    if p[prop] then
+        saved[p] = true
+        p[prop] = false
+    end
+end
 local function setNoClip(on)
-    if on then
-        for i = 1, #carParts do
-            local p = carParts[i]
-            if p.CanCollide then
-                ncOriginal[p] = true
-                p.CanCollide = false
-            end
+    if not on then
+        restore(ncOriginal, "CanCollide")
+        restore(ntOriginal, "CanTouch")
+        return
+    end
+    for i = 1, #carParts do cut(carParts[i], ncOriginal, "CanCollide") end
+    local ch = lp.Character
+    if ch then
+        for _, d in ipairs(ch:GetDescendants()) do
+            if d:IsA("BasePart") then cut(d, ncOriginal, "CanCollide") end
         end
-    else
-        for p in pairs(ncOriginal) do
-            if p.Parent then pcall(function() p.CanCollide = true end) end
+    end
+end
+-- กันดาเมจเฉพาะตอนวิ่ง พอจอดคืนค่าให้ระบบตรวจจับของเกมทำงานได้
+local function setNoTouch(on)
+    if not on then return restore(ntOriginal, "CanTouch") end
+    for i = 1, #carParts do cut(carParts[i], ntOriginal, "CanTouch") end
+end
+
+---------------------------------------------------------------- ระบบขับแบบนุ่ม (ยกจาก FreeCar)
+local vel, vyCur, rot, ctl = Vector3.zero, 0, nil, nil
+local function flatten(v)
+    local f = Vector3.new(v.X, 0, v.Z)
+    return f.Magnitude > 1e-3 and f.Unit or nil
+end
+local function resetDrive()
+    vel, vyCur, ctl, rot = Vector3.zero, 0, nil, nil
+end
+local function drive(car, seat, want, dt)
+    local root = seat.AssemblyRootPart or seat
+    if not ctl or ctl.root ~= root or ctl.car ~= car then
+        ctl = { root = root, car = car, noseLocal = root.CFrame:VectorToObjectSpace(seat.CFrame.LookVector) }
+        rot, vel, vyCur = root.CFrame.Rotation, Vector3.zero, 0
+    end
+    local flat = Vector3.new(want.X, 0, want.Z)
+    local dv = flat - vel
+    local stepH = CFG.Accel * dt
+    if dv.Magnitude > stepH then dv = dv.Unit * stepH end
+    vel = vel + dv
+    if flat == Vector3.zero and vel.Magnitude < 0.5 then vel = Vector3.zero end
+    -- หันหัวรถตามทิศที่วิ่ง
+    local dir = flatten(flat)
+    if dir then
+        local nose = CFrame.Angles(0, math.rad(CFG.NoseOffsetDeg), 0):VectorToWorldSpace(rot:VectorToWorldSpace(ctl.noseLocal))
+        local f = flatten(nose)
+        if f then
+            local ang = math.atan2(f:Cross(dir).Y, f:Dot(dir))
+            rot = CFrame.Angles(0, ang * (1 - math.exp(-CFG.TurnSmooth * dt)), 0) * rot
         end
-        table.clear(ncOriginal)
+    end
+    -- ตั้งรถให้ตรงเสมอ
+    local up = rot.UpVector
+    local axis = up:Cross(Vector3.yAxis)
+    if axis.Magnitude > 1e-4 then
+        local tilt = math.acos(math.clamp(up:Dot(Vector3.yAxis), -1, 1))
+        rot = CFrame.fromAxisAngle(axis.Unit, tilt * math.min(1, CFG.LevelRate * dt)) * rot
+    end
+    local stepV = CFG.VAccel * dt
+    vyCur = vyCur + math.clamp(want.Y - vyCur, -stepV, stepV)
+    driveParts(Vector3.new(vel.X, vyCur, vel.Z))
+    -- หมุนทั้งคันพร้อมกัน ตัวถังกับล้อไม่ฉีก
+    local cur = root.CFrame
+    local _, angDiff = (cur.Rotation:Inverse() * rot):ToAxisAngle()
+    if angDiff > 0.002 then
+        car:PivotTo(CFrame.new(cur.Position) * rot * cur:ToObjectSpace(car:GetPivot()))
     end
 end
 local function stopCar()
@@ -1065,6 +1135,7 @@ local function stopCar()
         driveParts(Vector3.zero)
     end
     setNoClip(false)
+    resetDrive()
 end
 
 ---------------------------------------------------------------- หลบสิ่งกีดขวาง
@@ -1097,6 +1168,8 @@ local function navigate(car, dir, dist, speed, now)
         CFrame.new(cf.Position.X, bottom + CFG.StepUp, cf.Position.Z),
         Vector3.new(width, 0.2, width), Vector3.new(0, -500, 0), rayParams)
     local ground = down and down.Position.Y
+    -- ระหว่างข้าม ให้วัดความสูงจากพื้นเดิม จึงไม่ไต่ต่อขึ้นไปเรื่อยๆ
+    local base = nav.climbY and nav.base or ground
 
     local boxH = math.max(size.Y - CFG.StepUp, 2)
     local reach = math.min(CFG.LookAhead + half, dist)
@@ -1114,14 +1187,18 @@ local function navigate(car, dir, dist, speed, now)
     local looping = now - nav.bestAt > 4
 
     local function climbOver(hit)
-        if not (hit and ground) then return false end
+        if not (hit and base) then return false end
+        local limit = base + CFG.MaxClimb
         local p = hit.Position + dir * 1.5
-        local top = workspace:Raycast(
-            Vector3.new(p.X, ground + CFG.MaxClimb, p.Z),
-            Vector3.new(0, -CFG.MaxClimb, 0), rayParams)
-        -- ไม่โดนอะไรจากด้านบน = จุดเริ่มยิงอยู่ในตัวตึก หรือของบางมาก ให้ใช้วิธีอ้อม
-        if not top or top.Position.Y < hit.Position.Y - 0.5 or top.Position.Y > ground + CFG.MaxClimb - 1 then return false end
-        nav.climbY = math.max(nav.climbY or 0, top.Position.Y + CFG.OverGap, hit.Position.Y + CFG.OverGap)
+        local top = workspace:Raycast(Vector3.new(p.X, limit, p.Z), Vector3.new(0, -CFG.MaxClimb, 0), rayParams)
+        if not top or top.Position.Y < hit.Position.Y - 0.5 or top.Position.Y > limit - 1 then return false end
+        -- เช็กซ้ำที่ความสูงที่จะข้าม: ถ้ายังชนอยู่แปลว่าเป็นตึก/ของสูง ให้อ้อม
+        local high = top.Position.Y + CFG.OverGap
+        local origin = Vector3.new(cf.Position.X, high + boxH / 2, cf.Position.Z)
+        if workspace:Blockcast(CFrame.lookAt(origin, origin + dir), Vector3.new(width, boxH, 1),
+            dir * (hit.Distance + 8), rayParams) then return false end
+        nav.base = base
+        nav.climbY = math.max(nav.climbY or 0, high)
         nav.climbUntil = now + 1.2
         nav.best, nav.bestAt = dist, now
         return true
@@ -1150,7 +1227,7 @@ local function navigate(car, dir, dist, speed, now)
                 end
             end
             if found then
-                if found ~= nav.angle then nav.angle, nav.angleUntil = found, now + 0.6 end
+                if found ~= nav.angle then nav.angle, nav.angleUntil = found, now + 1.2 end
                 heading = turned(found)
             else
                 speed = 0
@@ -1169,7 +1246,7 @@ local function navigate(car, dir, dist, speed, now)
     return Vector3.new(heading.X * speed, vy, heading.Z * speed)
 end
 
-local function step()
+local function step(dt)
     local char = lp.Character
     local hum = char and char:FindFirstChildOfClass("Humanoid")
     local seat = hum and hum.SeatPart
@@ -1177,6 +1254,7 @@ local function step()
     if car ~= curCar then
         if moving then stopCar() moving = false end
         curCar, nav = car, {}
+        resetDrive()
     end
     if not car then
         status("ขึ้นรถของตัวเองก่อน (นั่งที่คนขับ)")
@@ -1206,7 +1284,7 @@ local function step()
     if dist > (arrivedAt and CFG.LEAVE or CFG.ARRIVE) then
         arrivedAt = nil
         dir = d.Unit
-        speed = math.min(CFG.Speed, math.max(dist * 6, 8)) -- ชะลอตอนใกล้จุด
+        speed = math.min(CFG.Speed, math.max(math.sqrt(CFG.Accel * dist), 6)) -- เบรกล่วงหน้า
         status(string.format("%s อีก %.0f studs", stage == "pickup" and "กำลังไปรับ" or "กำลังไปส่ง", dist))
     else
         arrivedAt = arrivedAt or now
@@ -1221,12 +1299,13 @@ local function step()
         v = navigate(car, dir, 0.1, 0, now)
         v = Vector3.new(0, v.Y, 0)
     end
-    driveParts(v)
+    setNoTouch(speed > 0)
+    drive(car, seat, v, dt)
 end
 
-bind(RunService.Stepped, function()
+bind(RunService.Stepped, function(_, dtRaw)
     if not alive() or not running then return end
-    local ok, err = pcall(step)
+    local ok, err = pcall(step, math.clamp(dtRaw or 1 / 60, 1 / 240, 1 / 20))
     if not ok then
         warn("[TAXI] error: " .. tostring(err))
         status("error: " .. tostring(err))
