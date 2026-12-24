@@ -931,7 +931,7 @@ local function bind(sig, fn)
 end
 
 local CFG = {
-    HEIGHT_BASE = 254, -- ความสูงถนนปกติของเกม (ค่าเดียวกับ FreeCar) รถจะไม่ต่ำกว่านี้
+    HEIGHT_BASE = 253, -- ความสูงถนนปกติของเกม (ค่าเดียวกับ FreeCar) รถจะไม่ต่ำกว่านี้
     FOLDER = "Vehicles",
     OWNER_FIELD = "OwnerUserId",
     OWN_ONLY = true,
@@ -948,8 +948,8 @@ local CFG = {
     LookAhead = 45,    -- ระยะมองหาสิ่งกีดขวาง (studs)
     StepUp = 4,        -- ของเตี้ยกว่านี้ถือเป็นพื้น/ฟุตบาท ไม่ต้องหลบ
     Clearance = 0.5,   -- ช่องว่างใต้ท้องรถกับพื้น
-    OverGap = 3,       -- ช่องว่างตอนบินข้าม
-    MaxClimb = 12,     -- ข้ามได้เฉพาะของสูงไม่เกินนี้ (18 studs ประมาณ 5 เมตร)
+    OverGap = 1.5,       -- ช่องว่างตอนบินข้าม
+    MaxClimb = 11,     -- ลอยจากพื้นได้ไม่เกินนี้ (11 studs ประมาณ 3 เมตร)
 }
 
 -- จุดเชื่อม UI: ฝั่ง WindUI มาเปลี่ยนฟังก์ชันพวกนี้ (ตัวฟาร์มไม่รู้จัก UI)
@@ -1153,101 +1153,84 @@ local function updateFilter(car)
     rayParams.FilterDescendantsInstances = list
 end
 
-local ANGLES_NEAR = { 30, -30, 60, -60 }
-local ANGLES_WIDE = { 90, -90, 120, -120, 150, -150 }
+local ANGLES = { 20, 40, 60, 80, 100, 130 }
 
--- คืนความเร็ว (Vector3) ที่พารถไปหาเป้า โดยอ้อมก่อน ถ้าอ้อมไม่ได้ค่อยบินข้าม
+-- ของเตี้ย (ไม่เกิน MaxClimb) ข้ามไปตรงๆ ของสูง (เสา/ต้นไม้/ตึก) ค่อยอ้อม
 local function navigate(car, dir, dist, speed, now)
     updateFilter(car)
     local cf, size = car:GetBoundingBox()
-    -- แกนของรถบางคันไม่ตรงกับแกนโลก ต้องแปลงขนาดก่อน ไม่งั้นคำนวณท้องรถผิดแล้วจม
+    -- แกนของรถบางคันไม่ตรงกับแกนโลก ต้องแปลงขนาดก่อน
     local r, u, l = cf.RightVector, cf.UpVector, cf.LookVector
     local ex = math.abs(r.X) * size.X + math.abs(u.X) * size.Y + math.abs(l.X) * size.Z
     local ey = math.abs(r.Y) * size.X + math.abs(u.Y) * size.Y + math.abs(l.Y) * size.Z
     local ez = math.abs(r.Z) * size.X + math.abs(u.Z) * size.Y + math.abs(l.Z) * size.Z
     local bottom = cf.Position.Y - ey / 2
     local pivotY = car:GetPivot().Position.Y
-    local width = math.min(ex, ez) + 2
+    local width = math.min(ex, ez) + 1
     local half = math.max(ex, ez) / 2
 
-    -- พื้นใต้รถ: ยิงจากใต้ท้องรถลงไป จึงไม่นับหลังคา/สะพานที่อยู่เหนือหัว
     local down = workspace:Blockcast(
         CFrame.new(cf.Position.X, math.max(pivotY, bottom + CFG.StepUp), cf.Position.Z),
         Vector3.new(width, 0.2, width), Vector3.new(0, -500, 0), rayParams)
     local ground = down and down.Position.Y
-    -- ระหว่างข้าม ให้วัดความสูงจากพื้นเดิม จึงไม่ไต่ต่อขึ้นไปเรื่อยๆ
-    local base = nav.climbY and nav.base or ground
+    -- ระหว่างข้าม วัดจากพื้นเดิม จึงไม่ไต่สูงขึ้นเรื่อยๆ
+    local base = nav.climbY and nav.base or ground or bottom
 
     local boxH = math.max(ey - CFG.StepUp, 2)
     local reach = math.min(CFG.LookAhead + half, dist)
-    local function probe(v)
-        local origin = Vector3.new(cf.Position.X, bottom + CFG.StepUp + boxH / 2, cf.Position.Z)
+    -- ยิงกล่องไปข้างหน้า โดยให้ใต้กล่องอยู่ที่ความสูง y
+    local function probe(v, y)
+        local origin = Vector3.new(cf.Position.X, y + boxH / 2, cf.Position.Z)
         return workspace:Blockcast(CFrame.lookAt(origin, origin + v),
             Vector3.new(width, boxH, 1), v * reach, rayParams)
     end
+    local highY = base + CFG.MaxClimb - CFG.OverGap
     local function turned(a)
         return CFrame.Angles(0, math.rad(a), 0):VectorToWorldSpace(dir)
     end
 
-    -- ไม่เข้าใกล้เป้าขึ้นเลยนานเกินไป = วนอยู่หน้าสิ่งกีดขวาง ให้บินข้าม
-    if not nav.best or dist < nav.best - 10 then nav.best, nav.bestAt = dist, now end
-    local looping = now - nav.bestAt > 4
-
-    local function climbOver(hit)
-        if not (hit and base) then return false end
-        local limit = base + CFG.MaxClimb
-        local p = hit.Position + dir * 1.5
-        local top = workspace:Raycast(Vector3.new(p.X, limit, p.Z), Vector3.new(0, -CFG.MaxClimb, 0), rayParams)
-        if not top or top.Position.Y < hit.Position.Y - 0.5 or top.Position.Y > limit - 1 then return false end
-        -- เช็กซ้ำที่ความสูงที่จะข้าม: ถ้ายังชนอยู่แปลว่าเป็นตึก/ของสูง ให้อ้อม
-        local high = top.Position.Y + CFG.OverGap
-        local origin = Vector3.new(cf.Position.X, high + boxH / 2, cf.Position.Z)
-        if workspace:Blockcast(CFrame.lookAt(origin, origin + dir), Vector3.new(width, boxH, 1),
-            dir * (hit.Distance + 8), rayParams) then return false end
-        nav.base = base
-        nav.climbY = math.max(nav.climbY or 0, high)
-        nav.climbUntil = now + 1.2
-        nav.best, nav.bestAt = dist, now
-        return true
-    end
-
+    -- 1) เลือกทิศ: ดูเฉพาะของที่สูงเกินจะข้าม และยึดข้างเดิมไว้ ไม่สลับซ้ายขวาไปมา
     local heading = dir
-    local hit = probe(dir)
-    local climbing = nav.climbUntil and now < nav.climbUntil
-    if hit and (climbing or looping) and climbOver(hit) then
-        climbing = true
-    elseif hit then
+    if probe(dir, highY) then
+        nav.clearAt = nil
+        local first = nav.side or 1
         local found
-        if nav.angle and now < nav.angleUntil and not probe(turned(nav.angle)) then
-            found = nav.angle
-        else
-            for _, a in ipairs(ANGLES_NEAR) do
-                if not probe(turned(a)) then found = a break end
-            end
-        end
-        if not found and climbOver(hit) then
-            climbing = true
-        else
-            if not found then
-                for _, a in ipairs(ANGLES_WIDE) do
-                    if not probe(turned(a)) then found = a break end
+        for _, side in ipairs({ first, -first }) do
+            for _, a in ipairs(ANGLES) do
+                if not probe(turned(a * side), highY) then
+                    found, nav.side = turned(a * side), side
+                    break
                 end
             end
-            if found then
-                if found ~= nav.angle then nav.angle, nav.angleUntil = found, now + 1.2 end
-                heading = turned(found)
-            else
-                speed = 0
-                status("ทางตัน: หาทางอ้อม/บินข้ามไม่ได้ ลองขยับรถเอง")
-            end
+            if found then break end
         end
+        heading = found or dir -- หาทางไม่ได้ก็วิ่งตรง (NoClip อยู่) ดีกว่าค้างติดเสา
+    else
+        nav.clearAt = nav.clearAt or now
+        if now - nav.clearAt > 1 then nav.side = nil end
     end
-    if not climbing then nav.climbY = nil end
+
+    -- 2) มีของเตี้ยขวางทิศที่จะไป (รั้ว/กล่อง) ให้ยกขึ้นข้าม
+    local hit = probe(heading, math.min(bottom, base) + CFG.StepUp)
+    if hit then
+        local limit = base + CFG.MaxClimb
+        local p = hit.Position + heading
+        local center = Vector3.new(p.X, limit, p.Z)
+        local top = workspace:Blockcast(CFrame.lookAt(center, center + heading),
+            Vector3.new(width, 0.2, 3), Vector3.new(0, -CFG.MaxClimb, 0), rayParams)
+        local want = top and math.min(top.Position.Y + CFG.OverGap, limit) or limit
+        if not nav.climbY then nav.base = base end
+        nav.climbY = math.max(nav.climbY or want, want)
+        nav.climbUntil = now + 0.8
+        -- ใกล้จะชนแต่ยังยกไม่พ้น: ชะลอก่อน
+        if bottom < nav.climbY - 1 and hit.Distance < 14 then speed = math.min(speed, 8) end
+    elseif not (nav.climbUntil and now < nav.climbUntil) then
+        nav.climbY = nil
+    end
 
     local wantBottom = ground and (ground + CFG.Clearance) or bottom
     if nav.climbY then
         wantBottom = math.max(wantBottom, nav.climbY)
-        if bottom < nav.climbY - 1 then speed = 0 end -- ยกขึ้นให้พ้นก่อนค่อยเดินหน้า
     end
     -- ล็อกขั้นต่ำ: จุด pivot ของรถห้ามต่ำกว่าความสูงถนนปกติ
     wantBottom = math.max(wantBottom, bottom + (CFG.HEIGHT_BASE - pivotY))
