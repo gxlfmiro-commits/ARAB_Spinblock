@@ -948,7 +948,7 @@ local CFG = {
     LevelRate = 4,     -- ความเร็วในการตั้งรถให้ตรง
     NoseOffsetDeg = 0, -- ถ้ารถหันข้าง/ถอยหลังให้ปรับเป็น 90, -90 หรือ 180
     LookAhead = 45,    -- ระยะมองหาสิ่งกีดขวาง (studs)
-    StepUp = 2,        -- ของเตี้ยกว่านี้ถือเป็นพื้น/ฟุตบาท ไม่ต้องหลบ
+    StepUp = 2.5,       -- ของเตี้ยกว่านี้ถือเป็นพื้น/ฟุตบาท ไม่ต้องหลบ
     OverGap = 1.5,     -- เผื่อช่องว่างเหนือของที่กระโดดข้าม
     JumpMax = 1.5,     -- ลอยต่อครั้งได้นานสุดกี่วินาที แล้วต้องลง       -- ช่องว่างตอนบินข้าม
     MaxClimb = 11,     -- กระโดดได้สูงไม่เกินนี้ (11 studs ประมาณ 3 เมตร)
@@ -1071,6 +1071,10 @@ local function setNoClip(on)
         return
     end
     for i = 1, #carParts do cut(carParts[i], ncOriginal, "CanCollide") end
+    -- ผู้โดยสารที่เชื่อมติดกับรถต้องทะลุด้วย ไม่งั้นลูกค้าเกี่ยวของ
+    if carParts[1] then
+        for _, p in ipairs(carParts[1]:GetConnectedParts(true)) do cut(p, ncOriginal, "CanCollide") end
+    end
     local ch = lp.Character
     if ch then
         for _, d in ipairs(ch:GetDescendants()) do
@@ -1148,6 +1152,7 @@ local function stopCar()
     setNoClip(false)
     resetDrive()
 end
+
 ---------------------------------------------------------------- กระโดดข้ามของเตี้ย (ของสูงทะลุผ่านด้วย NoClip)
 local rayParams = RaycastParams.new()
 rayParams.FilterType = Enum.RaycastFilterType.Exclude
@@ -1166,25 +1171,65 @@ local function updateFilter(car)
 end
 
 -- คืนความเร็ว: แนวราบวิ่งตรงหาเป้า แนวดิ่งอยู่ระดับถนน (baseY) ยกเฉพาะตอนกระโดด
+-- ชื่อของที่ไม่ต้องกระโดดข้าม (เพิ่มเองได้)
+local SOFT = { "bush", "leaf", "leaves", "foliage", "grass", "flower", "hedge", "plant", "snow", "effect", "marker", "zone", "trigger", "hitbox" }
+local function isSolid(p)
+    if p:IsA("Terrain") then return true end
+    if not p.CanCollide or p.Transparency > 0.9 then return false end
+    local m = p
+    for _ = 1, 3 do
+        if not m or m == workspace then break end
+        if m:IsA("Model") and m:FindFirstChildOfClass("Humanoid") then return false end -- ลูกค้า/NPC
+        local name = string.lower(m.Name)
+        for _, word in ipairs(SOFT) do
+            if string.find(name, word, 1, true) then return false end
+        end
+        m = m.Parent
+    end
+    return true
+end
+-- ยิงกล่องโดยมองข้ามของที่ไม่แข็ง
+local function solidCast(cf, size, way)
+    local skip = table.clone(rayParams.FilterDescendantsInstances)
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.RespectCanCollide = true
+    for _ = 1, 8 do
+        params.FilterDescendantsInstances = skip
+        local hit = workspace:Blockcast(cf, size, way, params)
+        if not hit or isSolid(hit.Instance) then return hit end
+        skip[#skip + 1] = hit.Instance
+    end
+    return nil
+end
+-- ขนาดจริงของรถทั้งคัน: กว้าง ยาว สูง (ไม่เพี้ยนตอนรถหันเฉียง)
+local function carSize(car)
+    local cf, size = car:GetBoundingBox()
+    local axes = {
+        { math.abs(cf.RightVector.Y), size.X },
+        { math.abs(cf.UpVector.Y), size.Y },
+        { math.abs(cf.LookVector.Y), size.Z },
+    }
+    table.sort(axes, function(x, y) return x[1] > y[1] end)
+    local height, p, q = axes[1][2], axes[2][2], axes[3][2]
+    return cf, math.min(p, q), math.max(p, q), height
+end
+
 local function navigate(car, dir, dist, speed, now)
     local P = car:GetPivot().Position
     local wantY = baseY
     if speed > 0 then
         updateFilter(car)
-        local cf, size = car:GetBoundingBox()
-        local r, u, l = cf.RightVector, cf.UpVector, cf.LookVector
-        local ex = math.abs(r.X) * size.X + math.abs(u.X) * size.Y + math.abs(l.X) * size.Z
-        local ey = math.abs(r.Y) * size.X + math.abs(u.Y) * size.Y + math.abs(l.Y) * size.Z
-        local ez = math.abs(r.Z) * size.X + math.abs(u.Z) * size.Y + math.abs(l.Z) * size.Z
-        local width, length = math.min(ex, ez) + 1, math.max(ex, ez)
+        local cf, width, length, ey = carSize(car)
+        width = width + 1
         -- ระดับใต้ท้องรถตอนวิ่งบนถนน
         local roadBottom = baseY - (P.Y - (cf.Position.Y - ey / 2))
+
         local low = roadBottom + CFG.StepUp
         local boxH = math.max(ey - CFG.StepUp, 2)
         local function probe(v, y, range)
             local origin = Vector3.new(cf.Position.X, y + boxH / 2, cf.Position.Z)
-            return workspace:Blockcast(CFrame.lookAt(origin, origin + v),
-                Vector3.new(width, boxH, 1), v * range, rayParams)
+            return solidCast(CFrame.lookAt(origin, origin + v), Vector3.new(width, boxH, 1), v * range)
         end
         local highY = roadBottom + CFG.MaxClimb - CFG.OverGap
 
@@ -1193,16 +1238,18 @@ local function navigate(car, dir, dist, speed, now)
         -- ของเตี้ย (รั้ว/กล่อง): กระโดดตอนเกือบชิด
         local hit = probe(dir, low, math.min(CFG.LookAhead + length / 2, dist))
         -- เช็กความสูงแค่ตรงตัวของนั้น ตึกที่อยู่ไกลข้างหลังจะไม่ทำให้เลิกกระโดด
-        local canJump = hit and not probe(dir, highY, hit.Distance + 4)
+        -- ต้องเป็นผนังตั้ง (ไม่ใช่เนิน) และไม่กระโดดตอนใกล้ถึงจุดรับ/ส่ง
+        local canJump = hit and math.abs(hit.Normal.Y) < 0.5 and dist > length
+            and not probe(dir, highY, hit.Distance + 4)
         if canJump and hit.Distance - length / 2 <= CFG.JumpDist and now >= (nav.restUntil or 0) and not nav.jumpStart then
             local limit = roadBottom + CFG.MaxClimb
             local p = hit.Position + dir
             local center = Vector3.new(p.X, limit, p.Z)
-            local top = workspace:Blockcast(CFrame.lookAt(center, center + dir),
-                Vector3.new(width, 0.2, 3), Vector3.new(0, -CFG.MaxClimb, 0), rayParams)
-            local rise = top and (top.Position.Y + CFG.OverGap - roadBottom) or CFG.MaxClimb
+            local top = solidCast(CFrame.lookAt(center, center + dir),
+                Vector3.new(width, 0.2, 3), Vector3.new(0, -CFG.MaxClimb, 0))
+            local rise = top and top.Position.Y > low and (top.Position.Y + CFG.OverGap - roadBottom) or 0
             nav.rise = math.clamp(rise, 0, CFG.MaxClimb)
-            nav.jumpStart, nav.lastBlock = now, now
+            nav.jumpStart, nav.lastBlock = rise > 0 and now or nil, now
             -- ดีดขึ้นทันทีในเฟรมเดียว ไม่งั้นระยะชิดแค่นี้ยกไม่ทัน
             local lift = Vector3.new(0, baseY + nav.rise - P.Y, 0)
             car:PivotTo(car:GetPivot() + lift)
@@ -1214,7 +1261,11 @@ local function navigate(car, dir, dist, speed, now)
             local under = workspace:GetPartBoundsInBox(
                 CFrame.new(cf.Position.X, low + CFG.MaxClimb / 2, cf.Position.Z),
                 Vector3.new(width, CFG.MaxClimb, length), overParams)
-            if canJump or #under > 0 then nav.lastBlock = now end
+            local blocked = canJump
+            for _, p in ipairs(under) do
+                if isSolid(p) then blocked = true break end
+            end
+            if blocked then nav.lastBlock = now end
             if now - nav.lastBlock > 0.08 or now - nav.jumpStart > CFG.JumpMax then
                 nav.jumpStart = nil
                 nav.restUntil = now + 0.1
@@ -1235,7 +1286,7 @@ local function flatDist(x, y)
 end
 local function planRoute(r, start, goal)
     task.spawn(function()
-        for _, radius in ipairs({ 5, 2 }) do -- ลองเผื่อความกว้างรถก่อน ถ้าทางแคบค่อยลดลง
+        for _, radius in ipairs({ r.radius, 3 }) do -- ลองเผื่อความกว้างรถก่อน ถ้าทางแคบค่อยลดลง
             local ok, points = pcall(function()
                 local path = Pathfinding:CreatePath({ AgentRadius = radius, AgentHeight = 5, AgentCanJump = true, WaypointSpacing = 8 })
                 path:ComputeAsync(start, goal)
@@ -1256,14 +1307,13 @@ local function nextPoint(car, P, goal, now)
         stale = finished or retry
     end
     if stale then
-        local cf, size = car:GetBoundingBox()
-        local half = (math.abs(cf.RightVector.Y) * size.X + math.abs(cf.UpVector.Y) * size.Y + math.abs(cf.LookVector.Y) * size.Z) / 2
-        local start = Vector3.new(P.X, cf.Position.Y - half + 2, P.Z)
+        local cf, width, _, height = carSize(car)
+        local start = Vector3.new(P.X, cf.Position.Y - height / 2 + 2, P.Z)
         -- ไกลมากให้คิดทีละช่วง เพราะแมปส่วนไกลอาจยังไม่โหลด
         local far = flatDist(P, goal) > 350
         local aim = goal
         if far then aim = start + Vector3.new(goal.X - P.X, 0, goal.Z - P.Z).Unit * 300 end
-        route = { car = car, goal = goal, busy = true, i = 2, partial = far }
+        route = { car = car, goal = goal, busy = true, i = 2, partial = far, radius = width / 2 + 1 }
         planRoute(route, start, aim)
     end
     if route.busy then return nil end
@@ -1273,6 +1323,32 @@ local function nextPoint(car, P, goal, now)
     end
     local wp = route.points[route.i]
     return wp and wp.Position or goal
+end
+
+---------------------------------------------------------------- ข้อมูลรถ + กันโดนดึงกลับ
+local speedCap, lastPos, lastDir = math.huge, nil, nil
+local function describeCar(car, seat)
+    local info = { "รถ: " .. car.Name }
+    for k, v in pairs(car:GetAttributes()) do
+        local key = string.lower(k)
+        if key:find("speed") or key:find("type") or key:find("class") or key:find("model") then
+            info[#info + 1] = k .. " = " .. tostring(v)
+        end
+    end
+    if seat:IsA("VehicleSeat") then info[#info + 1] = "MaxSpeed ที่เบาะ = " .. tostring(seat.MaxSpeed) end
+    local _, width, length = carSize(car)
+    info[#info + 1] = string.format("กว้าง %.0f ยาว %.0f studs | ฟาร์มตั้งไว้ %d", width, length, CFG.Speed)
+    local text = table.concat(info, " | ")
+    print("[TAXI] " .. text)
+    notify(text)
+end
+-- ถ้าตำแหน่งเด้งถอยหลังสวนทางที่ขับ = เกมดึงกลับ ให้ลดความเร็ว
+local function checkPull(pos, dir, speed)
+    if lastPos and speed > 20 and dir:Dot(lastDir) > 0.9 and (pos - lastPos):Dot(dir) < -6 then
+        speedCap = math.max(30, math.min(speedCap, CFG.Speed) - 10)
+        notify("โดนดึงกลับ ลดความเร็วเหลือ " .. speedCap)
+    end
+    lastPos, lastDir = pos, dir
 end
 
 local function step(dt)
@@ -1285,6 +1361,8 @@ local function step(dt)
         curCar, nav = car, {}
         baseY = car and car:GetPivot().Position.Y -- จำระดับถนนตอนขึ้นรถ
         resetDrive()
+        speedCap, lastPos = math.huge, nil
+        if car then describeCar(car, seat) end
     end
     if not car then
         status("ขึ้นรถของตัวเองก่อน (นั่งที่คนขับ)")
@@ -1342,9 +1420,12 @@ local function step(dt)
         status(string.format("จอดรอลูกค้า%sรถ (%.0f วิ)", stage == "pickup" and "ขึ้น" or "ลง", now - arrivedAt))
     end
     local v
+    speed = math.min(speed, speedCap)
     if speed > 0 then
+        checkPull(P.Position, dir, speed)
         v = navigate(car, dir, dist, speed, now)
     else
+        lastPos = nil
         -- ถึงจุดรับ/ส่ง: ลงระดับถนนแล้วจอดนิ่ง (ยัง NoClip จนจบงาน)
         nav = {}
         v = navigate(car, Vector3.zero, 0, 0, now)
