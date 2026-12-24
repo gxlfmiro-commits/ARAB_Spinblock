@@ -937,10 +937,11 @@ local CFG = {
     Speed = 70,         -- ความเร็วรถ (studs/วินาที)
     ARRIVE = 5,         -- ห่างจากจุดไม่เกินนี้ (แนวราบ) ถือว่าถึงแล้ว
     LEAVE = 12,         -- จอดรอแล้ว จะขยับใหม่ก็ต่อเมื่อหลุดจากจุดเกินนี้
-    VGain = 4,
-    VSpeed = 45,
+    VGain = 10,
+    VSpeed = 90,
+    JumpDist = 3,      -- หน้ารถห่างของเท่านี้ค่อยกระโดด (เกือบชิด)
     Accel = 60,        -- ความเร่ง/เบรกแนวราบ (ยิ่งน้อยยิ่งนุ่ม)
-    VAccel = 200,       -- ความเร่งแนวดิ่ง
+    VAccel = 900,       -- ความเร่งแนวดิ่ง
     TurnSmooth = 5,    -- ความนุ่มตอนเลี้ยว
     LevelRate = 4,     -- ความเร็วในการตั้งรถให้ตรง
     NoseOffsetDeg = 0, -- ถ้ารถหันข้าง/ถอยหลังให้ปรับเป็น 90, -90 หรือ 180
@@ -1047,8 +1048,8 @@ local function driveParts(v)
     end
 end
 -- NoClip + กันดาเมจ: แตะเฉพาะค่าที่เดิมเป็น true แล้วคืนให้ตอนหยุด
-local ncOriginal = setmetatable({}, { __mode = "k" })
-local ntOriginal = setmetatable({}, { __mode = "k" })
+local ncOriginal = {}
+local ntOriginal = {}
 local function restore(saved, prop)
     for p in pairs(saved) do
         if p.Parent then pcall(function() p[prop] = true end) end
@@ -1129,15 +1130,22 @@ local function drive(car, seat, want, dt)
         car:PivotTo(CFrame.new(cur.Position) * rot * cur:ToObjectSpace(car:GetPivot()))
     end
 end
+-- ถ้ารถต่ำกว่าถนน ให้ยกกลับ
+local function liftToRoad(car)
+    local P = car:GetPivot()
+    if baseY and P.Position.Y < baseY - 0.5 then
+        car:PivotTo(P + Vector3.new(0, baseY - P.Position.Y + 0.3, 0))
+    end
+end
 local function stopCar()
     if curCar and curCar.Parent then
+        liftToRoad(curCar)
         refreshParts(curCar, true)
         driveParts(Vector3.zero)
     end
     setNoClip(false)
     resetDrive()
 end
-
 ---------------------------------------------------------------- กระโดดข้ามของเตี้ย (ของสูงทะลุผ่านด้วย NoClip)
 local rayParams = RaycastParams.new()
 rayParams.FilterType = Enum.RaycastFilterType.Exclude
@@ -1181,7 +1189,7 @@ local function navigate(car, dir, dist, speed, now)
         local hit = probe(low)
         -- กระโดดเฉพาะของที่ข้ามพ้นได้ ถ้าที่ความสูงกระโดดยังชน (เสา/ตึก) ให้ทะลุไปเลย
         local canJump = hit and not probe(roadBottom + CFG.MaxClimb - CFG.OverGap)
-        if canJump and now >= (nav.restUntil or 0) and not nav.jumpStart then
+        if canJump and hit.Distance - length / 2 <= CFG.JumpDist and now >= (nav.restUntil or 0) and not nav.jumpStart then
             local limit = roadBottom + CFG.MaxClimb
             local p = hit.Position + dir
             local center = Vector3.new(p.X, limit, p.Z)
@@ -1190,6 +1198,10 @@ local function navigate(car, dir, dist, speed, now)
             local rise = top and (top.Position.Y + CFG.OverGap - roadBottom) or CFG.MaxClimb
             nav.rise = math.clamp(rise, 0, CFG.MaxClimb)
             nav.jumpStart, nav.lastBlock = now, now
+            -- ดีดขึ้นทันทีในเฟรมเดียว ไม่งั้นระยะชิดแค่นี้ยกไม่ทัน
+            local lift = Vector3.new(0, baseY + nav.rise - P.Y, 0)
+            car:PivotTo(car:GetPivot() + lift)
+            P = P + lift
         end
 
         if nav.jumpStart then
@@ -1198,12 +1210,11 @@ local function navigate(car, dir, dist, speed, now)
                 CFrame.new(cf.Position.X, low + CFG.MaxClimb / 2, cf.Position.Z),
                 Vector3.new(width, CFG.MaxClimb, length), overParams)
             if canJump or #under > 0 then nav.lastBlock = now end
-            if now - nav.lastBlock > 0.2 or now - nav.jumpStart > CFG.JumpMax then
+            if now - nav.lastBlock > 0.08 or now - nav.jumpStart > CFG.JumpMax then
                 nav.jumpStart = nil
-                nav.restUntil = now + 0.3
+                nav.restUntil = now + 0.1
             else
                 wantY = baseY + nav.rise
-                if hit and P.Y < wantY - 1 and hit.Distance < 12 then speed = math.min(speed, 20) end
             end
         end
     end
@@ -1237,6 +1248,18 @@ local function step(dt)
         return
     end
     askedJob = false
+    if not target then
+        -- จบเที่ยวแล้ว/รอลูกค้า: ประคองรถไว้บนถนน ไม่ปล่อยให้ร่วง
+        refreshParts(car)
+        setNoClip(true)
+        setNoTouch(false)
+        liftToRoad(car)
+        nav = {}
+        drive(car, seat, navigate(car, Vector3.zero, 0, 0, os.clock()), dt)
+        moving = true
+        status("รอลูกค้าเรียก...")
+        return
+    end
     local P = car:GetPivot()
     refreshParts(car)
     setNoClip(true) -- กันรถกระเด็น/ล้อเกี่ยว (การหลบใช้ raycast)
@@ -1302,7 +1325,7 @@ local function stopFarm()
     status("หยุดแล้ว")
     Hooks.running(false)
 end
-env.TaxiFarmStop = function() running = false end
+env.TaxiFarmStop = stopFarm -- รันสคริปต์ซ้ำต้องคืนค่าการชนด้วย
 
 local TX = { cfg = CFG, hooks = Hooks }
 function TX.start() startFarm() end
