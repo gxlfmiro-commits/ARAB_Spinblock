@@ -1148,7 +1148,6 @@ local function stopCar()
     setNoClip(false)
     resetDrive()
 end
-
 ---------------------------------------------------------------- กระโดดข้ามของเตี้ย (ของสูงทะลุผ่านด้วย NoClip)
 local rayParams = RaycastParams.new()
 rayParams.FilterType = Enum.RaycastFilterType.Exclude
@@ -1167,7 +1166,6 @@ local function updateFilter(car)
 end
 
 -- คืนความเร็ว: แนวราบวิ่งตรงหาเป้า แนวดิ่งอยู่ระดับถนน (baseY) ยกเฉพาะตอนกระโดด
-local ANGLES = { 30, 55, 80, 110 }
 local function navigate(car, dir, dist, speed, now)
     local P = car:GetPivot().Position
     local wantY = baseY
@@ -1190,32 +1188,9 @@ local function navigate(car, dir, dist, speed, now)
         end
         local highY = roadBottom + CFG.MaxClimb - CFG.OverGap
 
-        -- 1) ของสูง (เสา/ต้นไม้/ตึก): เลี้ยวอ้อม และยึดทิศไว้ครู่หนึ่ง ไม่ส่ายไปมา
-        local turnRange = math.min(length / 2 + CFG.TurnDist, dist)
-        local function turned(ang)
-            return CFrame.Angles(0, math.rad(ang), 0):VectorToWorldSpace(dir)
-        end
-        local angle = 0
-        if nav.angle and now < nav.holdUntil and not probe(turned(nav.angle), highY, turnRange) then
-            angle = nav.angle
-        elseif probe(dir, highY, turnRange) then
-            local first = nav.side or 1
-            for _, ang in ipairs(ANGLES) do
-                for _, side in ipairs({ first, -first }) do
-                    if angle == 0 and not probe(turned(ang * side), highY, turnRange) then
-                        angle = ang * side
-                        nav.angle, nav.side, nav.holdUntil = angle, side, now + 0.5
-                    end
-                end
-                if angle ~= 0 then break end
-            end
-        end
-        if angle ~= 0 then
-            dir = turned(angle)
-            speed = math.min(speed, CFG.TurnSpeed)
-        end
-
-        -- 2) ของเตี้ย (รั้ว/กล่อง): กระโดดตอนเกือบชิด
+        -- ทิศวิ่งคือเส้นตรงไปหาเป้าเสมอ ไม่เลี้ยวอ้อม จึงไม่วนอยู่กับที่
+        -- ของสูงทะลุผ่านด้วย NoClip ส่วนของเตี้ยกระโดดข้าม
+        -- ของเตี้ย (รั้ว/กล่อง): กระโดดตอนเกือบชิด
         local hit = probe(dir, low, math.min(CFG.LookAhead + length / 2, dist))
         -- เช็กความสูงแค่ตรงตัวของนั้น ตึกที่อยู่ไกลข้างหลังจะไม่ทำให้เลิกกระโดด
         local canJump = hit and not probe(dir, highY, hit.Distance + 4)
@@ -1250,6 +1225,54 @@ local function navigate(car, dir, dist, speed, now)
     end
     local vy = math.clamp((wantY - P.Y) * CFG.VGain, -CFG.VSpeed, CFG.VSpeed)
     return Vector3.new(dir.X * speed, vy, dir.Z * speed)
+end
+
+---------------------------------------------------------------- เส้นทางอ้อมสิ่งกีดขวาง (คิดครั้งเดียว แล้วขับตาม จึงไม่วน)
+local Pathfinding = game:GetService("PathfindingService")
+local route = nil
+local function flatDist(x, y)
+    return Vector3.new(x.X - y.X, 0, x.Z - y.Z).Magnitude
+end
+local function planRoute(r, start, goal)
+    task.spawn(function()
+        for _, radius in ipairs({ 5, 2 }) do -- ลองเผื่อความกว้างรถก่อน ถ้าทางแคบค่อยลดลง
+            local ok, points = pcall(function()
+                local path = Pathfinding:CreatePath({ AgentRadius = radius, AgentHeight = 5, AgentCanJump = true, WaypointSpacing = 8 })
+                path:ComputeAsync(start, goal)
+                assert(path.Status == Enum.PathStatus.Success)
+                return path:GetWaypoints()
+            end)
+            if ok then r.points = points break end
+        end
+        r.busy, r.doneAt = false, os.clock()
+    end)
+end
+-- คืนจุดถัดไปที่ต้องขับไป (nil = กำลังคิดเส้นทาง)
+local function nextPoint(car, P, goal, now)
+    local stale = not route or route.car ~= car or route.goal ~= goal
+    if not stale and not route.busy then
+        local finished = route.points and route.i > #route.points and route.partial
+        local retry = not route.points and now - route.doneAt > 3
+        stale = finished or retry
+    end
+    if stale then
+        local cf, size = car:GetBoundingBox()
+        local half = (math.abs(cf.RightVector.Y) * size.X + math.abs(cf.UpVector.Y) * size.Y + math.abs(cf.LookVector.Y) * size.Z) / 2
+        local start = Vector3.new(P.X, cf.Position.Y - half + 2, P.Z)
+        -- ไกลมากให้คิดทีละช่วง เพราะแมปส่วนไกลอาจยังไม่โหลด
+        local far = flatDist(P, goal) > 350
+        local aim = goal
+        if far then aim = start + Vector3.new(goal.X - P.X, 0, goal.Z - P.Z).Unit * 300 end
+        route = { car = car, goal = goal, busy = true, i = 2, partial = far }
+        planRoute(route, start, aim)
+    end
+    if route.busy then return nil end
+    if not route.points then return goal end -- หาเส้นทางไม่ได้: ตรงไปก่อน แล้วค่อยลองใหม่
+    while route.points[route.i] and flatDist(P, route.points[route.i].Position) < 7 do
+        route.i = route.i + 1
+    end
+    local wp = route.points[route.i]
+    return wp and wp.Position or goal
 end
 
 local function step(dt)
@@ -1305,6 +1328,15 @@ local function step(dt)
         dir = d.Unit
         speed = math.min(CFG.Speed, math.max(math.sqrt(CFG.Accel * dist), 6)) -- เบรกล่วงหน้า
         status(string.format("%s อีก %.0f studs", stage == "pickup" and "กำลังไปรับ" or "กำลังไปส่ง", dist))
+        local wp = nextPoint(car, P.Position, target, now)
+        if not wp then
+            speed, dir = 0, Vector3.zero
+            status("กำลังหาเส้นทาง...")
+        else
+            local to = Vector3.new(wp.X - P.Position.X, 0, wp.Z - P.Position.Z)
+            if to.Magnitude > 0.5 then dir = to.Unit end
+            if flatDist(wp, target) > 1 then speed = math.min(speed, 45) end -- ชะลอตามโค้ง
+        end
     else
         arrivedAt = arrivedAt or now
         status(string.format("จอดรอลูกค้า%sรถ (%.0f วิ)", stage == "pickup" and "ขึ้น" or "ลง", now - arrivedAt))
