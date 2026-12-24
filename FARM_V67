@@ -1010,6 +1010,7 @@ local CFG = {
     FOLDER = "Vehicles",
     OWNER_FIELD = "OwnerUserId",
     OWN_ONLY = true,
+    AUTO_SEAT = true, -- หลุดรถ/เกิดใหม่แล้วดึงรถมานั่งคนขับเอง
     Speed = 70,
     CornerSpeed = 45,  -- ความเร็วเฉพาะตอนเข้าโค้งหักศอก
             -- ความเร็วรถ (studs/วินาที)
@@ -1511,6 +1512,81 @@ local function checkStuck(P, goal, dist, now)
     if watch.count % 2 == 1 then watch.straightUntil = now + 5 end
     notify("ติดที่ " .. stuckText .. " กำลังเปลี่ยนเส้นทาง")
 end
+---------------------------------------------------------------- ดึงรถของเรามานั่งคนขับ
+local seatBusy, outSince = false, nil
+local function myCar()
+    local folder = workspace:FindFirstChild(CFG.FOLDER)
+    if not folder then return nil end
+    for _, m in ipairs(folder:GetChildren()) do
+        if m:IsA("Model") and matchesMe(m:GetAttribute(CFG.OWNER_FIELD)) then
+            local seat = m:FindFirstChildWhichIsA("VehicleSeat", true) or m:FindFirstChild("DriveSeat", true)
+            if seat then return m, seat end
+        end
+    end
+end
+local function trySit(seat, hum, sec)
+    pcall(seat.Sit, seat, hum)
+    local t0 = os.clock()
+    while os.clock() - t0 < sec do
+        if hum.SeatPart == seat then return true end
+        task.wait(0.05)
+    end
+    return false
+end
+-- วางรถไว้ข้างตัวละครบนพื้น (ไม่ซ้อนตัว กันกระเด็น)
+local function bringCar(car, char, hrp)
+    local cf, width = carSize(car)
+    local _, size = car:GetBoundingBox()
+    local pivot = car:GetPivot()
+    local spot = hrp.Position + hrp.CFrame.RightVector * (math.max(width, size.X) / 2 + 3)
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances = { car, char }
+    params.RespectCanCollide = true
+    local ground = workspace:Raycast(spot + Vector3.new(0, 3, 0), Vector3.new(0, -60, 0), params)
+    if not ground then return end
+    local _, _, _, height = carSize(car)
+    local rise = pivot.Position.Y - (cf.Position.Y - height / 2)
+    car:PivotTo(CFrame.new(spot.X, ground.Position.Y + rise + 0.2, spot.Z) * pivot.Rotation)
+    for _, p in ipairs(car:GetDescendants()) do
+        if p:IsA("BasePart") then
+            p.AssemblyLinearVelocity = Vector3.zero
+            p.AssemblyAngularVelocity = Vector3.zero
+        end
+    end
+end
+local function autoSeat(char, hum, now)
+    if not CFG.AUTO_SEAT or seatBusy then return end
+    if not hum or hum.Health <= 0 then outSince = nil return end
+    outSince = outSince or now
+    if now - outSince < 2 then return end -- รอให้เกิดใหม่/หลุดจนนิ่งก่อน
+    local car, seat = myCar()
+    if not car then
+        status("ไม่เจอรถของเรา: เรียกรถออกมาก่อน")
+        return
+    end
+    seatBusy = true
+    task.spawn(function()
+        local ok, err = pcall(function()
+            local hrp = char:FindFirstChild("HumanoidRootPart")
+            if not hrp then return end
+            if seat.Occupant and seat.Occupant ~= hum then return end
+            if hum.SeatPart then hum.Sit = false task.wait(0.2) end
+            status("กำลังดึงรถมานั่งคนขับ...")
+            bringCar(car, char, hrp)
+            task.wait(0.3)
+            if running and not trySit(seat, hum, 1.5) and seat.Parent then
+                -- ดึงรถไม่มา (เกมไม่ให้สิทธิ์ขยับ) ให้วาร์ปตัวไปที่รถแทน
+                char:PivotTo(seat.CFrame + Vector3.new(0, 3, 0))
+                task.wait(0.4)
+                if running and not trySit(seat, hum, 1.5) then notify("ขึ้นรถไม่สำเร็จ จะลองใหม่") end
+            end
+        end)
+        if not ok then warn("[TAXI] ดึงรถพัง: " .. tostring(err)) end
+        outSince, seatBusy = os.clock() + 1, false
+    end)
+end
+
 local function step(dt)
     local char = lp.Character
     local hum = char and char:FindFirstChildOfClass("Humanoid")
@@ -1526,8 +1602,16 @@ local function step(dt)
     end
     if not car then
         status("ขึ้นรถของตัวเองก่อน (นั่งที่คนขับ)")
+        autoSeat(char, hum, os.clock())
         return
     end
+    -- นั่งผิดที่ (เบาะโดยสาร) ให้ย้ายไปคนขับ
+    local _, driver = myCar()
+    if driver and seat ~= driver and not seat:IsA("VehicleSeat") and not driver.Occupant and CFG.AUTO_SEAT then
+        autoSeat(char, hum, os.clock())
+        return
+    end
+    outSince = nil
     updateSpeed(car, seat, os.clock())
     if not taxiOn() then
         if moving then stopCar() moving = false end
@@ -1866,4 +1950,3 @@ do
         warn("[DEKOI] ไม่เจอตัวแปร tab ฟาร์มตรงตำแหน่งที่วางโค้ด -> ย้ายโค้ดไปไว้หลังบรรทัดที่สร้าง farmingTab หรือเรียก _G.DekoiBuildFarmUI(<tab ของนาย>)")
     end
 end
-
