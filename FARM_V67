@@ -1,953 +1,171 @@
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
-local UIS = game:GetService("UserInputService")
-local RS = game:GetService("ReplicatedStorage")
 local CoreGui = game:GetService("CoreGui")
-local lp = Players.LocalPlayer
-local env = (typeof(getgenv) == "function" and getgenv()) or _G
-env.DekoiGen = (env.DekoiGen or 0) + 1
-local GEN = env.DekoiGen
-local function alive() return env.DekoiGen == GEN end
-if env.DekoiStop then pcall(env.DekoiStop) end
-if env.DekoiUnload then pcall(env.DekoiUnload) end
-for _, c in ipairs(env.DekoiConns or {}) do pcall(function() c:Disconnect() end) end
-local conns = {}
-env.DekoiConns = conns
-local function bind(sig, fn)
-    local c = sig:Connect(fn)
-    conns[#conns + 1] = c
-    return c
-end
-local C = {
-    accent = Color3.fromRGB(184, 144, 255), sub = Color3.fromRGB(168, 158, 198),
-    good = Color3.fromRGB(126, 232, 174), bad = Color3.fromRGB(255, 122, 150), warn = Color3.fromRGB(255, 214, 120),
-}
-local okLib, MacLib = pcall(function()
-    return loadstring(game:HttpGet("https://github.com/biggaboy212/Maclib/releases/latest/download/maclib.txt"))()
+local UserInputService = game:GetService("UserInputService")
+local Lighting = game:GetService("Lighting")
+local Workspace = game:GetService("Workspace")
+local TweenService = game:GetService("TweenService")
+local LocalPlayer = Players.LocalPlayer
+
+local ok, WindUI = pcall(function()
+    return loadstring(game:HttpGet("https://github.com/Footagesus/WindUI/releases/latest/download/main.lua"))()
 end)
-if not okLib or not MacLib then
-    warn("[DEKOI] โหลด MacLib ไม่สำเร็จ: " .. tostring(MacLib))
+if not ok or not WindUI then
+    warn("[DekHoI] โหลด WindUI ไม่สำเร็จ: " .. tostring(WindUI))
     return
 end
-pcall(function() MacLib:SetFolder("DekoiHub") end)
-local JOBS = {
-    { id = "delivery", th = "ส่งอาหาร", en = "Delivery" },
-}
-local selectedJob = JOBS[1]
-local Runners = {}
-local Strings = {
-    ["ไทย"] = {
-        FarmPrefix = "Auto Farm", SelectJob = "เลือกงาน", Hide = "ซ่อน UI", Language = "ภาษา",
-        Status = "สถานะ: ", DepositTitle = "━ เงินใน ATM ━", Fails = " ครั้ง", deliveryDone = "ส่งแล้ว: ", deliveryFail = "พลาด: ", deliveryIncome = "รายได้: ", JobTitle = "━ สถิติงาน: ", Delivered = "ส่งแล้ว: ", Failed = "พลาด: ",
-        Round = "รอบฝากเงิน: ", JobLv = "เลเวลงาน: ", Times = " รอบ",
-        IncomeTitle = "━ รายได้ ━", Earned = "รวมเป็นเงิน: ", PerHour = "ต่อชั่วโมง: ",
-        Deposited = "เงินใน ATM: ", Bank = "เงินธนาคาร: ", Hand = "เงินในมือ: ",
-        PlayerTitle = "━ ผู้เล่น ━", Player = "ตัวละคร: ", Level = "เลเวล: ", Server = "เซิร์ฟเวอร์: ",
-        Lang = "เปลี่ยนภาษาเป็นไทยแล้ว",
+
+local Window = WindUI:CreateWindow({
+    Title = "DEKHOI Hub",
+    Icon = "door-open",
+    Author = "by KONPOK8",
+    Folder = "MyKonxHub",
+    Size = UDim2.fromOffset(580, 460),
+    MinSize = Vector2.new(560, 350),
+    MaxSize = Vector2.new(850, 560),
+    Transparent = true,
+    Theme = "Dark",
+    Resizable = true,
+    SideBarWidth = 200,
+    BackgroundImageTransparency = 0.42,
+    HideSearchBar = true,
+    ScrollBarEnabled = false,
+    
+    
+    -- ↓ Optional. You can remove it.
+    User = {
+        Enabled = true,
+        Anonymous = true,
+        Callback = function()
+            print("clicked")
+        end,
     },
-    ["English"] = {
-        FarmPrefix = "Auto Farm", SelectJob = "Select Job", Hide = "Hide UI", Language = "Language",
-        Status = "Status: ", DepositTitle = "━ ATM balance ━", Fails = " times", deliveryDone = "Delivered: ", deliveryFail = "Failed: ", deliveryIncome = "Income: ", JobTitle = "━ Job stats: ", Delivered = "Delivered: ", Failed = "Failed: ",
-        Round = "Deposit round: ", JobLv = "Job level: ", Times = " rounds",
-        IncomeTitle = "━ Income ━", Earned = "Total earned: ", PerHour = "Per hour: ",
-        Deposited = "ATM balance: ", Bank = "Bank: ", Hand = "On hand: ",
-        PlayerTitle = "━ Player ━", Player = "Character: ", Level = "Level: ", Server = "Server: ",
-        Lang = "Language set to English",
+    
+    --       remove this all, 
+    -- !  ↓  if you DON'T need the key system
+    KeySystem = { 
+        -- ↓ Optional. You can remove it.
+        Key = { "RYJN-GGDS-GGRH-ZAWT-DGEY", "0" },
+        
+        Note = "Key Purchase Channel. (TikTok)",
+        
+        -- ↓ Optional. You can remove it.
+        Thumbnail = {
+            Image = "rbxassetid://82474118010334",
+        },
+        
+        URL = "@gxlfmhenmht",
+        
+        SaveKey = false, -- automatically save and load the key.
+        
+        -- ↓ Optional. You can remove it.
+        -- API = {} ← Services. Read about it below ↓
     },
-}
-local CurrentLanguage = "ไทย"
-local function T(key) return Strings[CurrentLanguage][key] end
-local function jobName(j)
-    j = j or selectedJob
-    return CurrentLanguage == "ไทย" and j.th or j.en
-end
-local function jobLabel(j) return j.th .. " (" .. j.en .. ")" end
-local function farmName() return T("FarmPrefix") .. " " .. jobName() end
-local Window = MacLib:Window({
-    Title = "DEKOI Hub", Subtitle = "Farm", Size = UDim2.fromOffset(560, 340), DragStyle = 2,
-    DisabledWindowControls = {}, ShowUserInfo = true, Keybind = Enum.KeyCode.RightControl, AcrylicBlur = false,
 })
-local MainGroup = Window:TabGroup()
-local SettingsGroup = Window:TabGroup()
-local FarmTab = MainGroup:Tab({ Name = "ฟาร์ม" })
-local SettingsTab = SettingsGroup:Tab({ Name = "ตั้งค่า" })
-local FarmSection = FarmTab:Section({ Side = "Left" })
-local IncomeSection = FarmTab:Section({ Side = "Right" })
-local DepositSection = FarmTab:Section({ Side = "Right" })
-for _, j in ipairs(JOBS) do
-    j.section = FarmTab:Section({ Side = "Left" })
-end
-local SettingsLeft = SettingsTab:Section({ Side = "Left" })
-local E = {}
-local UI = { jobLevel = nil, jobExact = false, onToggle = nil, isRunning = false }
-local syncing = false
-local V, Lbl = {}, {}
-local function mk(sec, id, key, init)
-    V[id] = init or "-"
-    Lbl[id] = { key = key, el = sec:Label({ Text = T(key) .. V[id] }) }
-end
-local function paint(id)
-    local l = Lbl[id]
-    if l then pcall(function() l.el:UpdateName(T(l.key) .. V[id]) end) end
-end
-local function setV(id, value)
-    value = tostring(value)
-    if V[id] == value then return end
-    V[id] = value
-    paint(id)
-end
-local function notifyUI(text)
-    pcall(function() Window:Notify({ Title = "DEKOI Farm", Description = tostring(text):sub(1, 200), Lifetime = 3 }) end)
-end
-E.Job = FarmSection:Dropdown({
-    Name = T("SelectJob"), Search = false, Multi = false, Required = true,
-    Options = { jobLabel(JOBS[1]) }, Default = 1,
-    Callback = function(value)
-        for _, j in ipairs(JOBS) do
-            if jobLabel(j) == value then
-                if j ~= selectedJob then
-                    local r = Runners[selectedJob.id]
-                    if UI.isRunning and r then r.stop() end
-                    selectedJob = j
-                    pcall(function() E.Farm:UpdateName(farmName()) end)
-                end
-                break
-            end
-        end
-    end,
-}, "JobDropdown")
-E.Farm = FarmSection:Toggle({
-    Name = farmName(), Default = false,
-    Callback = function(value)
-        if syncing then return end
-        if UI.onToggle then UI.onToggle(value) end
-    end,
-}, "FarmToggle")
-pcall(function() E.Farm.IgnoreConfig = true end)
-mk(FarmSection, "Status", "Status", "พร้อมทำงาน")
-mk(IncomeSection, "IncomeTitle", "IncomeTitle", "")
-mk(IncomeSection, "Earned", "Earned", "$0")
-mk(DepositSection, "DepositTitle", "DepositTitle", "")
-mk(DepositSection, "Deposited", "Deposited", "$0")
-for _, j in ipairs(JOBS) do
-    mk(j.section, j.id .. "Title", "JobTitle", jobName(j) .. " ━")
-    mk(j.section, j.id .. "Done", j.id .. "Done", "0" .. T("Times"))
-    mk(j.section, j.id .. "Fail", j.id .. "Fail", "0" .. T("Fails"))
-end
-function UI.setStatus(text) setV("Status", text) end
-function UI.setRunning(on)
-    UI.isRunning = on
-    syncing = true
-    pcall(function() E.Farm:UpdateState(on) end)
-    syncing = false
-end
-function UI.setStats()
-    if UI.render then pcall(UI.render) end
-end
-local function SetLanguage(name)
-    if not Strings[name] then return end
-    CurrentLanguage = name
-    for id in pairs(Lbl) do paint(id) end
-    for _, j in ipairs(JOBS) do setV(j.id .. "Title", jobName(j) .. " ━") end
-    pcall(function() E.Farm:UpdateName(farmName()) end)
-    pcall(function() E.Job:UpdateName(T("SelectJob")) end)
-    pcall(function() E.HideButton:UpdateName(T("Hide")) end)
-    pcall(function() E.LanguageDropdown:UpdateName(T("Language")) end)
-    if UI.render then pcall(UI.render) end
-    notifyUI(T("Lang"))
-end
-local LangReady = false
-E.LanguageDropdown = SettingsLeft:Dropdown({
-    Name = T("Language"), Search = false, Multi = false, Required = true,
-    Options = { "ไทย", "English" }, Default = 1,
-    Callback = function(value) if LangReady then SetLanguage(value) end end,
-}, "LanguageDropdown")
-E.HideButton = SettingsLeft:Button({
-    Name = T("Hide"),
-    Callback = function() Window:SetState(false) end,
+
+Window:Tag({
+    Title = "Paid",
+    Icon = "lock-keyhole",
+    Color = Color3.fromHex("#63F86D"),
+    Radius = 13,
 })
-pcall(function() SettingsTab:InsertConfigSection("Right") end)
-FarmTab:Select()
-local function commas(n)
-    local t = tostring(math.floor(tonumber(n) or 0))
-    local out = t:reverse():gsub("(%d%d%d)", "%1,"):reverse()
-    return (out:gsub("^,", ""))
-end
-local function getBankMoney()
-    for k, v in pairs(lp:GetAttributes()) do
-        if type(v) == "number" and tostring(k):lower():find("bank", 1, true) then return v end
+
+Window:Tag({
+    Title = "Farm",
+    Icon = "wrench",
+    Color = Color3.fromHex("#F4320B"),
+    Radius = 13,
+})
+
+Window:EditOpenButton({ Enabled = false })
+
+local ScreenGui = Instance.new("ScreenGui")
+local ToggleBtn = Instance.new("ImageButton")
+
+ScreenGui.Name = "WindUI_Toggle"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.Parent = CoreGui
+
+ToggleBtn.Size = UDim2.new(0, 50, 0, 50)
+ToggleBtn.Position = UDim2.new(0, 20, 0.5, -25)
+ToggleBtn.BackgroundTransparency = 1
+ToggleBtn.Image = "rbxassetid://82474118010334" 
+ToggleBtn.Active = true
+ToggleBtn.Draggable = true
+ToggleBtn.Parent = ScreenGui
+
+local opened = true
+
+local function toggle()
+    opened = not opened
+    if Window.UI then
+        Window.UI.Enabled = opened
+    else
+        Window:Toggle()
     end
-    return tonumber(_G.XXBankBalance) or 0
-end
-local function SafeParent()
-    local ok, ui = pcall(function() return gethui and gethui() end)
-    if ok and ui then return ui end
-    local okCore = pcall(function()
-        local probe = Instance.new("Folder")
-        probe.Parent = CoreGui
-        probe:Destroy()
-    end)
-    if okCore then return CoreGui end
-    return lp:WaitForChild("PlayerGui")
-end
-do
-    local old = SafeParent():FindFirstChild("DekoiFloat")
-    if old then old:Destroy() end
-end
-local FloatGui = Instance.new("ScreenGui")
-FloatGui.Name = "DekoiFloat"
-FloatGui.ResetOnSpawn = false
-FloatGui.IgnoreGuiInset = true
-FloatGui.DisplayOrder = 999
-FloatGui.Parent = SafeParent()
-local FloatButton = Instance.new("TextButton")
-FloatButton.Size = UDim2.fromOffset(40, 40)
-FloatButton.Position = UDim2.new(0.5, -20, 0, 10)
-FloatButton.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
-FloatButton.BackgroundTransparency = 0.25
-FloatButton.Text = "UI"
-FloatButton.TextColor3 = Color3.fromRGB(255, 255, 255)
-FloatButton.TextSize = 16
-FloatButton.Font = Enum.Font.GothamBold
-FloatButton.AutoButtonColor = true
-FloatButton.Parent = FloatGui
-Instance.new("UICorner", FloatButton).CornerRadius = UDim.new(1, 0)
-local FloatStroke = Instance.new("UIStroke", FloatButton)
-FloatStroke.Color = Color3.fromRGB(90, 90, 90)
-FloatStroke.Thickness = 1
-local Dragging, Moved, DragStart, StartPos = false, false, nil, nil
-local function isTouch(i) return i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 end
-bind(FloatButton.InputBegan, function(input)
-    if isTouch(input) then
-        Dragging, Moved = true, false
-        DragStart, StartPos = input.Position, FloatButton.Position
-    end
-end)
-bind(UIS.InputChanged, function(input)
-    if Dragging and (input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseMovement) then
-        local delta = input.Position - DragStart
-        if delta.Magnitude > 6 then Moved = true end
-        if Moved then
-            FloatButton.Position = UDim2.new(StartPos.X.Scale, StartPos.X.Offset + delta.X, StartPos.Y.Scale, StartPos.Y.Offset + delta.Y)
-        end
-    end
-end)
-bind(UIS.InputEnded, function(input)
-    if isTouch(input) then
-        if Dragging and not Moved then Window:SetState(not Window:GetState()) end
-        Dragging = false
-    end
-end)
-local XX = RS:WaitForChild("XXSpin", 10)
-local BA = XX and XX:FindFirstChild("BaysideJobAction")
-local BE = XX and XX:FindFirstChild("BaysideJobEvent")
-local JE = XX and XX:FindFirstChild("JobEvent")
-local BK = XX and XX:FindFirstChild("BankAction")
-local netMod = XX and XX:FindFirstChild("XXNet")
-local okNet, XXNet = pcall(function() return netMod and require(netMod) end)
-local FARM_READY = BA and BE and JE and okNet and XXNet
-local CFG = {
-    BEACON_POS = Vector3.new(1544.5, 255.5, -527.8),
-    JOB_ATTR = "wacdonlas_delivery",
-    DEPOSIT_EVERY = 5,
-    PROBE_EVERY = 3,
-    FLY_SPEED = 120,
-    ASCEND_SPEED = 70,
-    SEAT_TRIES = 3,
-    SEAT_RESCAN = 30,
-    ANIM_WAIT = 1.0,
-    REQUIRE_ANIM = true,
-    SIT_SETTLE = 0.12,
-    UNDER_DEPTH = 25,
-    SAMPLE_STEP = 25,
-    MIN_Y_MARGIN = 30,
-    DELIVER_DIST = 5,
-    ATM_DIST = 2.5,
-    DELIVER_WAIT = 6,
-}
-local ORDERS = {
-    { id = "family", level = 45, name = "Family Meal" },
-    { id = "combo",  level = 25, name = "Combo Meal" },
-    { id = "burger", level = 10, name = "Burger Meal" },
-    { id = "drink",  level = 1,  name = "Drink" },
-}
-local running, target, active, delivered, clearedAt, gain = false, nil, false, false, nil, 0
-local fails, stuck, trips, earned, rounds = 0, 0, 0, 0, 0
-local failTotal, runAccum, runStart = 0, 0, nil
-local playerLevel, curOrder, needBeacon = nil, nil, false
-local function notify(text, d)
-    notifyUI(text)
-    print("[DEKOI] " .. tostring(text))
-end
-local function status(text, color)
-    UI.setStatus(text, color)
-end
-local function refreshStats() UI.setStats(trips, earned, rounds, CFG.DEPOSIT_EVERY) end
-local function readLevel()
-    local pg = lp:FindFirstChildOfClass("PlayerGui")
-    if not pg then return nil end
-    for _, g in ipairs(pg:GetChildren()) do
-        if g:IsA("ScreenGui") then
-            for _, d in ipairs(g:GetDescendants()) do
-                if d:IsA("TextLabel") then
-                    local n = d.Text:match("Your Delivery level:%s*(%d+)")
-                    if n then return tonumber(n) end
-                end
-            end
-        end
-    end
-    return nil
-end
-local function setLevel(lv, exact)
-    if not lv then return end
-    if exact then
-        if playerLevel and lv > playerLevel and UI.jobExact then
-            notify(("เลเวลส่งของขึ้นเป็น %d ไปรับงานที่ดีกว่าเดิม"):format(lv), 4)
-        end
-        playerLevel, UI.jobExact = lv, true
-    elseif not playerLevel or lv > playerLevel then
-        playerLevel, UI.jobExact = lv, false
-    end
-    UI.jobLevel = playerLevel
-end
-if FARM_READY then
-    bind(BE.OnClientEvent, function(kind, a, b, c)
-        if kind == "target" and a == "delivery" and typeof(b) == "Vector3" then
-            target, active, clearedAt = { pos = b, label = c }, true, nil
-        elseif kind == "clear" and a == "delivery" then
-            active, clearedAt = false, os.clock()
-        elseif kind == "toast" and type(a) == "string" and a:find("^Delivered") then
-            delivered = true
-            gain = tonumber(((a:match("%$([%d,]+)") or "0"):gsub(",", ""))) or 0
-        elseif kind == "orderMenu" then
-            task.delay(0.3, function()
-                setLevel(readLevel(), true)
-                for _, g in ipairs(lp.PlayerGui:GetChildren()) do
-                    if g:IsA("ScreenGui") and g.Enabled then
-                        for _, d in ipairs(g:GetDescendants()) do
-                            if d:IsA("TextLabel") and d.Text == "Wacdonlas Orders" then g.Enabled = false break end
-                        end
-                    end
-                end
-            end)
-        end
-    end)
-end
-local function chars()
-    local ch = lp.Character
-    local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
-    local hum = ch and ch:FindFirstChildOfClass("Humanoid")
-    if hrp and hum and hum.Health > 0 then return ch, hrp, hum end
-    return nil
-end
-local groundRP = RaycastParams.new()
-groundRP.FilterType = Enum.RaycastFilterType.Exclude
-groundRP.IgnoreWater = true
-pcall(function() groundRP.RespectCanCollide = true end)
-local function groundY(x, z)
-    local hit = workspace:Raycast(Vector3.new(x, 3000, z), Vector3.new(0, -6000, 0), groundRP)
-    return hit and hit.Position.Y or nil
-end
-local function undergroundY(from, to, ch)
-    groundRP.FilterDescendantsInstances = { ch }
-    local low = math.min(from.Y, to.Y)
-    local flat = Vector3.new(to.X - from.X, 0, to.Z - from.Z)
-    local steps = math.max(math.ceil(flat.Magnitude / CFG.SAMPLE_STEP), 1)
-    for i = 0, steps do
-        local x, z = from.X + flat.X * (i / steps), from.Z + flat.Z * (i / steps)
-        local y = groundY(x, z)
-        if y and y < low then low = y end
-    end
-    return math.max(low - CFG.UNDER_DEPTH, workspace.FallenPartsDestroyHeight + CFG.MIN_Y_MARGIN)
-end
-local busy = false
-local seatCache, seatScanAt = {}, 0
-local seatBad = setmetatable({}, { __mode = "k" })
-local colBackup = setmetatable({}, { __mode = "k" })
-local moved, lockedSeat, warnedNoSeat = {}, nil, false
-local BAD_WORDS = { "submarine", "boat", "ship", "yacht", "vehicle", "helicopter", "heli", "plane", "jet", "ferry", "train", "tank", "kayak", "jetski", "cart" }
-local function isVehicleSeat(s)
-    local p = s
-    while p and p ~= workspace do
-        local n = p.Name:lower()
-        for _, w in ipairs(BAD_WORDS) do if n:find(w, 1, true) then return true end end
-        p = p.Parent
-    end
-    return false
-end
-local function usable(s)
-    if not (s.Parent and s:IsA("Seat")) or s.Occupant or s.Disabled then return false end
-    local veh = workspace:FindFirstChild("Vehicles")
-    if veh and s:IsDescendantOf(veh) then return false end
-    if isVehicleSeat(s) then return false end
-    for _, p in ipairs(Players:GetPlayers()) do
-        if p.Character and s:IsDescendantOf(p.Character) then return false end
-    end
-    return true
-end
-local function scanSeats()
-    local list, n = {}, 0
-    for _, d in ipairs(workspace:GetDescendants()) do
-        if d:IsA("Seat") then list[#list + 1] = d end
-        n += 1
-        if n % 4000 == 0 then task.wait() end
-    end
-    seatCache, seatScanAt = list, os.clock()
-end
-local function candidates(hrp)
-    if #seatCache == 0 or os.clock() - seatScanAt > CFG.SEAT_RESCAN then scanSeats() end
-    local function build()
-        local list, now = {}, os.clock()
-        for _, s in ipairs(seatCache) do
-            if usable(s) and (seatBad[s] or 0) < now then list[#list + 1] = s end
-        end
-        return list
-    end
-    local list = build()
-    if #list == 0 and os.clock() - seatScanAt > 3 then scanSeats() list = build() end
-    local furn = {}
-    for _, s2 in ipairs(list) do if s2.Name == "FurnitureSeat" then furn[#furn + 1] = s2 end end
-    if #furn > 0 then list = furn end
-    if lockedSeat and not (lockedSeat.Parent and usable(lockedSeat) and (seatBad[lockedSeat] or 0) < os.clock()) then
-        lockedSeat = nil
-    end
-    table.sort(list, function(x, y)
-        if x == y then return false end
-        if x == lockedSeat then return true end
-        if y == lockedSeat then return false end
-        return (x.Position - hrp.Position).Magnitude < (y.Position - hrp.Position).Magnitude
-    end)
-    return list
-end
-local function seatGhost(seat)
-    if colBackup[seat] == nil then colBackup[seat] = seat.CanCollide end
-    seat.CanCollide = false
-end
-local function seatUnghost(seat)
-    local c = colBackup[seat]
-    if c ~= nil and seat.Parent then seat.CanCollide = c end
-    colBackup[seat] = nil
-end
-local function calm(seat, hrp, n)
-    for _ = 1, n or 3 do
-        seat.AssemblyLinearVelocity = Vector3.zero
-        seat.AssemblyAngularVelocity = Vector3.zero
-        if hrp then
-            hrp.AssemblyLinearVelocity = Vector3.zero
-            hrp.AssemblyAngularVelocity = Vector3.zero
-        end
-        RunService.Heartbeat:Wait()
-    end
-end
-local function sitAnimId(ch)
-    local a = ch and ch:FindFirstChild("Animate")
-    local sf = a and a:FindFirstChild("sit")
-    local anim = sf and sf:FindFirstChildWhichIsA("Animation")
-    return anim and anim.AnimationId
-end
-local function animOk(hum)
-    if not CFG.REQUIRE_ANIM then return true end
-    local animator = hum:FindFirstChildOfClass("Animator")
-    local id = sitAnimId(hum.Parent)
-    if not (animator and id and id ~= "") then return hum:GetState() == Enum.HumanoidStateType.Seated end
-    for _, t in ipairs(animator:GetPlayingAnimationTracks()) do
-        if t.IsPlaying and t.Animation and t.Animation.AnimationId == id then return true end
-    end
-    return false
-end
-local function isSeated(hum, hrp, seat)
-    return hum.SeatPart == seat and hum.Sit and (hrp.Position - seat.Position).Magnitude < 8
-end
-local function pullSeat(seat, hrp)
-    seatGhost(seat)
-    local want = hrp.CFrame * CFrame.new(0, -2.5, 0)
-    seat.AssemblyLinearVelocity = Vector3.zero
-    seat.AssemblyAngularVelocity = Vector3.zero
-    seat.CFrame = want
-    for _ = 1, 4 do
-        if (seat.Position - want.Position).Magnitude < 3 then return true end
-        task.wait(0.03)
-        seat.CFrame = want
-    end
-    return (seat.Position - hrp.Position).Magnitude < 6
-end
-local function sitOn(seat, hum, hrp)
-    for _ = 1, 2 do
-        if hum.Health <= 0 then return false end
-        if hum.SeatPart and hum.SeatPart ~= seat then hum.Sit = false task.wait(0.15) end
-        hrp.AssemblyLinearVelocity = Vector3.zero
-        if not pullSeat(seat, hrp) then return false end
-        pcall(seat.Sit, seat, hum)
-        local t0 = os.clock()
-        while os.clock() - t0 < CFG.ANIM_WAIT do
-            if isSeated(hum, hrp, seat) and animOk(hum) then
-                task.wait(0.05)
-                if isSeated(hum, hrp, seat) and animOk(hum) then return true end
-            end
-            task.wait(0.03)
-        end
-    end
-    return false
 end
 
-local function dropSeat(seat)
-    if moved[seat] and seat.Parent then seat.CFrame = moved[seat] end
-    seatUnghost(seat)
-    moved[seat] = nil
-    seatBad[seat] = os.clock() + 90
-    if seat == lockedSeat then lockedSeat = nil end
-end
-local function restoreSeats()
-    local _, _, hum = chars()
-    if hum and hum.SeatPart and moved[hum.SeatPart] then hum.Sit = false task.wait(0.2) end
-    for seat, home in pairs(moved) do
-        if seat.Parent then seat.CFrame = home end
-        seatUnghost(seat)
-        moved[seat] = nil
-    end
-end
-local function flyTo(dest)
-    local goalCF = typeof(dest) == "CFrame" and dest or CFrame.new(dest)
-    local goal = goalCF.Position
-    local ch, hrp, hum = chars()
-    if not ch then return false, "ไม่มีตัวละคร" end
-    if hum.Sit then hum.Sit = false task.wait(0.12) end
-    local seat
-    for i, s in ipairs(candidates(hrp)) do
-        if i > CFG.SEAT_TRIES then break end
-        if not (hrp.Parent and hum.Health > 0) then return false, "ตัวละครหาย/ตาย" end
-        moved[s] = moved[s] or s.CFrame
-        if sitOn(s, hum, hrp) then seat = s break end
-        hum.Sit = false
-        dropSeat(s)
-    end
-    if seat then
-        task.wait(CFG.SIT_SETTLE)
-        if not isSeated(hum, hrp, seat) then seat = nil end
-    elseif not warnedNoSeat then
-        warnedNoSeat = true
-        warn("[DEKOI] นั่งเก้าอี้ไม่ติด บินด้วยตัวละครตรงๆ แทน")
-    end
-    local off = seat and seat.CFrame:ToObjectSpace(hrp.CFrame)
-    local parts, was = {}, {}
-    for _, p in ipairs(ch:GetDescendants()) do
-        if p:IsA("BasePart") then parts[#parts + 1] = p was[p] = p.CanCollide end
-    end
-    if seat then parts[#parts + 1] = seat end
-    local noclip = RunService.Stepped:Connect(function()
-        for _, p in ipairs(parts) do p.CanCollide = false end
-    end)
-    local function place(cf)
-        if seat then
-            seat.CFrame = cf * off:Inverse()
-            seat.AssemblyLinearVelocity = Vector3.zero
-            seat.AssemblyAngularVelocity = Vector3.zero
-        else
-            hrp.CFrame = cf
+ToggleBtn.MouseButton1Click:Connect(function()
+    ToggleBtn:TweenSize(
+        UDim2.new(0, 56, 0, 56),
+        Enum.EasingDirection.Out,
+        Enum.EasingStyle.Quad,
+        0.12,
+        true,
+        function()
+            ToggleBtn:TweenSize(
+                UDim2.new(0, 50, 0, 50),
+                Enum.EasingDirection.Out,
+                Enum.EasingStyle.Quad,
+                0.12,
+                true
+            )
         end
-        hrp.AssemblyLinearVelocity = Vector3.zero
-        hrp.AssemblyAngularVelocity = Vector3.zero
-    end
-    local ok, err = pcall(function()
-        local pos = hrp.Position
-        local cruise = undergroundY(pos, goal, ch)
-        local route = { Vector3.new(pos.X, cruise, pos.Z), Vector3.new(goal.X, cruise, goal.Z), goal }
-        local face = hrp.CFrame.Rotation
-        for i, wp in ipairs(route) do
-            local speed = (i == 2) and CFG.FLY_SPEED or CFG.ASCEND_SPEED
-            while running do
-                local dt = RunService.Heartbeat:Wait()
-                if seat and hum.SeatPart ~= seat then error("หลุดจากเก้าอี้ระหว่างบิน") end
-                local d = wp - pos
-                local dist = d.Magnitude
-                if dist < 0.5 then break end
-                pos = pos + d.Unit * math.min(speed * dt, dist)
-                if i == 2 and Vector3.new(d.X, 0, d.Z).Magnitude > 0.01 then
-                    face = CFrame.lookAt(pos, pos + Vector3.new(d.X, 0, d.Z)).Rotation
-                end
-                place(CFrame.new(pos) * face)
-            end
-            if not running then return end
-        end
-        place(goalCF)
-    end)
-    if seat then
-        calm(seat, hrp, 3)
-        hum.Sit = false
-        local t1 = os.clock()
-        while hum.SeatPart and os.clock() - t1 < 0.5 do task.wait(0.03) end
-        if ok and running then hrp.CFrame = goalCF end
-        hrp.AssemblyLinearVelocity = Vector3.zero
-        hrp.AssemblyAngularVelocity = Vector3.zero
-        if ok then lockedSeat = seat end
-    end
-    noclip:Disconnect()
-    for p, c in pairs(was) do if p.Parent then p.CanCollide = c end end
-    if not ok then return false, tostring(err) end
-    if not running then return true end
-    task.wait(0.15)
-    if (hrp.Position - goal).Magnitude > 15 then return false, "โดนดึงกลับ" end
-    return true
-end
-local function isPerson(inst)
-    local m = inst and inst:FindFirstAncestorOfClass("Model")
-    return m ~= nil and m:FindFirstChildOfClass("Humanoid") ~= nil
-end
-local function landing(pos, dist)
-    local ch, hrp, hum = chars()
-    if not ch then return pos end
-    local rp = RaycastParams.new()
-    rp.FilterType = Enum.RaycastFilterType.Exclude
-    rp.FilterDescendantsInstances = { ch }
-    local up = Vector3.new(0, 3, 0)
-    local height = (hum.RigType == Enum.HumanoidRigType.R6 and 3 or (hum.HipHeight + hrp.Size.Y / 2)) + 0.2
-    local toMe = Vector3.new(hrp.Position.X - pos.X, 0, hrp.Position.Z - pos.Z)
-    toMe = toMe.Magnitude > 1 and toMe.Unit or Vector3.new(0, 0, 1)
-    for _, ang in ipairs({ 0, 90, -90, 180, 45, -45, 135, -135 }) do
-        local dir = CFrame.Angles(0, math.rad(ang), 0):VectorToWorldSpace(toMe)
-        local spot = pos + dir * dist
-        local wall = workspace:Raycast(pos + up, dir * dist, rp)
-        if not (wall and (wall.Instance.CanCollide or isPerson(wall.Instance))) then
-            local g = workspace:Raycast(spot + up, Vector3.new(0, -40, 0), rp)
-            if g and not isPerson(g.Instance) then return g.Position + Vector3.new(0, height, 0) end
-        end
-    end
-    local g = workspace:Raycast(pos + up, Vector3.new(0, -40, 0), rp)
-    return (g and g.Position or pos) + Vector3.new(0, height, 0)
-end
-local function promptPos(p)
-    local pp = p.Parent
-    if pp and pp:IsA("Attachment") then return pp.WorldPosition end
-    if pp and pp:IsA("BasePart") then return pp.Position end
-end
-local function findPrompt(pos)
-    local best, bd = nil, math.huge
-    for _, part in ipairs(workspace:GetPartBoundsInRadius(pos, 60)) do
-        for _, d in ipairs(part:GetDescendants()) do
-            if d:IsA("ProximityPrompt") and (d.ActionText:find("Deliver") or d.ObjectText == "House") then
-                local pp = promptPos(d)
-                if pp and (pp - pos).Magnitude < bd then best, bd = d, (pp - pos).Magnitude end
-            end
-        end
-    end
-    return best
-end
-local function trigger(p, byHold)
-    p.RequiresLineOfSight = false
-    if not byHold and fireproximityprompt then
-        pcall(fireproximityprompt, p)
-    else
-        pcall(function()
-            p:InputHoldBegin()
-            task.wait((p.HoldDuration or 0) + 0.15)
-            p:InputHoldEnd()
-        end)
-    end
-end
-local function waitResult(sec)
-    local t0 = os.clock()
-    while running and os.clock() - t0 < sec do
-        if delivered then return "delivered" end
-        if not active and clearedAt and os.clock() - clearedAt > 0.7 then return "cancelled" end
-        task.wait(0.05)
-    end
-    return delivered and "delivered" or "timeout"
-end
-local function tryOrder()
-    local lv = readLevel()
-    if lv then setLevel(lv, true) end
-    local probe = trips % CFG.PROBE_EVERY == 0
-    local held = active and target or nil
-    for _, o in ipairs(ORDERS) do
-        if probe or not playerLevel or o.level <= playerLevel then
-            target = nil
-            local ok, s = pcall(BA.InvokeServer, BA, XXNet.token(), "order", o.id)
-            if ok and s == true then
-                local t0 = os.clock()
-                while running and not target and os.clock() - t0 < 3 do task.wait(0.05) end
-                if target then
-                    if not (UI.jobExact and playerLevel and playerLevel >= o.level) then setLevel(o.level, false) end
-                    if curOrder ~= o.id then
-                        curOrder = o.id
-                        notify(("ทำออเดอร์: %s (Lv%d)"):format(o.name, o.level), 4)
-                    end
-                    return true
-                end
-            end
-        end
-    end
-    target = held
-    return false
-end
-local function goBeacon()
-    status("📦 กำลังไปส่งออเดอร์...")
-    local ok, why = flyTo(CFG.BEACON_POS)
-    if not ok then return false, why end
-    if lp:GetAttribute("Job") ~= CFG.JOB_ATTR then
-        local beacon = workspace:FindFirstChild("WacdonlasBeacon", true)
-        if beacon then pcall(JE.FireServer, JE, XXNet.token(), "apply", beacon) end
-        task.wait(0.8)
-    end
-    return true
-end
-local function failed(msg)
-    fails += 1
-    failTotal += 1
-    status("⚠ " .. msg, C.warn)
-    if fails % 5 == 1 then warn("[DEKOI] " .. msg .. " (พลาดติดกัน " .. fails .. ")") end
-    task.wait(math.min(0.5 * fails, 5))
-end
-local BANK = { needATM = false, total = 0, atms = {}, scanned = 0 }
-local function cashNow() return tonumber(lp:GetAttribute("Money")) or tonumber(lp:GetAttribute("Cash")) or 0 end
-local function scanATMs()
-    if #BANK.atms > 0 and os.clock() - BANK.scanned < 60 then return end
-    local list, n = {}, 0
-    for _, d in ipairs(workspace:GetDescendants()) do
-        if d:IsA("ProximityPrompt") and d.ActionText == "Open ATM" and not d:GetFullName():find("MansionATM", 1, true) then
-            local part = d.Parent
-            if part and part:IsA("BasePart") then list[#list + 1] = { part = part, face = part:GetAttribute("XXATMFace") } end
-        end
-        n += 1
-        if n % 4000 == 0 then task.wait() end
-    end
-    BANK.atms, BANK.scanned = list, os.clock()
-end
-local function atmStand(entry)
-    local part = entry.part
-    if not (part and part.Parent) then return nil end
-    local ch, hrp, hum = chars()
-    if not ch then return nil end
-    local rp = RaycastParams.new()
-    rp.FilterType = Enum.RaycastFilterType.Exclude
-    local ex = { ch }
-    if part.Parent ~= workspace then ex[#ex + 1] = part.Parent end
-    rp.FilterDescendantsInstances = ex
-    local height = (hum.RigType == Enum.HumanoidRigType.R6 and 3 or (hum.HipHeight + hrp.Size.Y / 2)) + 0.2
-    local cf = part.CFrame
-    local dirs = {}
-    local fname = entry.face and tostring(entry.face):match("(%a+)$")
-    local okN, normal = pcall(function() return fname and Enum.NormalId:FromName(fname) end)
-    if okN and normal then dirs[#dirs + 1] = cf:VectorToWorldSpace(Vector3.FromNormalId(normal)) end
-    for _, d in ipairs({ cf.LookVector, -cf.LookVector, cf.RightVector, -cf.RightVector }) do dirs[#dirs + 1] = d end
-    for _, d in ipairs(dirs) do
-        local flat = Vector3.new(d.X, 0, d.Z)
-        if flat.Magnitude > 0.3 then
-            flat = flat.Unit
-            local l = cf:VectorToObjectSpace(flat)
-            local half = (math.abs(l.X) * part.Size.X + math.abs(l.Y) * part.Size.Y + math.abs(l.Z) * part.Size.Z) / 2
-            local reach = half + CFG.ATM_DIST
-            local wall = workspace:Raycast(part.Position, flat * reach, rp)
-            if not (wall and wall.Instance.CanCollide) then
-                local xz = part.Position + flat * reach
-                local g = workspace:Raycast(Vector3.new(xz.X, part.Position.Y + 1, xz.Z), Vector3.new(0, -25, 0), rp)
-                if g and not isPerson(g.Instance) then
-                    local stand = Vector3.new(xz.X, g.Position.Y + height, xz.Z)
-                    return CFrame.lookAt(stand, Vector3.new(part.Position.X, stand.Y, part.Position.Z))
-                end
-            end
-        end
-    end
-    return nil
-end
-local function depositCall(amount)
-    local ok, s, a, b = pcall(BK.InvokeServer, BK, XXNet.token(), "deposit", amount)
-    return ok and s == true, s, a, b
-end
-local DEPOSIT_STEPS = { 50000000, 25000000, 10000000, 5000000, 1000000, 500000, 100000 }
-local function depositAll()
-    local amount = math.floor(cashNow())
-    if amount < 1 then return true, 0 end
-    local cands = { amount }
-    for _, c in ipairs(DEPOSIT_STEPS) do if c < amount then cands[#cands + 1] = c end end
-    for _, amt in ipairs(cands) do
-        local ok, _, _, bal = depositCall(amt)
-        if ok then
-            local total, guard = amt, 0
-            task.wait(0.4)
-            local left = math.floor(cashNow())
-            while left >= 1 and guard < 30 do
-                guard += 1
-                local part = math.min(left, amt)
-                local o2, _, _, b2 = depositCall(part)
-                if not o2 then break end
-                total, bal = total + part, b2
-                task.wait(0.4)
-                left = math.floor(cashNow())
-            end
-            return true, total, bal
-        end
-    end
-    return false, 0
-end
-local function bankRound()
-    if not BK then return end
-    status("🏦 ครบ " .. CFG.DEPOSIT_EVERY .. " รอบ กำลังฝากเงิน...", C.accent)
-    local ok, total, bal = false, 0, nil
-    if not BANK.needATM then
-        ok, total, bal = depositAll()
-        if not ok then BANK.needATM = true end
-    end
-    if not ok then
-        scanATMs()
-        local _, hrp = chars()
-        if not hrp or #BANK.atms == 0 then warn("[DEKOI] ไม่เจอตู้ ATM") return end
-        table.sort(BANK.atms, function(x, y) return (x.part.Position - hrp.Position).Magnitude < (y.part.Position - hrp.Position).Magnitude end)
-        local went = false
-        for i = 1, math.min(3, #BANK.atms) do
-            local cf = atmStand(BANK.atms[i])
-            if cf then went = flyTo(cf) break end
-        end
-        if not (went and running) then return end
-        ok, total, bal = depositAll()
-    end
-    if ok and tonumber(bal) then _G.XXBankBalance = tonumber(bal) end
-    if ok and total > 0 then
-        BANK.total += total
-        notify(("ฝาก $%d แล้ว (ยอดธนาคาร $%s)"):format(total, tostring(bal)), 3)
-    end
-end
-local function cycle()
-    delivered, clearedAt = false, nil
-    if not chars() then status("รอตัวละครเกิดใหม่...") task.wait(1) return end
-    if not (active and target) then
-        local ok
-        if lp:GetAttribute("Job") == CFG.JOB_ATTR and not needBeacon then
-            status("📋 สั่งออเดอร์...")
-            ok = tryOrder()
-            if not ok then needBeacon = true end
-        end
-        if not running then return end
-        if not ok then
-            local okB, whyB = goBeacon()
-            if not running then return end
-            if not okB then failed("บินไปรับงานไม่ได้: " .. tostring(whyB)) return end
-            needBeacon = false
-            tryOrder()
-        end
-        if not running then return end
-        if not (active and target) then failed("สั่งออเดอร์ไม่สำเร็จ") return end
-    end
-    local dest = target.pos
-    status("📦 กำลังไปส่งออเดอร์...")
-    local ok2, why2 = flyTo(landing(dest, CFG.DELIVER_DIST))
-    if not running then return end
-    if not ok2 then failed("บินไปจุดส่งไม่ได้: " .. tostring(why2)) return end
-    if active and not delivered then
-        status("📦 ส่งของ...")
-        local prompt = findPrompt(dest)
-        if prompt then
-            local _, hrp = chars()
-            local pp = promptPos(prompt)
-            if hrp and pp and (hrp.Position - pp).Magnitude > math.max(prompt.MaxActivationDistance - 2, 4) then
-                flyTo(landing(pp, 3))
-            end
-            trigger(prompt, false)
-            if waitResult(1.2) == "timeout" then trigger(prompt, true) end
-        end
-    end
-    local result = waitResult(CFG.DELIVER_WAIT)
-    if result ~= "delivered" and not running then return end
-    if result == "delivered" then
-        fails, stuck = 0, 0
-        trips += 1
-        rounds += 1
-        earned += gain
-        active, target = false, nil
-        notify(("ส่งแล้ว +$%d (รอบ %d/%d)"):format(gain, rounds, CFG.DEPOSIT_EVERY), 2)
-        if rounds >= CFG.DEPOSIT_EVERY then
-            rounds = 0
-            local okB, errB = pcall(bankRound)
-            if not okB then warn("[DEKOI] ฝากเงินพัง: " .. tostring(errB)) end
-        end
-        refreshStats()
-    elseif result == "cancelled" then
-        stuck = 0
-        active, target = false, nil
-        status("ออเดอร์ถูกปิด สั่งใหม่", C.warn)
-    else
-        stuck += 1
-        if stuck >= 2 then active, target, stuck = false, nil, 0 end
-        failed("ไม่ได้รับผลส่งสำเร็จ")
-    end
-end
-local function startFarm()
-    if running then return end
-    if not FARM_READY then status("ไม่พบ remote งานส่งของ (แมพนี้ใช่ XXSpin?)", C.bad) return end
-    running, fails, stuck = true, 0, 0
-    runStart = os.clock()
-    UI.setRunning(true)
-    status("เริ่มทำงาน...", C.good)
-    task.spawn(function()
-        while running and alive() do
-            busy = true
-            local ok, err = pcall(cycle)
-            busy = false
-            if not ok then warn("[DEKOI] error: " .. tostring(err)) task.wait(1) end
-            task.wait()
-        end
-    end)
-end
-local function stopFarm()
-    running = false
-    if runStart then runAccum += os.clock() - runStart runStart = nil end
-    UI.setRunning(false)
-    status("หยุดแล้ว", C.sub)
-    task.spawn(function()
-        local t0 = os.clock()
-        while busy and os.clock() - t0 < 12 do task.wait(0.1) end
-        if not running then pcall(restoreSeats) end
-    end)
-end
-Runners.delivery = { start = startFarm, stop = stopFarm }
-JOBS[1].stats = function() return trips, failTotal, earned end
-UI.onToggle = function(want)
-    local r = Runners[selectedJob.id]
-    if not r then return end
-    if want then r.start() else r.stop() end
-end
-env.DekoiStop = function() running = false end
-_G.DekoiFarm = { start = startFarm, stop = stopFarm }
-local VirtualUser = game:GetService("VirtualUser")
-local function poke()
-    pcall(function()
-        VirtualUser:CaptureController()
-        VirtualUser:ClickButton2(Vector2.new())
-    end)
-end
-bind(lp.Idled, poke)
-task.spawn(function()
-    while alive() do
-        task.wait(60 + math.random() * 15)
-        if alive() then poke() end
+    )
+    toggle()
+end)
+
+UserInputService.InputBegan:Connect(function(input, gp)
+    if gp then return end
+    if input.KeyCode == Enum.KeyCode.H then
+        pcall(function() Window:Toggle() end) -- แก้จาก toggle() ที่ไม่เคยถูกประกาศ
     end
 end)
-if not FARM_READY then status("ไม่พบ remote งานส่งของ (แมพนี้ใช่ XXSpin?)", C.bad) end
-refreshStats()
-function UI.render()
-    local total = 0
-    for _, j in ipairs(JOBS) do
-        if j.stats then
-            local done, fail, income = j.stats()
-            total += income
-            setV(j.id .. "Done", tostring(done) .. T("Times"))
-            setV(j.id .. "Fail", tostring(fail) .. T("Fails"))
-        end
+
+local infoTab = Window:Tab({ Title = "INFO", Icon = "info" })
+local farmingTab = Window:Tab({ Title = "FARMING :", Icon = "tractor" })
+local ATMTab = Window:Tab({ Title = "ATM :", Icon = "landmark" })
+local ConfigTab = Window:Tab({ Title = "SETTING", Icon = "settings" })
+
+local function copyLink(name, url)
+    local function note(text)
+        pcall(function() WindUI:Notify({ Title = name, Content = text, Duration = 3 }) end)
     end
-    setV("Earned", "$" .. commas(total))
-    setV("Deposited", "$" .. commas(getBankMoney()))
+    if not url or url == "" then return note("ยังไม่ได้ใส่ลิงก์") end
+    local clip = setclipboard or toclipboard
+    if typeof(clip) ~= "function" then return note(url) end
+    note(pcall(clip, url) and "คัดลอกลิงก์แล้ว" or "คัดลอกไม่ได้")
 end
-task.spawn(function()
-    while alive() do
-        pcall(UI.render)
-        task.wait(1)
-    end
-end)
-local function unload()
-    running = false
-    pcall(function() FloatGui:Destroy() end)
-end
-env.DekoiUnload = unload
-pcall(function() Window.onUnloaded(unload) end)
-pcall(function() MacLib:LoadAutoLoadConfig() end)
-task.wait(0.3)
-LangReady = true
+
+infoTab:Paragraph({
+    Title = "About Script",
+    Desc = "Welcome, everyone! This is KUROVEx's free auto-farm script, updated weekly. It only supports the maps we've created. It has many features; check out the updates on Discord!",
+    Image = "rbxassetid://97999393514526",
+    ImageSize = 70,
+})
+
+infoTab:Button({
+    Title = '<font color="#5865F2">Discord</font>',
+    Icon = "message-circle",
+    Callback = function()
+        copyLink("Discord", "https://discord.gg/6nYtsQgpM2")
+    end,
+})
+
+infoTab:Button({
+    Title = '<font color="#000000">TikTok</font>',
+    Icon = "music",
+    Callback = function()
+        copyLink("TikTok", "tiktok.com/@gxlfmhenmht")
+    end,
+})
