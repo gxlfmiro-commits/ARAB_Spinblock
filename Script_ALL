@@ -153,7 +153,7 @@ local CombatTab = MainSection:Tab({ Title = "COMBAT :", Icon = "swords" })
 local CheaterTab = MainSection:Tab({ Title = "CHARACTER :", Icon = "user-pen" })
 local EspTab = MainSection:Tab({ Title = "VISUAL :", Icon = "scan-eye" })
 local CarTab = MainSection:Tab({ Title = "CAR :", Icon = "car" })
-local farmingTabTab = MainSection:Tab({ Title = "FARMING :", Icon = "tractor" })
+local farmingTab = MainSection:Tab({ Title = "FARMING :", Icon = "tractor" })
 Window:Divider()
 local ConfigTab = Window:Tab({ Title = "setting", Icon = "settings" })
 
@@ -4755,7 +4755,7 @@ _G.AutoDumpsterToggle = function(s)
     if api.set then api.set(want) end
 end
 
-local dumpTab = farmingTab or farmingTabTab
+local dumpTab = farmingTab or farmingTab
 if dumpTab then
     local dumpToggle = dumpTab:Toggle({
         Title = "Auto Dumpster (ค้นถังขยะวนไปเรื่อยๆ)",
