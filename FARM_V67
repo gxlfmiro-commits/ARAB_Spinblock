@@ -170,6 +170,55 @@ infoTab:Button({
     end,
 })
 
+-- ===================== ตั้งค่าเก็บเงิน (ใช้ร่วมกันทั้งส่งอาหารและแท็กซี่) =====================
+local bankEnv = (typeof(getgenv) == "function" and getgenv()) or _G
+local BankCfg = bankEnv.XXBankCfg or { mode = "count", every = 5, amount = 100000 }
+bankEnv.XXBankCfg = BankCfg
+local function bankDue(count, cash)
+    if BankCfg.mode == "count" then return count >= BankCfg.every end
+    if BankCfg.mode == "amount" then return cash >= BankCfg.amount end
+    return false
+end
+do
+    local BY_COUNT, BY_AMOUNT, OFF = "ตามจำนวนครั้งที่ส่งงาน", "ตามจำนวนเงิน", "ปิดการฝาก"
+    local modes = { [BY_COUNT] = "count", [BY_AMOUNT] = "amount", [OFF] = "off" }
+    local function number(v) return tonumber((tostring(v):gsub("[,%s$]", ""))) end
+    local okUI, err = pcall(function()
+        ATMTab:Section({ Title = "เก็บเงินอัตโนมัติ :" })
+        ATMTab:Dropdown({
+            Title = "แบบการเก็บเงิน",
+            Flag = "BankMode",
+            Values = { BY_COUNT, BY_AMOUNT, OFF },
+            Value = BankCfg.mode == "amount" and BY_AMOUNT or BankCfg.mode == "off" and OFF or BY_COUNT,
+            Callback = function(v)
+                if type(v) == "table" then v = v[1] end
+                BankCfg.mode = modes[v] or BankCfg.mode
+            end,
+        })
+        ATMTab:Input({
+            Title = "จำนวนครั้งที่ส่งงาน",
+            Desc = "ใช้กับแบบตามจำนวนครั้ง",
+            Flag = "BankEvery",
+            Value = tostring(BankCfg.every),
+            Callback = function(v)
+                local n = number(v)
+                if n and n >= 1 then BankCfg.every = math.floor(n) end
+            end,
+        })
+        ATMTab:Input({
+            Title = "จำนวนเงินที่จะเก็บ",
+            Desc = "เงินติดตัวถึงยอดนี้จะฝาก (ใช้กับแบบตามจำนวนเงิน)",
+            Flag = "BankAmount",
+            Value = tostring(BankCfg.amount),
+            Callback = function(v)
+                local n = number(v)
+                if n and n >= 1 then BankCfg.amount = math.floor(n) end
+            end,
+        })
+    end)
+    if not okUI then warn("[BANK] สร้างเมนูไม่ได้: " .. tostring(err)) end
+end
+
 -- FARM 1/4 | ส่งอาหาร (ส่วนแรก) | วางต่อกันตามลำดับ 1 -> 2 -> 3 -> 4 ห้ามมีโค้ดอื่นคั่น
 local okDF, DF = pcall(function()
 local Players = game:GetService("Players")
@@ -223,7 +272,6 @@ local FARM_READY = BA and BE and JE and okNet and XXNet
 local CFG = {
     BEACON_POS = Vector3.new(1544.5, 255.5, -527.8),
     JOB_ATTR = "wacdonlas_delivery",
-    DEPOSIT_EVERY = 5,
     PROBE_EVERY = 3,
     FLY_SPEED = 120,
     ASCEND_SPEED = 70,
@@ -349,6 +397,7 @@ local function isVehicleSeat(s)
     end
     return false
 end
+
 local function usable(s)
     if not (s.Parent and s:IsA("Seat")) or s.Occupant or s.Disabled then return false end
     local veh = workspace:FindFirstChild("Vehicles")
@@ -756,7 +805,7 @@ local function depositAll()
 end
 local function bankRound()
     if not BK then return end
-    status("🏦 ครบ " .. CFG.DEPOSIT_EVERY .. " รอบ กำลังฝากเงิน...", C.accent)
+    status("🏦 กำลังฝากเงิน...", C.accent)
     local ok, total, bal = false, 0, nil
     if not BANK.needATM then
         ok, total, bal = depositAll()
@@ -828,8 +877,8 @@ local function cycle()
         rounds += 1
         earned += gain
         active, target = false, nil
-        notify(("ส่งแล้ว +$%d (รอบ %d/%d)"):format(gain, rounds, CFG.DEPOSIT_EVERY), 2)
-        if rounds >= CFG.DEPOSIT_EVERY then
+        notify(("ส่งแล้ว +$%d (รอบ %d)"):format(gain, rounds), 2)
+        if bankDue(rounds, cashNow()) then
             rounds = 0
             local okB, errB = pcall(bankRound)
             if not okB then warn("[DEKOI] ฝากเงินพัง: " .. tostring(errB)) end
@@ -892,7 +941,7 @@ function DF.stats()
         missed = failTotal,      -- พลาดสะสม
         income = earned,         -- รายได้จากส่งออเดอร์ (ไม่นับเงินที่ฝาก)
         round = rounds,          -- นับรอบก่อนฝากเงิน
-        every = CFG.DEPOSIT_EVERY,
+        every = BankCfg.mode == "count" and BankCfg.every or "-",
         level = playerLevel,     -- เลเวลงานส่งของ (ถ้าอ่านได้)
         deposited = BANK.total,  -- ฝากเข้า ATM ในเซสชันนี้
         bank = getBankMoney(),   -- ยอดใน ATM (ถ้ารู้)
@@ -900,6 +949,27 @@ function DF.stats()
         seconds = runAccum + (runStart and (os.clock() - runStart) or 0),
     }
 end
+-- ให้งานแท็กซี่ใช้ระบบฝากเดียวกัน
+DF.bank = {
+    deposit = function()
+        if not (BK and okNet and XXNet) then return false, 0 end
+        local ok, total, bal = depositAll()
+        if ok and tonumber(bal) then _G.XXBankBalance = tonumber(bal) end
+        if ok then BANK.total += total end
+        return ok, total
+    end,
+    nearest = function(pos)
+        scanATMs()
+        local best, bestDist
+        for _, entry in ipairs(BANK.atms) do
+            if entry.part.Parent then
+                local d = (entry.part.Position - pos).Magnitude
+                if not bestDist or d < bestDist then best, bestDist = entry.part.Position, d end
+            end
+        end
+        return best
+    end,
+}
 return DF
 end)
 if not okDF then
@@ -977,6 +1047,7 @@ local rides, fails, income = 0, 0, 0
 local target, stage, arrivedAt = nil, "idle", nil
 local curCar, baseY
 local askedJob = false
+local bank = { count = 0, busy = false, needATM = false, atm = nil, arrived = false, nextAt = 0 }
 local nav = {}
 
 ---------------------------------------------------------------- สถานะงาน (อ่านอย่างเดียว ผู้เล่นกดรับงานเอง)
@@ -999,11 +1070,18 @@ if READY then
                 local msg = tostring(a)
                 if string.find(msg, "Ride done", 1, true) then
                     rides = rides + 1
+                    bank.count = bank.count + 1
                     local n = msg:match("%+%$([%d,]+)")
                     if n then income = income + (tonumber((n:gsub(",", ""))) or 0) end
                     notify("ส่งสำเร็จ: " .. msg)
                 end
             elseif kind == "clear" and a == "taxi" then
+                if stage == "drop" then -- เคลียร์ตอนมีผู้โดยสาร แล้วไม่มี Ride done ตามมา = ไม่สำเร็จ
+                    local before = rides
+                    task.delay(3, function()
+                        if rides == before then fails = fails + 1 end
+                    end)
+                end
                 target, stage, arrivedAt = nil, "idle", nil
             end
         end)
@@ -1325,8 +1403,7 @@ local function nextPoint(car, P, goal, now)
     return wp and wp.Position or goal
 end
 
----------------------------------------------------------------- ข้อมูลรถ + กันโดนดึงกลับ
-local speedCap, lastPos, lastDir = math.huge, nil, nil
+---------------------------------------------------------------- ข้อมูลรถ
 local function describeCar(car, seat)
     local info = { "รถ: " .. car.Name }
     for k, v in pairs(car:GetAttributes()) do
@@ -1342,13 +1419,51 @@ local function describeCar(car, seat)
     print("[TAXI] " .. text)
     notify(text)
 end
--- ถ้าตำแหน่งเด้งถอยหลังสวนทางที่ขับ = เกมดึงกลับ ให้ลดความเร็ว
-local function checkPull(pos, dir, speed)
-    if lastPos and speed > 20 and dir:Dot(lastDir) > 0.9 and (pos - lastPos):Dot(dir) < -6 then
-        speedCap = math.max(30, math.min(speedCap, CFG.Speed) - 10)
-        notify("โดนดึงกลับ ลดความเร็วเหลือ " .. speedCap)
+---------------------------------------------------------------- ฝากเงินระหว่างงานแท็กซี่
+local function cashNow() return tonumber(lp:GetAttribute("Money")) or tonumber(lp:GetAttribute("Cash")) or 0 end
+local function bankStep(P, now)
+    local api = DF and DF.bank
+    if not api or bank.busy then return end
+    if not bank.atm then
+        if now < bank.nextAt or not bankDue(bank.count, cashNow()) then return end
+        -- ลองฝากจากตรงนี้ก่อน ถ้าไม่ได้ค่อยขับไปตู้ (ไม่ไปตอนมีผู้โดยสาร)
+        if bank.needATM and stage == "drop" then return end
+    elseif not bank.arrived then
+        return
     end
-    lastPos, lastDir = pos, dir
+    bank.busy = true
+    task.spawn(function()
+        local ok, err = pcall(function()
+            if bank.needATM and not bank.atm then
+                bank.atm = api.nearest(P)
+                if bank.atm then
+                    arrivedAt = nil
+                    notify("กำลังขับไปฝากเงินที่ ATM")
+                else
+                    bank.nextAt = os.clock() + 300
+                    notify("ไม่เจอตู้ ATM ใกล้ๆ จะลองใหม่ใน 5 นาที")
+                end
+                return
+            end
+            local done, total = api.deposit()
+            if done then
+                bank.count = 0
+                if total > 0 then notify("ฝาก $" .. total .. " แล้ว") end
+            elseif not bank.atm then
+                bank.needATM = true
+                return
+            else
+                bank.nextAt = os.clock() + 300
+                notify("ฝากที่ตู้ไม่สำเร็จ จะลองใหม่ใน 5 นาที")
+            end
+            bank.atm, bank.arrived, arrivedAt = nil, false, nil
+        end)
+        if not ok then
+            warn("[TAXI] ฝากเงินพัง: " .. tostring(err))
+            bank.atm, bank.arrived, bank.nextAt = nil, false, os.clock() + 300
+        end
+        bank.busy = false
+    end)
 end
 
 local function step(dt)
@@ -1361,7 +1476,6 @@ local function step(dt)
         curCar, nav = car, {}
         baseY = car and car:GetPivot().Position.Y -- จำระดับถนนตอนขึ้นรถ
         resetDrive()
-        speedCap, lastPos = math.huge, nil
         if car then describeCar(car, seat) end
     end
     if not car then
@@ -1379,7 +1493,9 @@ local function step(dt)
         return
     end
     askedJob = false
-    if not target then
+    bankStep(car:GetPivot().Position, os.clock())
+    local goal = bank.atm or target
+    if not goal then
         -- จบเที่ยวแล้ว/รอลูกค้า: ประคองรถไว้บนถนน ไม่ปล่อยให้ร่วง
         refreshParts(car)
         setNoClip(true)
@@ -1396,7 +1512,7 @@ local function step(dt)
     setNoClip(true) -- กันรถกระเด็น/ล้อเกี่ยว (การหลบใช้ raycast)
     moving = true
 
-    local d = Vector3.new(target.X - P.Position.X, 0, target.Z - P.Position.Z)
+    local d = Vector3.new(goal.X - P.Position.X, 0, goal.Z - P.Position.Z)
     local dist = d.Magnitude
     local now = os.clock()
     local speed, dir = 0, Vector3.zAxis
@@ -1406,26 +1522,27 @@ local function step(dt)
         dir = d.Unit
         speed = math.min(CFG.Speed, math.max(math.sqrt(CFG.Accel * dist), 6)) -- เบรกล่วงหน้า
         status(string.format("%s อีก %.0f studs", stage == "pickup" and "กำลังไปรับ" or "กำลังไปส่ง", dist))
-        local wp = nextPoint(car, P.Position, target, now)
+        local wp = nextPoint(car, P.Position, goal, now)
         if not wp then
             speed, dir = 0, Vector3.zero
             status("กำลังหาเส้นทาง...")
         else
             local to = Vector3.new(wp.X - P.Position.X, 0, wp.Z - P.Position.Z)
             if to.Magnitude > 0.5 then dir = to.Unit end
-            if flatDist(wp, target) > 1 then speed = math.min(speed, 45) end -- ชะลอตามโค้ง
+            if flatDist(wp, goal) > 1 then speed = math.min(speed, 45) end -- ชะลอตามโค้ง
         end
     else
         arrivedAt = arrivedAt or now
         status(string.format("จอดรอลูกค้า%sรถ (%.0f วิ)", stage == "pickup" and "ขึ้น" or "ลง", now - arrivedAt))
     end
+    if bank.atm then
+        bank.arrived = speed == 0 and dist <= CFG.LEAVE and arrivedAt ~= nil
+        status(bank.arrived and "กำลังฝากเงิน..." or string.format("ไปฝากเงินที่ ATM อีก %.0f studs", dist))
+    end
     local v
-    speed = math.min(speed, speedCap)
     if speed > 0 then
-        checkPull(P.Position, dir, speed)
         v = navigate(car, dir, dist, speed, now)
     else
-        lastPos = nil
         -- ถึงจุดรับ/ส่ง: ลงระดับถนนแล้วจอดนิ่ง (ยัง NoClip จนจบงาน)
         nav = {}
         v = navigate(car, Vector3.zero, 0, 0, now)
@@ -1617,94 +1734,33 @@ local function buildFarmUI(tab)
         end)
         return ok and r or nil
     end
-    local function perHourText(income, seconds)
-        return (seconds > 30) and ("$" .. fmt(income / (seconds / 3600))) or "-"
-    end
     local function noop() end
 
-    tab:Section({ Title = "Status :" })
-    local btnTotal = tab:Button({ Title = "รายได้รวมทุกงาน: ", Desc = "...", Icon = "wallet", Callback = noop })
-    local btnBank = tab:Button({ Title = "ATM :", Desc = "...", Icon = "landmark", Callback = noop })
-
-    local btnOk, btnFail, btnOrderIncome
-    if DF then
-        tab:Section({ Title = "งานส่งอาหาร (Order) :" })
-        btnOk = tab:Button({ Title = "ส่งสำเร็จ :", Desc = "...", Icon = "package-check", Callback = noop })
-        btnFail = tab:Button({ Title = "ส่งไม่สำเร็จ :", Desc = "...", Icon = "package-x", Callback = noop })
-        btnOrderIncome = tab:Button({ Title = "รายได้งาน Order :", Desc = "...", Icon = "banknote", Callback = noop })
+    tab:Section({ Title = "รายได้ :" })
+    local function row(title, icon) return tab:Button({ Title = title, Desc = "", Icon = icon, Callback = noop }) end
+    local btnTotal = row("รายได้รวมทุกงาน", "wallet")
+    local function jobRows(name)
+        tab:Section({ Title = name })
+        return { ok = row("สำเร็จ", "package-check"), fail = row("ไม่สำเร็จ", "package-x"), money = row("รายได้", "banknote") }
     end
-    local btnRide, btnRideFail, btnTaxiIncome
-    if TX then
-        tab:Section({ Title = "งานแท็กซี่ :" })
-        btnRide = tab:Button({ Title = "ส่งผู้โดยสารสำเร็จ :", Desc = "...", Icon = "car", Callback = noop })
-        btnRideFail = tab:Button({ Title = "ไม่สำเร็จ :", Desc = "...", Icon = "circle-x", Callback = noop })
-        btnTaxiIncome = tab:Button({ Title = "รายได้งานแท็กซี่ :", Desc = "...", Icon = "banknote", Callback = noop })
-    end
-    tab:Section({ Title = "งานอื่น (ยกกล่อง) :" })
-    local btnLegacy = tab:Button({ Title = "สำเร็จ :", Desc = "...", Icon = "package", Callback = noop })
+    local foodRows = DF and jobRows("งานส่งอาหาร :")
+    local taxiRows = TX and jobRows("งานแท็กซี่ :")
+    local otherRows = jobRows("งานอื่น (ยกกล่อง) :")
 
+    local function show(key, rows, ok, fail, money)
+        setBtn(key .. "ok", rows.ok, "สำเร็จ: " .. fmt(ok), "")
+        setBtn(key .. "fail", rows.fail, "ไม่สำเร็จ: " .. fmt(fail), "")
+        setBtn(key .. "money", rows.money, "รายได้: $" .. fmt(money), "")
+    end
     local function refresh()
         local d = DF and DF.stats() or nil
         local t = TX and TX.stats() or nil
         local l = legacy()
-        local dIncome = d and d.income or 0
-        local tIncome = t and t.income or 0
-        local lIncome = l and l.income or 0
-
         setBtn("total", btnTotal,
-            "รายได้รวมทุกงาน: $" .. fmt(dIncome + tIncome + lIncome),
-            "ส่งอาหาร: $" .. fmt(dIncome) .. " | แท็กซี่: $" .. fmt(tIncome)
-                .. " | งานอื่น: " .. (l and ("$" .. fmt(lIncome)) or "ไม่มีข้อมูล"))
-
-        local bank = (d and (d.bank or 0) > 0 and d.bank) or (l and l.bank) or nil
-        local deposited = (d and d.deposited or 0) + (l and l.deposited or 0)
-        local cash = (d and d.cash) or (t and t.cash) or (l and l.cash) or 0
-        setBtn("bank", btnBank,
-            "ATM : " .. (bank and ("$" .. fmt(bank)) or "ยังไม่ทราบ"),
-            "ฝากเข้า ATM รอบนี้: $" .. fmt(deposited) .. " | เงินติดตัว: $" .. fmt(cash)
-                .. (bank and "" or " | ยอดจริงจะขึ้นหลังฝากครั้งแรก/เปิดหน้า ATM"))
-
-        if d then
-            local total = d.delivered + d.missed
-            local rate = total > 0 and math.floor(d.delivered * 100 / total + 0.5) or 0
-            setBtn("ok", btnOk,
-                "ส่งสำเร็จ: " .. fmt(d.delivered) .. " ออเดอร์",
-                tostring(d.status) .. " | รอบฝาก: " .. d.round .. "/" .. d.every
-                    .. " | เลเวลส่งของ: " .. (d.level and ("Lv" .. d.level) or "?"))
-            setBtn("fail", btnFail,
-                "ส่งไม่สำเร็จ: " .. fmt(d.missed) .. " ครั้ง",
-                "บินไปไม่ได้ / หมดเวลา / สั่งออเดอร์ไม่ได้ | อัตราสำเร็จ: " .. rate .. "%")
-            setBtn("orderIncome", btnOrderIncome,
-                "รายได้งาน Order: $" .. fmt(d.income),
-                "เฉลี่ยต่อออเดอร์: $" .. fmt(d.delivered > 0 and d.income / d.delivered or 0)
-                    .. " | ต่อชั่วโมง: " .. perHourText(d.income, d.seconds))
-        end
-
-        if t then
-            local total = t.rides + t.fails
-            local rate = total > 0 and math.floor(t.rides * 100 / total + 0.5) or 0
-            setBtn("ride", btnRide,
-                "ส่งผู้โดยสารสำเร็จ: " .. fmt(t.rides) .. " เที่ยว",
-                tostring(t.status))
-            setBtn("rideFail", btnRideFail,
-                "ไม่สำเร็จ: " .. fmt(t.fails) .. " ครั้ง",
-                "ถึงจุดแล้วเซิร์ฟเวอร์ไม่ยืนยัน (รีเซ็ตงานให้เอง) | อัตราสำเร็จ: " .. rate .. "%")
-            setBtn("taxiIncome", btnTaxiIncome,
-                "รายได้งานแท็กซี่: $" .. fmt(t.income),
-                "เฉลี่ยต่อเที่ยว: $" .. fmt(t.rides > 0 and t.income / t.rides or 0)
-                    .. " | ต่อชั่วโมง: " .. perHourText(t.income, t.seconds)
-                    .. " | XP แท็กซี่: " .. (t.xp and fmt(t.xp) or "?"))
-        end
-
-        if l then
-            local held = ""
-            pcall(function() held = "ถืออยู่: " .. boxCount() .. "/" .. tostring(capacity() or "?") .. " | " end)
-            setBtn("legacy", btnLegacy,
-                "สำเร็จ: " .. fmt(l.delivered) .. " กล่อง",
-                held .. "พลาด: " .. fmt(l.missed) .. " กล่อง | รายได้งานนี้: $" .. fmt(l.income))
-        else
-            setBtn("legacy", btnLegacy, "งานอื่น: ไม่มีข้อมูล", "อ่านตัวเลขงานเดิมไม่ได้ (stats / S / boxCount)")
-        end
+            "รายได้รวมทุกงาน: $" .. fmt((d and d.income or 0) + (t and t.income or 0) + (l and l.income or 0)), "")
+        if d then show("food", foodRows, d.delivered, d.missed, d.income) end
+        if t then show("taxi", taxiRows, t.rides, t.fails, t.income) end
+        if l then show("other", otherRows, l.delivered, l.missed, l.income) end
     end
 
     local function stillAlive()
