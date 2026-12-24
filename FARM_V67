@@ -939,14 +939,16 @@ local CFG = {
     LEAVE = 12,         -- จอดรอแล้ว จะขยับใหม่ก็ต่อเมื่อหลุดจากจุดเกินนี้
     VGain = 10,
     VSpeed = 90,
+    TurnDist = 35,     -- เจอของสูงในระยะนี้ให้เลี้ยวหลบ
+    TurnSpeed = 35,    -- ความเร็วตอนเลี้ยวหลบ
     JumpDist = 3,      -- หน้ารถห่างของเท่านี้ค่อยกระโดด (เกือบชิด)
-    Accel = 60,        -- ความเร่ง/เบรกแนวราบ (ยิ่งน้อยยิ่งนุ่ม)
+    Accel = 150,       -- ความเร่ง/เบรกแนวราบ (ยิ่งน้อยยิ่งนุ่ม)
     VAccel = 900,       -- ความเร่งแนวดิ่ง
     TurnSmooth = 5,    -- ความนุ่มตอนเลี้ยว
     LevelRate = 4,     -- ความเร็วในการตั้งรถให้ตรง
     NoseOffsetDeg = 0, -- ถ้ารถหันข้าง/ถอยหลังให้ปรับเป็น 90, -90 หรือ 180
     LookAhead = 45,    -- ระยะมองหาสิ่งกีดขวาง (studs)
-    StepUp = 4,        -- ของเตี้ยกว่านี้ถือเป็นพื้น/ฟุตบาท ไม่ต้องหลบ
+    StepUp = 2,        -- ของเตี้ยกว่านี้ถือเป็นพื้น/ฟุตบาท ไม่ต้องหลบ
     OverGap = 1.5,     -- เผื่อช่องว่างเหนือของที่กระโดดข้าม
     JumpMax = 1.5,     -- ลอยต่อครั้งได้นานสุดกี่วินาที แล้วต้องลง       -- ช่องว่างตอนบินข้าม
     MaxClimb = 11,     -- กระโดดได้สูงไม่เกินนี้ (11 studs ประมาณ 3 เมตร)
@@ -1146,6 +1148,7 @@ local function stopCar()
     setNoClip(false)
     resetDrive()
 end
+
 ---------------------------------------------------------------- กระโดดข้ามของเตี้ย (ของสูงทะลุผ่านด้วย NoClip)
 local rayParams = RaycastParams.new()
 rayParams.FilterType = Enum.RaycastFilterType.Exclude
@@ -1164,6 +1167,7 @@ local function updateFilter(car)
 end
 
 -- คืนความเร็ว: แนวราบวิ่งตรงหาเป้า แนวดิ่งอยู่ระดับถนน (baseY) ยกเฉพาะตอนกระโดด
+local ANGLES = { 30, 55, 80, 110 }
 local function navigate(car, dir, dist, speed, now)
     local P = car:GetPivot().Position
     local wantY = baseY
@@ -1179,16 +1183,42 @@ local function navigate(car, dir, dist, speed, now)
         local roadBottom = baseY - (P.Y - (cf.Position.Y - ey / 2))
         local low = roadBottom + CFG.StepUp
         local boxH = math.max(ey - CFG.StepUp, 2)
-        local reach = math.min(CFG.LookAhead + length / 2, dist)
-        local function probe(y)
+        local function probe(v, y, range)
             local origin = Vector3.new(cf.Position.X, y + boxH / 2, cf.Position.Z)
-            return workspace:Blockcast(CFrame.lookAt(origin, origin + dir),
-                Vector3.new(width, boxH, 1), dir * reach, rayParams)
+            return workspace:Blockcast(CFrame.lookAt(origin, origin + v),
+                Vector3.new(width, boxH, 1), v * range, rayParams)
+        end
+        local highY = roadBottom + CFG.MaxClimb - CFG.OverGap
+
+        -- 1) ของสูง (เสา/ต้นไม้/ตึก): เลี้ยวอ้อม และยึดทิศไว้ครู่หนึ่ง ไม่ส่ายไปมา
+        local turnRange = math.min(length / 2 + CFG.TurnDist, dist)
+        local function turned(ang)
+            return CFrame.Angles(0, math.rad(ang), 0):VectorToWorldSpace(dir)
+        end
+        local angle = 0
+        if nav.angle and now < nav.holdUntil and not probe(turned(nav.angle), highY, turnRange) then
+            angle = nav.angle
+        elseif probe(dir, highY, turnRange) then
+            local first = nav.side or 1
+            for _, ang in ipairs(ANGLES) do
+                for _, side in ipairs({ first, -first }) do
+                    if angle == 0 and not probe(turned(ang * side), highY, turnRange) then
+                        angle = ang * side
+                        nav.angle, nav.side, nav.holdUntil = angle, side, now + 0.5
+                    end
+                end
+                if angle ~= 0 then break end
+            end
+        end
+        if angle ~= 0 then
+            dir = turned(angle)
+            speed = math.min(speed, CFG.TurnSpeed)
         end
 
-        local hit = probe(low)
-        -- กระโดดเฉพาะของที่ข้ามพ้นได้ ถ้าที่ความสูงกระโดดยังชน (เสา/ตึก) ให้ทะลุไปเลย
-        local canJump = hit and not probe(roadBottom + CFG.MaxClimb - CFG.OverGap)
+        -- 2) ของเตี้ย (รั้ว/กล่อง): กระโดดตอนเกือบชิด
+        local hit = probe(dir, low, math.min(CFG.LookAhead + length / 2, dist))
+        -- เช็กความสูงแค่ตรงตัวของนั้น ตึกที่อยู่ไกลข้างหลังจะไม่ทำให้เลิกกระโดด
+        local canJump = hit and not probe(dir, highY, hit.Distance + 4)
         if canJump and hit.Distance - length / 2 <= CFG.JumpDist and now >= (nav.restUntil or 0) and not nav.jumpStart then
             local limit = roadBottom + CFG.MaxClimb
             local p = hit.Position + dir
