@@ -473,6 +473,7 @@ end
 local aim, flyCar, saved = nil, nil, {}
 local touched = {}
 local route, routeStep = nil, 1
+local drivePos, driveYaw = nil, 0
 local ride = 2.5
 local carBox, carOff = Vector3.new(8, 4, 8), 0
 local carSize, curV = Vector3.new(8, 4, 16), Vector3.zero
@@ -523,7 +524,7 @@ local function freeSpot(center, yaw)
     return Vector3.new(center.X, level() + 0.6, center.Z)
 end
 local function release()
-    aim = nil
+    aim, drivePos = nil, nil
     curV = Vector3.zero
     if flyCar and flyCar.Parent and next(saved) then
         local pivot = flyCar:GetPivot()
@@ -569,9 +570,13 @@ local holder = RunService.Stepped:Connect(function(_, dt)
             p.CanTouch = false
         end
     end
-    local P = flyCar:GetPivot().Position
-    local center = P + Vector3.new(0, carOff, 0)
     if not route then return end
+    if not drivePos then
+        drivePos = flyCar:GetPivot().Position
+        local _, yaw = flyCar:GetPivot():ToEulerAnglesYXZ()
+        driveYaw = yaw
+    end
+    local center = drivePos + Vector3.new(0, carOff, 0)
     if routeStep < #route and (route[routeStep] - center).Magnitude < 3 then
         routeStep += 1
     end
@@ -584,22 +589,19 @@ local holder = RunService.Stepped:Connect(function(_, dt)
     local change = v - curV
     local limit = CFG.CAR_ACCEL * dt
     curV = change.Magnitude > limit and curV + change.Unit * limit or v
-    local flat, look = Vector3.new(delta.X, 0, delta.Z), seat.CFrame.LookVector
+    local move = curV * dt
+    if move.Magnitude > dist then move = delta end
+    drivePos += move
+    local flat, look = Vector3.new(route[#route].X - center.X, 0, route[#route].Z - center.Z), seat.CFrame.LookVector
     local face = Vector3.new(look.X, 0, look.Z)
     if flat.Magnitude > 6 and face.Magnitude > 0.01 then
         face, flat = face.Unit, flat.Unit
-        local turn = math.atan2(face:Cross(flat).Y, face:Dot(flat)) * math.min(1, 6 * dt)
-        local at = seat.Position
-        flyCar:PivotTo(CFrame.new(at) * CFrame.Angles(0, turn, 0) * CFrame.new(-at) * flyCar:GetPivot())
+        driveYaw += math.atan2(face:Cross(flat).Y, face:Dot(flat)) * math.min(1, 6 * dt)
     end
-    local done = {}
+    flyCar:PivotTo(CFrame.new(drivePos) * CFrame.Angles(0, driveYaw, 0))
     for _, p in ipairs(list) do
-        local root = p.AssemblyRootPart or p
-        if not done[root] and not root.Anchored then
-            done[root] = true
-            root.AssemblyLinearVelocity = curV
-            root.AssemblyAngularVelocity = Vector3.zero
-        end
+        p.AssemblyLinearVelocity = Vector3.zero
+        p.AssemblyAngularVelocity = Vector3.zero
     end
 end)
 local function carTo(goal, label)
@@ -619,6 +621,7 @@ local function carTo(goal, label)
         Vector3.new(goal.X, deep, goal.Z),
         Vector3.new(goal.X, top, goal.Z),
     }
+    drivePos, curV = nil, Vector3.zero
     routeStep, aim = 1, goal
     local function off()
         return math.abs(car:GetPivot().Position.Y - level())
