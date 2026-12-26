@@ -178,8 +178,8 @@ local CFG = {
     CHEF_POS = Vector3.new(-896, 833, -26),
     DROP_OFFSET = Vector3.new(-3, 2, -2),
     PARK_POS = Vector3.new(-934, 833, -76),
-    CAR_SPEED = 45,
-    CAR_ACCEL = 80,
+    CAR_SPEED = 70,
+    CAR_ACCEL = 120,
     GROUND_Y = 829.5,
     CAR_FAR = 150,
     CAR_NAME = nil,
@@ -235,23 +235,22 @@ local function clear(from, offset, size)
     if offset.Magnitude < 0.1 then return true end
     return workspace:Blockcast(CFrame.new(from), size, offset, params) == nil
 end
+local side = 1
 local function steer(from, goal, size, look)
     local flat = Vector3.new(goal.X - from.X, 0, goal.Z - from.Z)
-    if flat.Magnitude < 8 and clear(from, goal - from, size) then return goal end
     if flat.Magnitude < 1 then return goal end
+    if flat.Magnitude < look and clear(from, goal - from, size) then return goal end
     local dist, dir = math.min(flat.Magnitude, look), flat.Unit
-    for _, angle in ipairs({ 0, 35, -35, 70, -70, 110, -110 }) do
-        local d = CFrame.Angles(0, math.rad(angle), 0):VectorToWorldSpace(dir)
-        for _, h in ipairs({ 0, 6, 12, 20, 32, 48, 70 }) do
-            local climb = Vector3.new(0, goal.Y + h - from.Y, 0)
-            local top = from + climb
-            if clear(from, climb, size) and clear(top, d * dist, size) then
-                if math.abs(climb.Y) > 1 then return top end
-                return top + d * dist
+    for _, angle in ipairs({ 0, 30, 60, 90, 120, 150 }) do
+        for _, turn in ipairs({ side, -side }) do
+            local d = CFrame.Angles(0, math.rad(angle * turn), 0):VectorToWorldSpace(dir) * dist
+            if clear(from, d, size) then
+                if angle > 0 then side = turn end
+                return Vector3.new(from.X + d.X, goal.Y, from.Z + d.Z)
             end
         end
     end
-    return from + Vector3.new(0, 6, 0)
+    return goal
 end
 local function flyTo(goal)
     local ch, hrp, hum = parts()
@@ -349,7 +348,6 @@ local function respawnCar()
     action:FireServer("spawn", name)
     return waitFor(10, function() return myCar() ~= nil end)
 end
-
 local function enterCar()
     local ch, hrp, hum = parts()
     if not ch then return nil end
@@ -381,6 +379,7 @@ local function enterCar()
     return car, hum.SeatPart, hum
 end
 local aim, flyCar, saved = nil, nil, {}
+local touched = {}
 local ride = 2.5
 local carBox, carOff = Vector3.new(8, 4, 8), 0
 local carSize, curV = Vector3.new(8, 4, 16), Vector3.zero
@@ -444,18 +443,33 @@ local function release()
         if p.Parent then p.CanCollide = true end
     end
     table.clear(saved)
+    local list = touched
+    touched = {}
+    task.delay(0.7, function()
+        for p in pairs(list) do
+            if p.Parent then p.CanTouch = true end
+        end
+    end)
 end
 local holder = RunService.Stepped:Connect(function(_, dt)
     local ch, _, hum = parts()
     if not aim or not flyCar or not flyCar.Parent or not ch then return end
     local seat = hum.SeatPart
     if not seat or not seat:IsDescendantOf(flyCar) then return end
+    local list = seat:GetConnectedParts(true)
     for _, model in ipairs({ flyCar, ch }) do
         for _, p in ipairs(model:GetDescendants()) do
-            if p:IsA("BasePart") and p.CanCollide then
-                saved[p] = true
-                p.CanCollide = false
-            end
+            if p:IsA("BasePart") then table.insert(list, p) end
+        end
+    end
+    for _, p in ipairs(list) do
+        if p.CanCollide then
+            saved[p] = true
+            p.CanCollide = false
+        end
+        if p.CanTouch then
+            touched[p] = true
+            p.CanTouch = false
         end
     end
     local P = flyCar:GetPivot().Position
@@ -479,10 +493,13 @@ local holder = RunService.Stepped:Connect(function(_, dt)
         local at = seat.Position
         flyCar:PivotTo(CFrame.new(at) * CFrame.Angles(0, turn, 0) * CFrame.new(-at) * flyCar:GetPivot())
     end
-    for _, p in ipairs(flyCar:GetDescendants()) do
-        if p:IsA("BasePart") then
-            p.AssemblyLinearVelocity = curV
-            p.AssemblyAngularVelocity = Vector3.zero
+    local done = {}
+    for _, p in ipairs(list) do
+        local root = p.AssemblyRootPart or p
+        if not done[root] and not root.Anchored then
+            done[root] = true
+            root.AssemblyLinearVelocity = curV
+            root.AssemblyAngularVelocity = Vector3.zero
         end
     end
 end)
