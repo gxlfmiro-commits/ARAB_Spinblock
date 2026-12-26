@@ -730,6 +730,36 @@ local function deposit()
     if not flyTo(CFG.ATM_POS + CFG.ATM_OFFSET) then return end
     if bankSend("deposit", stat("Money") - CFG.KEEP_CASH) then sinceDeposit = 0 end
 end
+-- จำนวนถาดสูงสุดตามเลเวล (สูตร XP และเลเวลปลดล็อกจากสคริปต์เกม)
+local function boxCap()
+    local xp, level = stat("Skill_pizza_delivery_xp"), 0
+    while level < 200 do
+        local nextLevel = level + 1
+        local need = 0.125 * (nextLevel ^ 2 - nextLevel + 600 * ((2 ^ (nextLevel / 7) - 1.1040895136738123) / 0.10408951367381225))
+        if math.round(need) > xp then break end
+        level = nextLevel
+    end
+    return level >= 60 and 5 or level >= 40 and 4 or level >= 25 and 3 or level >= 15 and 2 or 1
+end
+local function boxes()
+    return stat("PizzaBoxCount")
+end
+-- ยืนที่เชฟอยู่แล้ว: เช็กถาดตลอด เข้าปุ๊บกดรอบถัดไปทันที
+local function fillBoxes()
+    local cap, misses = boxCap(), 0
+    local function pending() return lp:GetAttribute("OrderPending") end
+    while running and boxes() < cap and misses < 2 do
+        local before = boxes()
+        local function got() return boxes() > before end
+        status(string.format("รับพิซซ่า %d/%d", before + 1, cap))
+        if not pending() then remote("RequestPizzaOrder"):FireServer() end
+        -- รอให้เกมรับคำสั่ง (ไม่เกิน 1.5 วิ) แล้วรอจนทำเสร็จ
+        waitFor(1.5, function() return got() or pending() end)
+        if pending() then waitFor(8, function() return got() or not pending() end) end
+        if not got() then waitFor(0.5, got) end
+        if got() then misses = 0 else misses += 1 end
+    end
+end
 local function round()
     if not parts() then
         release()
@@ -748,6 +778,8 @@ local function round()
             return
         end
     end
+    -- ยังมีถาดค้าง รอจุดส่งถัดไปก่อน ไม่วิ่งกลับไปรับ
+    if not target() and boxes() > 0 then waitFor(6, target) end
     if not target() then deposit() end
     if not target() then
         local ok = atShop(CFG.CHEF_POS, "บินไปรับพิซซ่า...", function()
@@ -758,6 +790,7 @@ local function round()
             task.wait(3)
             return
         end
+        fillBoxes()
     end
     local goal = target()
     if not goal then return end
@@ -898,6 +931,36 @@ env.PizzaStop = function()
 end
 end
 
+-- ===== AUTO RESPAWN (ฟังก์ชันแยก ทำงานได้แม้ไม่ได้เปิดฟาร์ม) =====
+do
+    local RS = game:GetService("ReplicatedStorage")
+    local env = (typeof(getgenv) == "function" and getgenv()) or _G
+    env.RespawnGen = (env.RespawnGen or 0) + 1
+    local gen, enabled = env.RespawnGen, false
+    task.spawn(function()
+        while env.RespawnGen == gen do
+            task.wait(0.3)
+            local ch = LocalPlayer.Character
+            if enabled and ch and ch:GetAttribute("FullyDead") == true then
+                local at = ch:GetAttribute("RespawnAt")
+                local remote = RS:FindFirstChild("DeathRespawn")
+                if remote and (not at or workspace:GetServerTimeNow() >= at) then
+                    remote:FireServer()
+                    task.wait(2) -- กันกดรัว
+                end
+            end
+        end
+    end)
+    farmingTab:Toggle({
+        Title = "เกิดใหม่อัตโนมัติ",
+        Flag = "AutoRespawn",
+        Value = false,
+        Callback = function(value)
+            enabled = value
+        end,
+    })
+end
+
 -- ===== CONFIGTAB ส่วน 1/2 : Server tab ใหม่ (หาเซิร์ฟใหญ่/เล็ก) + FPS/ms (วางหลังประกาศ Window / WindUI / ConfigTab ของฮับ) =====
 -- Server tab (XXSpin) | วางหลังประกาศ MainSection / ConfigTab / Window ของฮับ
 do
@@ -946,7 +1009,7 @@ do
     ConfigTab:Divider()
     ConfigTab:Space()
     -- ---------- Server Hop (2 โหมด) ----------
-    local SMALL_MIN, SMALL_MAX = 1, 7 -- เซิร์ฟเล็ก: คน 1-3
+    local SMALL_MIN, SMALL_MAX = 1, 3 -- เซิร์ฟเล็ก: คน 1-3
     local function httpGet(url)
         local ok, body = pcall(function() return game:HttpGet(url) end)
         if ok and type(body) == "string" and body ~= "" then return body end
