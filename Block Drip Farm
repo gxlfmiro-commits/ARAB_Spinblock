@@ -935,11 +935,13 @@ farmingTab:Toggle({
 })
 farmingTab:Toggle({
     Title = "เริ่มฟาร์มพิซซ่า",
+    Flag = "AtuoFarm",
     Value = false,
     Callback = setRunning,
 })
 farmingTab:Slider({
     Title = "ความเร็วรถ",
+    Flag = "SpeedCar",
     Step = 5,
     Value = { Min = 30, Max = 200, Default = CFG.CAR_SPEED },
     Callback = function(value)
@@ -948,6 +950,7 @@ farmingTab:Slider({
 })
 ATMTab:Dropdown({
     Title = "ระบบฝากเงิน",
+    Flag = "ATMauto",
     Values = { "ปิด", "ตามจำนวนเงิน", "ตามจำนวนครั้งที่ทำงาน" },
     Value = "ตามจำนวนเงิน",
     Multi = false,
@@ -960,6 +963,7 @@ ATMTab:Dropdown({
 ATMTab:Input({
     Title = "จำนวนเงินที่จะฝาก (โหมดตามจำนวนเงิน)",
     Desc = "ฝากเมื่อเงินที่เกินส่วนเก็บติดตัวถึงค่านี้",
+    Flag = "ATMInput",
     Value = tostring(CFG.DEPOSIT_AT),
     Placeholder = "เช่น 10000",
     Callback = function(text)
@@ -969,6 +973,7 @@ ATMTab:Input({
 ATMTab:Input({
     Title = "ฝากทุกกี่ครั้งที่ทำงาน (โหมดตามจำนวนครั้ง)",
     Desc = "นับเฉพาะรอบที่ส่งพิซซ่าสำเร็จ",
+    Flag = "ATMInputV2",
     Value = tostring(CFG.DEPOSIT_EVERY),
     Placeholder = "เช่น 5",
     Callback = function(text)
@@ -978,6 +983,7 @@ ATMTab:Input({
 ATMTab:Slider({
     Title = "เงินสดที่เก็บติดตัว",
     Step = 1000,
+    Flag = "KEepCash",
     Value = { Min = 0, Max = 100000, Default = CFG.KEEP_CASH },
     Callback = function(value)
         CFG.KEEP_CASH = tonumber(value) or CFG.KEEP_CASH
