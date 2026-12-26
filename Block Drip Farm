@@ -178,8 +178,9 @@ local CFG = {
     CHEF_POS = Vector3.new(-896, 833, -26),
     DROP_OFFSET = Vector3.new(-3, 2, -2),
     PARK_POS = Vector3.new(-934, 833, -76),
-    CAR_SPEED = 100,
-    CAR_ACCEL = 200,
+    CAR_SPEED = 70,
+    CAR_ACCEL = 150,
+    DEPTH = 12,
     AUTO_REPAIR = true,
     REPAIR_AT = 0.6,
     GROUND_Y = 829.5,
@@ -527,7 +528,8 @@ local function release()
     if flyCar and flyCar.Parent and next(saved) then
         local pivot = flyCar:GetPivot()
         local _, yaw = pivot:ToEulerAnglesYXZ()
-        local spot = freeSpot(pivot.Position + Vector3.new(0, carOff, 0), yaw)
+        local base = Vector3.new(pivot.Position.X, math.max(pivot.Position.Y, level()), pivot.Position.Z)
+        local spot = freeSpot(base + Vector3.new(0, carOff, 0), yaw)
         flyCar:PivotTo(CFrame.new(spot) * CFrame.Angles(0, yaw, 0))
         stopParts()
     end
@@ -547,7 +549,10 @@ local holder = RunService.Stepped:Connect(function(_, dt)
     local ch, _, hum = parts()
     if not aim or not flyCar or not flyCar.Parent or not ch then return end
     local seat = hum.SeatPart
-    if not seat or not seat:IsDescendantOf(flyCar) then return end
+    if not seat or not seat:IsDescendantOf(flyCar) then
+        release()
+        return
+    end
     local list = seat:GetConnectedParts(true)
     for _, model in ipairs({ flyCar, ch }) do
         for _, p in ipairs(model:GetDescendants()) do
@@ -565,19 +570,17 @@ local holder = RunService.Stepped:Connect(function(_, dt)
         end
     end
     local P = flyCar:GetPivot().Position
-    if P.Y < level() - 1 then
-        flyCar:PivotTo(flyCar:GetPivot() + Vector3.new(0, level() - P.Y, 0))
-        P = flyCar:GetPivot().Position
-    end
     local center = P + Vector3.new(0, carOff, 0)
     if not route then return end
-    local point = route[routeStep]
-    if routeStep < #route and Vector3.new(point.X - center.X, 0, point.Z - center.Z).Magnitude < 8 then
+    if routeStep < #route and (route[routeStep] - center).Magnitude < 3 then
         routeStep += 1
-        point = route[routeStep]
     end
-    local delta = Vector3.new(point.X, level() + carOff, point.Z) - center
-    local v = delta.Magnitude > 0.3 and delta.Unit * math.min(CFG.CAR_SPEED, routeStep < #route and CFG.CAR_SPEED or delta.Magnitude * 1.8) or Vector3.zero
+    local delta = route[routeStep] - center
+    local dist = delta.Magnitude
+    local v = Vector3.zero
+    if dist > 0.3 then
+        v = delta.Unit * math.min(CFG.CAR_SPEED, math.sqrt(2 * CFG.CAR_ACCEL * dist) * 0.8, dist * 5)
+    end
     local change = v - curV
     local limit = CFG.CAR_ACCEL * dt
     curV = change.Magnitude > limit and curV + change.Unit * limit or v
@@ -608,17 +611,24 @@ local function carTo(goal, label)
         local P = car:GetPivot().Position
         return Vector3.new(goal.X - P.X, 0, goal.Z - P.Z).Magnitude
     end
-    aim, route = nil, nil
     local center = car:GetPivot().Position + Vector3.new(0, carOff, 0)
-    status("คิดเส้นทาง...")
-    local path = plan(center, Vector3.new(goal.X, level() + carOff, goal.Z), carBox, 14)
-    route, routeStep, aim = path, 1, goal
+    local top = level() + carOff
+    local deep = top - CFG.DEPTH
+    route = {
+        Vector3.new(center.X, deep, center.Z),
+        Vector3.new(goal.X, deep, goal.Z),
+        Vector3.new(goal.X, top, goal.Z),
+    }
+    routeStep, aim = 1, goal
+    local function off()
+        return math.abs(car:GetPivot().Position.Y - level())
+    end
     local t0 = os.clock()
-    while running and hum.SeatPart == seat and car.Parent and left() > 5 and os.clock() - t0 < 60 do
+    while running and hum.SeatPart == seat and car.Parent and (left() > 5 or off() > 3) and os.clock() - t0 < 60 do
         status(string.format("%s อีก %.0f studs", label, left()))
         task.wait(0.1)
     end
-    return running and hum.SeatPart == seat and left() < 10
+    return running and hum.SeatPart == seat and left() < 10 and off() < 5
 end
 local function target()
     local t = lp:GetAttribute("DeliveryTarget")
