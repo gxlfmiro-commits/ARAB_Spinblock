@@ -178,7 +178,8 @@ local CFG = {
     CHEF_POS = Vector3.new(-896, 833, -26),
     DROP_OFFSET = Vector3.new(-3, 2, -2),
     PARK_POS = Vector3.new(-934, 833, -76),
-    CAR_SPEED = 70,
+    CAR_SPEED = 45,
+    CAR_ACCEL = 80,
     GROUND_Y = 829.5,
     CAR_FAR = 150,
     CAR_NAME = nil,
@@ -307,37 +308,36 @@ local function myCar()
     end
 end
 local lastCar
+local function usable(name)
+    return (lp:GetAttribute("CarHP_" .. name) or 1) > 0
+end
 local function carName()
-    if CFG.CAR_NAME then return CFG.CAR_NAME end
+    if CFG.CAR_NAME and usable(CFG.CAR_NAME) then return CFG.CAR_NAME end
     for name, value in pairs(lp:GetAttributes()) do
         local car = string.match(name, "^CarSpawned_(.+)$")
-        if car and value == true then
-            lastCar = car
-            return car
-        end
+        if car and value == true and usable(car) then return car end
     end
-    if lastCar then return lastCar end
+    if lastCar and usable(lastCar) then return lastCar end
     for name in pairs(lp:GetAttributes()) do
         local car = string.match(name, "^CarMax_(.+)$")
-        if car and (lp:GetAttribute("CarHP_" .. car) or 0) > 0 then return car end
+        if car and usable(car) then return car end
     end
 end
 local function respawnCar()
     local name = carName()
     local action = remote("CarAction")
     if not name or not action then
-        status("ไม่รู้ชื่อรถ: เสกรถเองหนึ่งครั้ง")
+        status("ไม่มีรถที่ใช้ได้: ซ่อมรถ หรือเสกเองหนึ่งครั้ง")
         return false
     end
     lastCar = name
-    if (lp:GetAttribute("CarHP_" .. name) or 1) <= 0 then
-        status("รถพัง ต้องซ่อมก่อน: " .. name)
-        return false
-    end
-    if lp:GetAttribute("CarSpawned_" .. name) then
-        status("เก็บรถ " .. name)
-        action:FireServer("despawn", name)
-        waitFor(6, function() return not lp:GetAttribute("CarSpawned_" .. name) end)
+    for key, value in pairs(lp:GetAttributes()) do
+        local old = string.match(key, "^CarSpawned_(.+)$")
+        if old and value == true then
+            status("เก็บรถ " .. old)
+            action:FireServer("despawn", old)
+            waitFor(6, function() return not lp:GetAttribute(key) end)
+        end
     end
     local cooldown = (lp:GetAttribute("CarCD_" .. name) or 0) - workspace:GetServerTimeNow()
     if cooldown > 0 then
@@ -355,7 +355,13 @@ local function enterCar()
     if not ch then return nil end
     local car, prompt = myCar()
     local sitting = car and hum.SeatPart and hum.SeatPart:IsDescendantOf(car)
-    if not sitting and (not car or (car:GetPivot().Position - hrp.Position).Magnitude > CFG.CAR_FAR) then
+    local broken = car and not usable(car.Name)
+    if broken and sitting then
+        hum.Sit = false
+        hum:ChangeState(Enum.HumanoidStateType.Jumping)
+        task.wait(0.5)
+    end
+    if broken or (not sitting and (not car or (car:GetPivot().Position - hrp.Position).Magnitude > CFG.CAR_FAR)) then
         if not respawnCar() then return nil end
         task.wait(1)
         car, prompt = myCar()
@@ -377,6 +383,10 @@ end
 local aim, flyCar, saved = nil, nil, {}
 local ride = 2.5
 local carBox, carOff = Vector3.new(8, 4, 8), 0
+local carSize, curV = Vector3.new(8, 4, 16), Vector3.zero
+local overlap = OverlapParams.new()
+overlap.FilterType = Enum.RaycastFilterType.Exclude
+overlap.RespectCanCollide = true
 local function level()
     return CFG.GROUND_Y + ride
 end
@@ -389,6 +399,8 @@ local function measure(car)
     carOff = cf.Position.Y - pivot.Y
     local width = math.min(size.X, size.Z) + 1
     carBox = Vector3.new(width, math.max(half * 2 - 1, 1), width)
+    local box = car:GetExtentsSize()
+    carSize = Vector3.new(math.min(box.X, box.Z) + 1, math.max(half * 2 - 0.5, 1), math.max(box.X, box.Z) + 1)
     refresh()
 end
 local function stopParts()
@@ -399,18 +411,33 @@ local function stopParts()
         end
     end
 end
+local function freeSpot(center, yaw)
+    overlap.FilterDescendantsInstances = params.FilterDescendantsInstances
+    for _, radius in ipairs({ 0, 5, 10, 16, 24 }) do
+        for angle = 0, 315, 45 do
+            local rad = math.rad(angle)
+            local from = center + Vector3.new(math.cos(rad) * radius, 0, math.sin(rad) * radius)
+            if clear(center, from - center, carBox) then
+                local hit = workspace:Blockcast(CFrame.new(from), carBox, Vector3.new(0, -300, 0), params)
+                local y = hit and (from.Y - hit.Distance - carBox.Y / 2) or CFG.GROUND_Y
+                local body = CFrame.new(from.X, y + carSize.Y / 2 + 0.6, from.Z) * CFrame.Angles(0, yaw, 0)
+                if #workspace:GetPartBoundsInBox(body, carSize, overlap) == 0 then
+                    return Vector3.new(from.X, y + ride + 0.6, from.Z)
+                end
+            end
+            if radius == 0 then break end
+        end
+    end
+    return Vector3.new(center.X, level() + 0.6, center.Z)
+end
 local function release()
     aim = nil
+    curV = Vector3.zero
     if flyCar and flyCar.Parent and next(saved) then
         local pivot = flyCar:GetPivot()
-        local y = level()
-        local center = pivot.Position + Vector3.new(0, carOff, 0)
-        local hit = workspace:Blockcast(CFrame.new(center), carBox, Vector3.new(0, -300, 0), params)
-        if hit then
-            y = center.Y - hit.Distance - carBox.Y / 2 + ride
-        end
         local _, yaw = pivot:ToEulerAnglesYXZ()
-        flyCar:PivotTo(CFrame.new(pivot.Position.X, y + 0.5, pivot.Position.Z) * CFrame.Angles(0, yaw, 0))
+        local spot = freeSpot(pivot.Position + Vector3.new(0, carOff, 0), yaw)
+        flyCar:PivotTo(CFrame.new(spot) * CFrame.Angles(0, yaw, 0))
         stopParts()
     end
     for p in pairs(saved) do
@@ -440,7 +467,10 @@ local holder = RunService.Stepped:Connect(function(_, dt)
     local goal = Vector3.new(aim.X, level() + carOff, aim.Z)
     local delta = steer(center, goal, carBox, 24) - center
     local speed = tonumber(lp:GetAttribute("CarSpeed_" .. flyCar.Name)) or CFG.CAR_SPEED
-    local v = delta.Magnitude > 0.3 and delta.Unit * math.min(speed, delta.Magnitude * 4) or Vector3.zero
+    local v = delta.Magnitude > 0.3 and delta.Unit * math.min(speed, CFG.CAR_SPEED, delta.Magnitude * 1.2) or Vector3.zero
+    local change = v - curV
+    local limit = CFG.CAR_ACCEL * dt
+    curV = change.Magnitude > limit and curV + change.Unit * limit or v
     local flat, look = Vector3.new(delta.X, 0, delta.Z), seat.CFrame.LookVector
     local face = Vector3.new(look.X, 0, look.Z)
     if flat.Magnitude > 6 and face.Magnitude > 0.01 then
@@ -451,7 +481,7 @@ local holder = RunService.Stepped:Connect(function(_, dt)
     end
     for _, p in ipairs(flyCar:GetDescendants()) do
         if p:IsA("BasePart") then
-            p.AssemblyLinearVelocity = v
+            p.AssemblyLinearVelocity = curV
             p.AssemblyAngularVelocity = Vector3.zero
         end
     end
