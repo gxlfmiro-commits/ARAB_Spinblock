@@ -178,14 +178,16 @@ local CFG = {
     CHEF_POS = Vector3.new(-896, 833, -26),
     DROP_OFFSET = Vector3.new(-3, 2, -2),
     PARK_POS = Vector3.new(-934, 833, -76),
-    CAR_SPEED = 70,
-    CAR_ACCEL = 120,
+    CAR_SPEED = 100,
+    CAR_ACCEL = 200,
+    AUTO_REPAIR = true,
+    REPAIR_AT = 0.6,
     GROUND_Y = 829.5,
     CAR_FAR = 150,
     CAR_NAME = nil,
-    SPEED = 80,
-    HOLD_ORDER = 0.6,
-    HOLD_DELIVER = 1.6,
+    SPEED = 110,
+    HOLD_ORDER = 0.3,
+    HOLD_DELIVER = 1.0,
 }
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 if env.PizzaStop then env.PizzaStop() end
@@ -235,22 +237,80 @@ local function clear(from, offset, size)
     if offset.Magnitude < 0.1 then return true end
     return workspace:Blockcast(CFrame.new(from), size, offset, params) == nil
 end
-local side = 1
-local function steer(from, goal, size, look)
-    local flat = Vector3.new(goal.X - from.X, 0, goal.Z - from.Z)
-    if flat.Magnitude < 1 then return goal end
-    if flat.Magnitude < look and clear(from, goal - from, size) then return goal end
-    local dist, dir = math.min(flat.Magnitude, look), flat.Unit
-    for _, angle in ipairs({ 0, 30, 60, 90, 120, 150 }) do
-        for _, turn in ipairs({ side, -side }) do
-            local d = CFrame.Angles(0, math.rad(angle * turn), 0):VectorToWorldSpace(dir) * dist
-            if clear(from, d, size) then
-                if angle > 0 then side = turn end
-                return Vector3.new(from.X + d.X, goal.Y, from.Z + d.Z)
+local routes = {}
+local function cellKey(v)
+    return string.format("%d,%d", math.floor(v.X / 40 + 0.5), math.floor(v.Z / 40 + 0.5))
+end
+local function search(from, goal, size, cell)
+    local flatGoal = Vector3.new(goal.X, from.Y, goal.Z)
+    if clear(from, flatGoal - from, size) then return { goal } end
+    local start = { pos = from, x = 0, z = 0, g = 0, f = (flatGoal - from).Magnitude }
+    local open, seen, best = { start }, { ["0,0"] = start }, start
+    local count = 0
+    while #open > 0 and count < 2500 do
+        local index = 1
+        for i = 2, #open do
+            if open[i].f < open[index].f then index = i end
+        end
+        local node = table.remove(open, index)
+        node.closed = true
+        count += 1
+        if count % 150 == 0 then task.wait() end
+        local remain = (flatGoal - node.pos).Magnitude
+        if remain < (flatGoal - best.pos).Magnitude then best = node end
+        if remain <= cell * 1.5 then
+            best = node
+            break
+        end
+        for dx = -1, 1 do
+            for dz = -1, 1 do
+                if dx ~= 0 or dz ~= 0 then
+                    local x, z = node.x + dx, node.z + dz
+                    local key = x .. "," .. z
+                    local pos = from + Vector3.new(x * cell, 0, z * cell)
+                    local g = node.g + (pos - node.pos).Magnitude
+                    local old = seen[key]
+                    if (not old or (not old.closed and g < old.g)) and clear(node.pos, pos - node.pos, size) then
+                        local new = { pos = pos, x = x, z = z, g = g, f = g + (flatGoal - pos).Magnitude * 1.2, parent = node }
+                        seen[key] = new
+                        if old then
+                            old.closed = true
+                            local at = table.find(open, old)
+                            if at then table.remove(open, at) end
+                        end
+                        table.insert(open, new)
+                    end
+                end
             end
         end
     end
-    return goal
+    local raw = {}
+    while best and best.parent do
+        table.insert(raw, 1, best.pos)
+        best = best.parent
+    end
+    local path, anchor, i = {}, from, 1
+    while i <= #raw do
+        local j = #raw
+        while j > i and not clear(anchor, raw[j] - anchor, size) do j -= 1 end
+        anchor = raw[j]
+        table.insert(path, anchor)
+        i = j + 1
+    end
+    table.insert(path, goal)
+    return path
+end
+local function plan(from, goal, size, cell)
+    local key = cellKey(from) .. ">" .. cellKey(goal) .. ":" .. cell
+    local saved = routes[key]
+    if not saved then
+        refresh()
+        saved = search(from, goal, size, cell)
+        routes[key] = saved
+    end
+    local path = table.clone(saved)
+    path[#path] = goal
+    return path
 end
 local function flyTo(goal)
     local ch, hrp, hum = parts()
@@ -276,11 +336,13 @@ local function flyTo(goal)
     local minY = CFG.GROUND_Y + 3.5
     goal = Vector3.new(goal.X, math.max(goal.Y, minY), goal.Z)
     local pos = Vector3.new(hrp.Position.X, math.max(hrp.Position.Y, minY), hrp.Position.Z)
+    local path = plan(pos, goal, Vector3.new(3, 4, 3), 6)
+    local step = 1
     local t0 = os.clock()
-    refresh()
     while running and hrp.Parent and hum.Health > 0 and (goal - pos).Magnitude > 0.5 and os.clock() - t0 < 40 do
         local dt = RunService.Heartbeat:Wait()
-        local delta = steer(pos, goal, Vector3.new(3, 4, 3), 10) - pos
+        if step < #path and (path[step] - pos).Magnitude < 1 then step += 1 end
+        local delta = path[step] - pos
         if delta.Magnitude > 0.05 then
             pos = pos + delta.Unit * math.min(delta.Magnitude, CFG.SPEED * dt)
         end
@@ -322,8 +384,33 @@ local function carName()
         if car and usable(car) then return car end
     end
 end
+local function repairCar(name)
+    local action = remote("CarAction")
+    if not CFG.AUTO_REPAIR or not name or not action then return false end
+    local hp = lp:GetAttribute("CarHP_" .. name)
+    local max = lp:GetAttribute("CarMax_" .. name)
+    if not hp or not max or hp >= max * CFG.REPAIR_AT then return false end
+    local cost = lp:GetAttribute("CarRepairCost_" .. name) or 0
+    if (tonumber(lp:GetAttribute("Money")) or 0) < cost then
+        status("เงินไม่พอซ่อม $" .. math.floor(cost))
+        return false
+    end
+    status("ซ่อมรถ " .. name)
+    action:FireServer("repair", name)
+    return waitFor(5, function() return (lp:GetAttribute("CarHP_" .. name) or 0) > hp end)
+end
 local function respawnCar()
+    repairCar(CFG.CAR_NAME or lastCar)
     local name = carName()
+    if not name then
+        for key in pairs(lp:GetAttributes()) do
+            local owned = string.match(key, "^CarMax_(.+)$")
+            if owned and repairCar(owned) then
+                name = owned
+                break
+            end
+        end
+    end
     local action = remote("CarAction")
     if not name or not action then
         status("ไม่มีรถที่ใช้ได้: ซ่อมรถ หรือเสกเองหนึ่งครั้ง")
@@ -353,6 +440,10 @@ local function enterCar()
     if not ch then return nil end
     local car, prompt = myCar()
     local sitting = car and hum.SeatPart and hum.SeatPart:IsDescendantOf(car)
+    if car then
+        lastCar = car.Name
+        repairCar(car.Name)
+    end
     local broken = car and not usable(car.Name)
     if broken and sitting then
         hum.Sit = false
@@ -380,6 +471,7 @@ local function enterCar()
 end
 local aim, flyCar, saved = nil, nil, {}
 local touched = {}
+local route, routeStep = nil, 1
 local ride = 2.5
 local carBox, carOff = Vector3.new(8, 4, 8), 0
 local carSize, curV = Vector3.new(8, 4, 16), Vector3.zero
@@ -478,10 +570,14 @@ local holder = RunService.Stepped:Connect(function(_, dt)
         P = flyCar:GetPivot().Position
     end
     local center = P + Vector3.new(0, carOff, 0)
-    local goal = Vector3.new(aim.X, level() + carOff, aim.Z)
-    local delta = steer(center, goal, carBox, 24) - center
-    local speed = tonumber(lp:GetAttribute("CarSpeed_" .. flyCar.Name)) or CFG.CAR_SPEED
-    local v = delta.Magnitude > 0.3 and delta.Unit * math.min(speed, CFG.CAR_SPEED, delta.Magnitude * 1.2) or Vector3.zero
+    if not route then return end
+    local point = route[routeStep]
+    if routeStep < #route and Vector3.new(point.X - center.X, 0, point.Z - center.Z).Magnitude < 8 then
+        routeStep += 1
+        point = route[routeStep]
+    end
+    local delta = Vector3.new(point.X, level() + carOff, point.Z) - center
+    local v = delta.Magnitude > 0.3 and delta.Unit * math.min(CFG.CAR_SPEED, routeStep < #route and CFG.CAR_SPEED or delta.Magnitude * 1.8) or Vector3.zero
     local change = v - curV
     local limit = CFG.CAR_ACCEL * dt
     curV = change.Magnitude > limit and curV + change.Unit * limit or v
@@ -512,12 +608,13 @@ local function carTo(goal, label)
         local P = car:GetPivot().Position
         return Vector3.new(goal.X - P.X, 0, goal.Z - P.Z).Magnitude
     end
-    local function high()
-        return car:GetPivot().Position.Y - level() > 3
-    end
-    aim = goal
+    aim, route = nil, nil
+    local center = car:GetPivot().Position + Vector3.new(0, carOff, 0)
+    status("คิดเส้นทาง...")
+    local path = plan(center, Vector3.new(goal.X, level() + carOff, goal.Z), carBox, 14)
+    route, routeStep, aim = path, 1, goal
     local t0 = os.clock()
-    while running and hum.SeatPart == seat and car.Parent and (left() > 5 or high()) and os.clock() - t0 < 60 do
+    while running and hum.SeatPart == seat and car.Parent and left() > 5 and os.clock() - t0 < 60 do
         status(string.format("%s อีก %.0f studs", label, left()))
         task.wait(0.1)
     end
@@ -600,7 +697,7 @@ local function round()
         failed += 1
         status("ส่งแล้วแต่ไม่ได้เงิน")
     end
-    waitFor(3)
+    waitFor(1.5)
     if running then enterCar() end
 end
 local function setRunning(on)
@@ -633,6 +730,13 @@ local function setRunning(on)
 end
 info = farmingTab:Paragraph({ Title = "ฟาร์มส่งพิซซ่า", Desc = "ปิดอยู่" })
 farmingTab:Toggle({
+    Title = "ซ่อมรถอัตโนมัติ (HP ต่ำกว่า 60%)",
+    Value = CFG.AUTO_REPAIR,
+    Callback = function(value)
+        CFG.AUTO_REPAIR = value
+    end,
+})
+farmingTab:Toggle({
     Title = "เริ่มฟาร์มพิซซ่า",
     Value = false,
     Callback = setRunning,
@@ -640,7 +744,7 @@ farmingTab:Toggle({
 farmingTab:Slider({
     Title = "ความเร็วบินตัวละคร",
     Step = 5,
-    Value = { Min = 30, Max = 150, Default = CFG.SPEED },
+    Value = { Min = 30, Max = 200, Default = CFG.SPEED },
     Callback = function(value)
         CFG.SPEED = tonumber(value) or CFG.SPEED
     end,
