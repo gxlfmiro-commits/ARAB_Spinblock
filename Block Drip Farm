@@ -176,7 +176,7 @@ local CFG = {
     CHEF_POS = Vector3.new(-896, 833, -26),
     DROP_OFFSET = Vector3.new(-3, 2, -2),
     CAR_SPEED = 70,
-    CAR_ACCEL = 150,
+    CAR_ACCEL = 200,
     DEPTH = 12,
     AUTO_REPAIR = true,
     DEPOSIT_MODE = "money", -- off = ปิด | money = ตามจำนวนเงิน | count = ตามจำนวนครั้งที่ทำงาน
@@ -941,7 +941,7 @@ farmingTab:Toggle({
 farmingTab:Slider({
     Title = "ความเร็วรถ",
     Step = 5,
-    Value = { Min = 30, Max = 150, Default = CFG.CAR_SPEED },
+    Value = { Min = 30, Max = 200, Default = CFG.CAR_SPEED },
     Callback = function(value)
         CFG.CAR_SPEED = tonumber(value) or CFG.CAR_SPEED
     end,
