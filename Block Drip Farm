@@ -6,7 +6,6 @@ local Lighting = game:GetService("Lighting")
 local Workspace = game:GetService("Workspace")
 local TweenService = game:GetService("TweenService")
 local LocalPlayer = Players.LocalPlayer
-
 local ok, WindUI = pcall(function()
     return loadstring(game:HttpGet("https://github.com/Footagesus/WindUI/releases/latest/download/main.lua"))()
 end)
@@ -14,7 +13,6 @@ if not ok or not WindUI then
     warn("[DekHoI] โหลด WindUI ไม่สำเร็จ: " .. tostring(WindUI))
     return
 end
-
 local Window = WindUI:CreateWindow({
     Title = "DEKHOI Hub",
     Icon = "door-open",
@@ -30,8 +28,6 @@ local Window = WindUI:CreateWindow({
     BackgroundImageTransparency = 0.42,
     HideSearchBar = true,
     ScrollBarEnabled = false,
-    
-    
     User = {
         Enabled = true,
         Anonymous = true,
@@ -39,64 +35,48 @@ local Window = WindUI:CreateWindow({
             print("clicked")
         end,
     },
-    
-    KeySystem = { 
+    KeySystem = {
         Key = { "RYJN-GGDS-GGRH-ZAWT-DGEY", "0" },
-        
         Note = "Key Purchase Channel. (TikTok)",
-        
         Thumbnail = {
             Image = "rbxassetid://82474118010334",
         },
-        
         URL = "@gxlfmhenmht",
-        
         SaveKey = false,
-        
-        
     },
 })
-
 Window:Tag({
     Title = "Paid",
     Icon = "lock-keyhole",
     Color = Color3.fromHex("#63F86D"),
     Radius = 13,
 })
-
 Window:Tag({
     Title = "V. 1.7.61",
     Icon = "wrench",
     Color = Color3.fromHex("#F4320B"),
     Radius = 13,
 })
-
 Window:Tag({
     Title = "Beta",
     Icon = "wrench",
     Color = Color3.fromHex("#FBFF00"),
     Radius = 13,
 })
-
 Window:EditOpenButton({ Enabled = false })
-
 local ScreenGui = Instance.new("ScreenGui")
 local ToggleBtn = Instance.new("ImageButton")
-
 ScreenGui.Name = "WindUI_Toggle"
 ScreenGui.ResetOnSpawn = false
 ScreenGui.Parent = CoreGui
-
 ToggleBtn.Size = UDim2.new(0, 50, 0, 50)
 ToggleBtn.Position = UDim2.new(0, 20, 0.5, -25)
 ToggleBtn.BackgroundTransparency = 1
-ToggleBtn.Image = "rbxassetid://82474118010334" 
+ToggleBtn.Image = "rbxassetid://82474118010334"
 ToggleBtn.Active = true
 ToggleBtn.Draggable = true
 ToggleBtn.Parent = ScreenGui
-
 local opened = true
-
 local function toggle()
     opened = not opened
     if Window.UI then
@@ -105,7 +85,6 @@ local function toggle()
         Window:Toggle()
     end
 end
-
 ToggleBtn.MouseButton1Click:Connect(function()
     ToggleBtn:TweenSize(
         UDim2.new(0, 56, 0, 56),
@@ -125,7 +104,6 @@ ToggleBtn.MouseButton1Click:Connect(function()
     )
     toggle()
 end)
-
 UserInputService.InputBegan:Connect(function(input, gp)
     if gp then return end
     if input.KeyCode == Enum.KeyCode.H then
@@ -166,8 +144,6 @@ infoTab:Button({
         copyLink("TikTok", "tiktok.com/@gxlfmhenmht")
     end,
 })
-
--- ===== PIZZA FARM ส่วน 1/3 (วางแทนบล็อก do...end ฟาร์มพิซซ่าเดิมทั้งก้อน เริ่มที่ส่วนนี้) =====
 do
 local RS = game:GetService("ReplicatedStorage")
 local lp = LocalPlayer
@@ -179,17 +155,20 @@ local CFG = {
     CAR_ACCEL = 150,
     DEPTH = 12,
     AUTO_REPAIR = true,
-    DEPOSIT_MODE = "money", -- off = ปิด | money = ตามจำนวนเงิน | count = ตามจำนวนครั้งที่ทำงาน
-    DEPOSIT_AT = 10000,    -- โหมด money: ฝากเมื่อเงินเกินส่วนที่เก็บ >= ค่านี้
-    DEPOSIT_EVERY = 5,     -- โหมด count: ฝากทุก ๆ กี่ครั้งที่ส่งสำเร็จ
+    DEPOSIT_MODE = "money",
+    DEPOSIT_AT = 10000,
+    DEPOSIT_EVERY = 5,
     KEEP_CASH = 5000,
     ATM_POS = Vector3.new(-930, 833, 734),
-    ATM_OFFSET = Vector3.new(4, 0, 0),       -- จุดยืนฝาก ห่างจากตู้เล็กน้อย
-    ATM_CAR_OFFSET = Vector3.new(14, 0, 0),  -- จุดจอดรถใกล้ตู้
-    PARK_POS = Vector3.new(-934, 833, -76),  -- ที่จอดนอกประตูร้าน
+    ATM_OFFSET = Vector3.new(4, 0, 0),
+    ATM_CAR_OFFSET = Vector3.new(14, 0, 0),
+    PARK_POS = Vector3.new(-934, 833, -76),
     REPAIR_AT = 0.6,
     GROUND_Y = 829.5,
-    CAR_FAR = 150,
+    CAR_FAR = 100,
+    FOOT_RANGE = 100,
+    UNDER_LIMIT = 4,
+    VOID_DEPTH = 40,
     CAR_NAME = nil,
     HOLD_ORDER = 0.3,
     HOLD_DELIVER = 1.0,
@@ -204,13 +183,13 @@ local function poke()
         VirtualUser:ClickButton2(Vector2.new())
     end)
 end
-if typeof(getconnections) == "function" then -- ปิดตัวเตะ idle เดิมของเกม/โรบล็อกที่ผูกกับ Idled
+if typeof(getconnections) == "function" then
     pcall(function()
         for _, c in ipairs(getconnections(lp.Idled)) do c:Disable() end
     end)
 end
 local idle = lp.Idled:Connect(poke)
-task.spawn(function() -- กดย้ำทุก 55 วิ ไม่รอให้ถึง Idled (กันหลุดเกิน 20 นาที)
+task.spawn(function()
     while alive do
         task.wait(55)
         if alive then poke() end
@@ -219,9 +198,12 @@ end)
 local done, failed, income = 0, 0, 0
 local statusText = "ปิดอยู่"
 local info
+local botText = ""
+local resetting = false
+local parkAt
 local function render()
     if not info then return end
-    info:SetDesc(string.format("%s\nสำเร็จ: %d | ไม่สำเร็จ: %d\nรายได้: $%d", statusText, done, failed, income))
+    info:SetDesc(string.format("%s\nสำเร็จ: %d | ไม่สำเร็จ: %d\nรายได้: $%d\n%s", statusText, done, failed, income, botText))
 end
 local function status(text)
     statusText = text
@@ -339,7 +321,11 @@ end
 local function flyTo(goal)
     local speed = CFG.CAR_SPEED
     local ch, hrp, hum = parts()
-    if not ch then return false end
+    if not ch or resetting then return false end
+    if Vector3.new(goal.X - hrp.Position.X, 0, goal.Z - hrp.Position.Z).Magnitude > CFG.FOOT_RANGE then
+        status("ยังไม่ได้นั่งรถไปถึงจุด ห้ามบิน")
+        return false
+    end
     local seat = hum.SeatPart
     if seat then
         hum.Sit = false
@@ -366,7 +352,7 @@ local function flyTo(goal)
     local limit = math.max(40, far / speed * 2)
     local step = 1
     local t0 = os.clock()
-    while running and hrp.Parent and hum.Health > 0 and (goal - pos).Magnitude > 0.5 and os.clock() - t0 < limit do
+    while running and not resetting and hrp.Parent and hum.Health > 0 and (goal - pos).Magnitude > 0.5 and os.clock() - t0 < limit do
         local dt = RunService.Heartbeat:Wait()
         if step < #path and (path[step] - pos).Magnitude < 1 then step += 1 end
         local delta = path[step] - pos
@@ -426,12 +412,23 @@ local function bankSend(action, amount)
     if not ok then status("ฝาก/ถอนไม่สำเร็จ") end
     return ok
 end
+local withdrawing = false
 local function withdraw(amount)
-    if stat("Bank") < amount then return false end
-    status("บินไปถอนเงินซ่อมรถ...")
-    pcall(lp.RequestStreamAroundAsync, lp, CFG.ATM_POS)
-    if not flyTo(CFG.ATM_POS + CFG.ATM_OFFSET) then return false end
-    return bankSend("withdraw", amount)
+    if withdrawing or stat("Bank") < amount then return false end
+    withdrawing = true
+    local ok, result = pcall(function()
+        status("ไปถอนเงินซ่อมรถ...")
+        pcall(lp.RequestStreamAroundAsync, lp, CFG.ATM_POS)
+        local _, hrp = parts()
+        if not hrp then return false end
+        if (hrp.Position - CFG.ATM_POS).Magnitude > CFG.FOOT_RANGE then
+            if not parkAt(CFG.ATM_POS + CFG.ATM_CAR_OFFSET, "ขับไปธนาคาร") then return false end
+        end
+        if not flyTo(CFG.ATM_POS + CFG.ATM_OFFSET) then return false end
+        return bankSend("withdraw", amount)
+    end)
+    withdrawing = false
+    return ok and result
 end
 local function repairCar(name)
     local action = remote("CarAction")
@@ -448,7 +445,6 @@ local function repairCar(name)
     action:FireServer("repair", name)
     return waitFor(5, function() return (lp:GetAttribute("CarHP_" .. name) or 0) > hp end)
 end
--- ===== PIZZA FARM ส่วน 2/3 (วางต่อจากส่วน 1 ทันที) =====
 local function respawnCar()
     repairCar(CFG.CAR_NAME or lastCar)
     local name = carName()
@@ -467,14 +463,23 @@ local function respawnCar()
         return false
     end
     lastCar = name
+    local function store(old)
+        status("เก็บรถ " .. old)
+        action:FireServer("despawn", old)
+        return waitFor(6, function()
+            local car = myCar()
+            return not lp:GetAttribute("CarSpawned_" .. old) and (not car or car.Name ~= old)
+        end)
+    end
     for key, value in pairs(lp:GetAttributes()) do
         local old = string.match(key, "^CarSpawned_(.+)$")
-        if old and value == true then
-            status("เก็บรถ " .. old)
-            action:FireServer("despawn", old)
-            waitFor(6, function() return not lp:GetAttribute(key) end)
+        if old and value == true and not store(old) then
+            status("เก็บรถไม่สำเร็จ ยังไม่เสกใหม่")
+            return false
         end
     end
+    local leftover = myCar()
+    if leftover and not store(leftover.Name) then return false end
     local cooldown = (lp:GetAttribute("CarCD_" .. name) or 0) - workspace:GetServerTimeNow()
     if cooldown > 0 then
         status(string.format("รอคูลดาวน์รถ %.0f วิ", cooldown))
@@ -680,23 +685,20 @@ local function carTo(goal, label)
     end
     return running and hum.SeatPart == seat and left() < 10 and off() < 5
 end
--- ===== PIZZA FARM ส่วน 3/3 (วางต่อจากส่วน 2 ทันที) =====
 local function target()
     local t = lp:GetAttribute("DeliveryTarget")
     return typeof(t) == "Vector3" and t or nil
 end
--- จอดรถไว้ที่จุด (ถ้าจอดอยู่แล้วไม่ต้องขับซ้ำ)
-local function parkAt(spot, label)
+function parkAt(spot, label)
     local car = myCar()
     if car and (car:GetPivot().Position - spot).Magnitude < 20 then
         release()
         return true
     end
-    local ok = carTo(spot, label) -- เดินทางแบบมุดดินแล้วโผล่ที่จุดจอด
+    local ok = carTo(spot, label)
     release()
     return ok
 end
--- รถจอดนอกประตูร้าน ส่วนตัวเราขึ้นไปยืนรับบนพื้นปกติ
 local function atShop(pos, label, send, check, timeout)
     for _ = 1, 3 do
         if not running then return false end
@@ -730,7 +732,6 @@ local function deposit()
     if not flyTo(CFG.ATM_POS + CFG.ATM_OFFSET) then return end
     if bankSend("deposit", stat("Money") - CFG.KEEP_CASH) then sinceDeposit = 0 end
 end
--- จำนวนถาดสูงสุดตามเลเวล (สูตร XP และเลเวลปลดล็อกจากสคริปต์เกม)
 local function boxCap()
     local xp, level = stat("Skill_pizza_delivery_xp"), 0
     while level < 200 do
@@ -744,7 +745,6 @@ end
 local function boxes()
     return stat("PizzaBoxCount")
 end
--- ยืนที่เชฟอยู่แล้ว: เช็กถาดตลอด เข้าปุ๊บกดรอบถัดไปทันที
 local function fillBoxes()
     local cap, misses = boxCap(), 0
     local function pending() return lp:GetAttribute("OrderPending") end
@@ -753,7 +753,6 @@ local function fillBoxes()
         local function got() return boxes() > before end
         status(string.format("รับพิซซ่า %d/%d", before + 1, cap))
         if not pending() then remote("RequestPizzaOrder"):FireServer() end
-        -- รอให้เกมรับคำสั่ง (ไม่เกิน 1.5 วิ) แล้วรอจนทำเสร็จ
         waitFor(1.5, function() return got() or pending() end)
         if pending() then waitFor(8, function() return got() or not pending() end) end
         if not got() then waitFor(0.5, got) end
@@ -761,7 +760,7 @@ local function fillBoxes()
     end
 end
 local function round()
-    if not parts() then
+    if resetting or not parts() then
         release()
         status("รอเกิดใหม่...")
         task.wait(2)
@@ -778,7 +777,6 @@ local function round()
             return
         end
     end
-    -- ยังมีถาดค้าง รอจุดส่งถัดไปก่อน ไม่วิ่งกลับไปรับ
     if not target() and boxes() > 0 then waitFor(6, target) end
     if not target() then deposit() end
     if not target() then
@@ -824,6 +822,71 @@ local function round()
     waitFor(1.5)
     if running then enterCar() end
 end
+local function femboyReset(reason)
+    if resetting then return end
+    local ch, _, hum = parts()
+    if not ch then return end
+    resetting = true
+    botText = "femboy: รีตัว (" .. reason .. ")"
+    render()
+    release()
+    task.spawn(function()
+        local event = remote("DownedReset")
+        if event then event:FireServer() end
+        task.wait(1.5)
+        if lp.Character == ch and hum.Health > 0 then
+            hum.Health = 0
+            ch:BreakJoints()
+        end
+        local t0 = os.clock()
+        while alive and os.clock() - t0 < 30 do
+            local now = lp.Character
+            if now and now ~= ch and parts() then break end
+            if now and now:GetAttribute("FullyDead") == true then
+                local at = now:GetAttribute("RespawnAt")
+                local revive = remote("DeathRespawn")
+                if revive and (not at or workspace:GetServerTimeNow() >= at) then
+                    revive:FireServer()
+                    task.wait(2)
+                end
+            end
+            task.wait(0.2)
+        end
+        task.wait(1)
+        resetting = false
+    end)
+end
+task.spawn(function()
+    local below, lastShow = 0, 0
+    while alive do
+        task.wait(0.1)
+        local ch, hrp, hum = parts()
+        if running and not resetting and ch then
+            local y = hrp.Position.Y
+            local seat = hum.SeatPart
+            local driving = aim and flyCar and flyCar.Parent and seat and seat:IsDescendantOf(flyCar)
+            local carGone = aim and flyCar and not flyCar:IsDescendantOf(workspace)
+            local under = y < CFG.GROUND_Y - CFG.UNDER_LIMIT
+            below = (under and not driving) and below + 1 or 0
+            if y < CFG.GROUND_Y - CFG.VOID_DEPTH then
+                femboyReset("ตกโลก")
+            elseif under and carGone then
+                femboyReset("รถหายใต้ดิน")
+            elseif below >= 4 then
+                femboyReset("ติดใต้ดิน")
+            elseif os.clock() - lastShow > 1 then
+                lastShow = os.clock()
+                local car = myCar()
+                local hp = car and lp:GetAttribute("CarHP_" .. car.Name)
+                botText = string.format("femboy: นั่งรถ %s | รถ %s | HP %s | สูง %.0f",
+                    seat and "ใช่" or "ไม่", car and car.Name or "ไม่มี", hp and math.floor(hp) or "-", y - CFG.GROUND_Y)
+                render()
+            end
+        else
+            below = 0
+        end
+    end
+end)
 local function setRunning(on)
     if running == on then return end
     running = on
@@ -930,8 +993,6 @@ env.PizzaStop = function()
     idle:Disconnect()
 end
 end
-
--- ===== AUTO RESPAWN (ฟังก์ชันแยก ทำงานได้แม้ไม่ได้เปิดฟาร์ม) =====
 do
     local RS = game:GetService("ReplicatedStorage")
     local env = (typeof(getgenv) == "function" and getgenv()) or _G
@@ -946,7 +1007,7 @@ do
                 local remote = RS:FindFirstChild("DeathRespawn")
                 if remote and (not at or workspace:GetServerTimeNow() >= at) then
                     remote:FireServer()
-                    task.wait(2) -- กันกดรัว
+                    task.wait(2)
                 end
             end
         end
@@ -960,27 +1021,22 @@ do
         end,
     })
 end
-
--- ===== CONFIGTAB ส่วน 1/2 : Server tab ใหม่ (หาเซิร์ฟใหญ่/เล็ก) + FPS/ms (วางหลังประกาศ Window / WindUI / ConfigTab ของฮับ) =====
--- Server tab (XXSpin) | วางหลังประกาศ MainSection / ConfigTab / Window ของฮับ
 do
     local Players = game:GetService("Players")
     local RunService = game:GetService("RunService")
     local TeleportService = game:GetService("TeleportService")
     local HttpService = game:GetService("HttpService")
     local LocalPlayer = Players.LocalPlayer
-    -- รันซ้ำแล้วไม่ซ้อนกัน
     local env = (typeof(getgenv) == "function" and getgenv()) or _G
     env.ServerGen = (env.ServerGen or 0) + 1
     local GEN = env.ServerGen
     local function alive() return env.ServerGen == GEN end
     if env.ServerConn then pcall(function() env.ServerConn:Disconnect() end) end
-    local placeId = game.PlaceId -- ใช้แมพปัจจุบันเสมอ
+    local placeId = game.PlaceId
     local function notify(title, text)
         print(("[Server] %s: %s"):format(title, text))
         pcall(function() WindUI:Notify({ Title = title, Content = text, Duration = 3 }) end)
     end
-    -- ---------- Ping / FPS / Players ----------
     local statsButton
     pcall(function()
         statsButton = ConfigTab:Button({
@@ -990,7 +1046,6 @@ do
     end)
     local frames = 0
     env.ServerConn = RunService.RenderStepped:Connect(function() frames += 1 end)
-    -- อัปเดตป้ายทุก 0.5 วิ
     task.spawn(function()
         local last = os.clock()
         while alive() do
@@ -1008,8 +1063,7 @@ do
     end)
     ConfigTab:Divider()
     ConfigTab:Space()
-    -- ---------- Server Hop (2 โหมด) ----------
-    local SMALL_MIN, SMALL_MAX = 1, 3 -- เซิร์ฟเล็ก: คน 1-3
+    local SMALL_MIN, SMALL_MAX = 1, 3
     local function httpGet(url)
         local ok, body = pcall(function() return game:HttpGet(url) end)
         if ok and type(body) == "string" and body ~= "" then return body end
@@ -1020,7 +1074,6 @@ do
         end
         return nil
     end
-    -- big: เรียงคนมากไปน้อย ตัดเซิร์ฟเต็มทิ้ง | small: เรียงคนน้อยไปมาก
     local function GetServers(mode, cursor)
         local url = ("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=%s&limit=100&excludeFullGames=true%s"):format(
             placeId, mode == "big" and "Desc" or "Asc", cursor and ("&cursor=" .. cursor) or "")
@@ -1036,7 +1089,6 @@ do
         end
         return t
     end
-    -- คัดเซิร์ฟตามโหมดจากหน้าข้อมูลหนึ่งหน้า (ไม่รวมเซิร์ฟนี้, เต็ม, หรือที่เคยลองแล้ว)
     local function pick(mode, list, tried)
         local out = {}
         for _, server in ipairs(list) do
@@ -1048,8 +1100,8 @@ do
                 end
             end
         end
-        if mode == "small" then shuffle(out) end -- สุ่มลำดับ ไม่ให้ทุกคนพุ่งเข้าเซิร์ฟเดียวกัน
-        return out -- โหมด big ยังเรียงคนมากสุดก่อนตามที่ API ส่งมา
+        if mode == "small" then shuffle(out) end
+        return out
     end
     local hopping, hopMode, hopToken = false, nil, 0
     local function stopHop()
@@ -1070,7 +1122,7 @@ do
                 repeat
                     local data = GetServers(mode, cursor)
                     if not data then
-                        task.wait(backoff) -- โดนจำกัดความถี่หรือเน็ตสะดุด: รอแล้วลองใหม่ ค่อยๆ เพิ่มเวลา
+                        task.wait(backoff)
                         backoff = math.min(backoff * 2, 10)
                         break
                     end
@@ -1083,12 +1135,12 @@ do
                         pcall(function()
                             TeleportService:TeleportToPlaceInstance(placeId, server.id, LocalPlayer)
                         end)
-                        task.wait(6) -- ย้ายสำเร็จเราจะหลุดเซิร์ฟนี้ ถ้ายังอยู่แปลว่าไม่ติด ลองตัวต่อไป
+                        task.wait(6)
                         if not active() then return end
                     end
                     cursor = data.nextPageCursor
                 until not cursor or pages >= 10 or not active()
-                if not foundAny then task.wait(3) end -- ไม่เจอเลยรอบนี้ พักก่อนสแกนใหม่
+                if not foundAny then task.wait(3) end
             end
         end)
     end
@@ -1097,7 +1149,7 @@ do
             stopHop()
             notify("Server Hop", "หยุดค้นหาแล้ว")
         else
-            startHop(mode) -- ถ้ากำลังค้นหาอีกโหมดอยู่ จะสลับมาโหมดนี้ทันที
+            startHop(mode)
         end
     end
     ConfigTab:Button({
@@ -1110,7 +1162,6 @@ do
         Desc = "ย้ายไปเซิร์ฟที่มีคนน้อย 1-3 คน | กดอีกครั้งเพื่อหยุด",
         Callback = function() toggleHop("small") end,
     })
-    -- ---------- Rejoin ----------
     local function Rejoin()
         local ok, err = pcall(function()
             TeleportService:TeleportToPlaceInstance(placeId, game.JobId, LocalPlayer)
@@ -1130,12 +1181,12 @@ local okFM, errFM = pcall(function()
     local GuiService = game:GetService("GuiService")
     local Stats = game:GetService("Stats")
     local lp = Players.LocalPlayer
-    local WARN_MS, BAD_MS = 80, 150 -- เกิน 80 = ส้ม | เกิน 150 = แดง
+    local WARN_MS, BAD_MS = 80, 150
     local C_OK = Color3.fromRGB(88, 214, 124)
     local C_WARN = Color3.fromRGB(255, 159, 10)
     local C_BAD = Color3.fromRGB(255, 69, 58)
     local W, H = 132, 26
-    local PANEL_H = 75 -- ความสูงการ์ด Y Offset ของสคริปต์รถ (ใช้วางแถบไว้ใต้การ์ด)
+    local PANEL_H = 75
     local env = (typeof(getgenv) == "function" and getgenv()) or _G
     if env.FpsMsConn then pcall(function() env.FpsMsConn:Disconnect() end) end
     for _, c in ipairs(env.FpsMsInput or {}) do pcall(function() c:Disconnect() end) end
@@ -1169,7 +1220,6 @@ local okFM, errFM = pcall(function()
         local ok, inset = pcall(function() return GuiService:GetGuiInset() end)
         return (ok and inset.Y or 36) + 6
     end
-    -- แถบเทาโปร่ง (CanvasGroup เพื่อเฟดเข้า/ออกทั้งก้อน)
     local pill = Instance.new("CanvasGroup")
     pill.AnchorPoint = Vector2.new(0.5, 0.5)
     pill.Size = UDim2.fromOffset(W, H)
@@ -1196,8 +1246,8 @@ local okFM, errFM = pcall(function()
         t.Parent = pill
         return t
     end
-    local fpsLbl = mkLabel(UDim2.new(0, 12, 0, 0), UDim2.new(0.5, -12, 1, 0)) -- ซ้าย: fps
-    local dot = Instance.new("Frame")                                          -- จุดสถานะ ms
+    local fpsLbl = mkLabel(UDim2.new(0, 12, 0, 0), UDim2.new(0.5, -12, 1, 0))
+    local dot = Instance.new("Frame")
     dot.AnchorPoint = Vector2.new(0.5, 0.5)
     dot.Position = UDim2.fromScale(0.54, 0.5)
     dot.Size = UDim2.fromOffset(8, 8)
@@ -1207,7 +1257,7 @@ local okFM, errFM = pcall(function()
     local dc = Instance.new("UICorner")
     dc.CornerRadius = UDim.new(1, 0)
     dc.Parent = dot
-    local msLbl = mkLabel(UDim2.fromScale(0.62, 0), UDim2.fromScale(0.38, 1)) -- ขวา: ms
+    local msLbl = mkLabel(UDim2.fromScale(0.62, 0), UDim2.fromScale(0.38, 1))
     local function render(fps, ms)
         fpsLbl.Text = string.format('<b>%s</b> <font color="#9A9A9F">fps</font>', tostring(fps))
         msLbl.Text = string.format('<b>%s</b> <font color="#9A9A9F">ms</font>', tostring(ms))
@@ -1221,7 +1271,6 @@ local okFM, errFM = pcall(function()
         local ok2, p = pcall(function() return lp:GetNetworkPing() * 1000 end)
         return ok2 and p or 0
     end
-    -- ตำแหน่ง: ลากย้ายได้ จำเป็นสัดส่วนของจอ (ไม่หลุดเมื่อเปลี่ยนความละเอียด)
     local function placeAt(p)
         local vp = viewport()
         pill.Position = UDim2.fromOffset(
@@ -1234,7 +1283,6 @@ local okFM, errFM = pcall(function()
         if type(p) == "table" and type(p[1]) == "number" and p[1] <= 1 and p[2] <= 1 then
             placeAt(Vector2.new(p[1] * vp.X, p[2] * vp.Y))
         else
-            -- ค่าเริ่มต้น: ใต้การ์ด Y Offset ชิดซ้าย เหมือนต้นแบบ
             placeAt(Vector2.new(vp.X * 0.07 + W / 2, topSafe() + 8 + PANEL_H + 8 + H / 2))
         end
     end
@@ -1263,7 +1311,6 @@ local okFM, errFM = pcall(function()
             drag = nil
         end
     end)
-    -- วัด fps ทุก 0.5 วิ + อ่าน ping
     local acc, frames = 0, 0
     local token = 0
     local function setShow(on)
@@ -1315,11 +1362,9 @@ local okFM, errFM = pcall(function()
     end
 end)
 if not okFM then warn("[FpsMs] " .. tostring(errFM)) end
--- ===== CONFIGTAB ส่วน 2/2 : FixLag + Config Manager (วางต่อจากส่วน 1 ตัวสุดท้ายเสมอ เพราะโหลดคอนฟิกหลังสร้างทุกปุ่มแล้ว) =====
 local okFL, errFL = pcall(function()
     local Lighting = game:GetService("Lighting")
     local env = (typeof(getgenv) == "function" and getgenv()) or _G
-    -- คืนค่าจากบล็อกเก่า/รอบก่อนถ้าโหลดซ้ำ
     for _, k in ipairs({ "FixLagRestore", "RemoveTexRestore" }) do
         if env[k] then pcall(env[k]) end
     end
@@ -1331,15 +1376,14 @@ local okFL, errFL = pcall(function()
     local on, token = false, 0
     local conns = {}
     env.FixLagConns = conns
-    -- เก็บเฉพาะชิ้นส่วนที่สคริปต์เป็นคนเปลี่ยน (key อ่อน ไม่ค้างหน่วยความจำ)
-    local enOrig = setmetatable({}, { __mode = "k" })    -- Enabled เดิม = true
-    local shOrig = setmetatable({}, { __mode = "k" })    -- CastShadow เดิม = true
-    local rfOrig = setmetatable({}, { __mode = "k" })    -- Reflectance เดิม
-    local fxOrig = setmetatable({}, { __mode = "k" })    -- โพสต์เอฟเฟกต์ที่เดิมเปิดอยู่
-    local decalOrig = setmetatable({}, { __mode = "k" }) -- Decal/Texture: Transparency เดิม
-    local saOrig = setmetatable({}, { __mode = "k" })    -- SurfaceAppearance: Parent เดิม
-    local meshOrig = setmetatable({}, { __mode = "k" })  -- MeshPart: TextureID เดิม
-    local specOrig = setmetatable({}, { __mode = "k" })  -- SpecialMesh: TextureId เดิม
+    local enOrig = setmetatable({}, { __mode = "k" })
+    local shOrig = setmetatable({}, { __mode = "k" })
+    local rfOrig = setmetatable({}, { __mode = "k" })
+    local fxOrig = setmetatable({}, { __mode = "k" })
+    local decalOrig = setmetatable({}, { __mode = "k" })
+    local saOrig = setmetatable({}, { __mode = "k" })
+    local meshOrig = setmetatable({}, { __mode = "k" })
+    local specOrig = setmetatable({}, { __mode = "k" })
     local saved = {}
     local function isEmitter(i)
         for _, n in ipairs(EMITTERS) do
@@ -1347,7 +1391,6 @@ local okFL, errFL = pcall(function()
         end
         return false
     end
-    -- ตัวละคร = โมเดลที่มี Humanoid (ผู้เล่น + NPC รวมเสื้อผ้า/อุปกรณ์สวมใส่)
     local function isCharacter(i)
         local m = i:FindFirstAncestorOfClass("Model")
         while m do
@@ -1358,7 +1401,6 @@ local okFL, errFL = pcall(function()
         return false
     end
     local function applyOne(i)
-        -- ลดแลค: พาร์ติเคิล/เงา/เงาสะท้อน (ทุกชิ้น)
         if isEmitter(i) then
             if i.Enabled then
                 enOrig[i] = true
@@ -1376,7 +1418,6 @@ local okFL, errFL = pcall(function()
                 i.Reflectance = 0
             end
         end
-        -- ซ่อน Texture: ข้ามตัวละคร
         local isDecal = i:IsA("Decal") or i:IsA("Texture")
         local isSA = i:IsA("SurfaceAppearance")
         local isMesh = i:IsA("MeshPart")
@@ -1408,7 +1449,6 @@ local okFL, errFL = pcall(function()
     local function enable()
         token = token + 1
         local tk = token
-        -- แสง/กราฟิก
         saved.shadows = Lighting.GlobalShadows
         Lighting.GlobalShadows = false
         for _, e in ipairs(Lighting:GetChildren()) do
@@ -1429,11 +1469,9 @@ local okFL, errFL = pcall(function()
             saved.water = { t.WaterWaveSize, t.WaterWaveSpeed, t.WaterReflectance }
             t.WaterWaveSize, t.WaterWaveSpeed, t.WaterReflectance = 0, 0, 0
         end)
-        -- ของที่เกมสร้างเพิ่มทีหลัง
         conns[#conns + 1] = workspace.DescendantAdded:Connect(function(i)
             if on then pcall(applyOne, i) end
         end)
-        -- ของที่มีอยู่แล้ว: ทำเป็นก้อน ๆ กันจอค้าง
         task.spawn(function()
             local list = workspace:GetDescendants()
             for n = 1, #list do
@@ -1489,7 +1527,6 @@ local okFL, errFL = pcall(function()
             end
             for n = 1, #saList do
                 local s, par = saList[n][1], saList[n][2]
-                -- คืนเฉพาะที่พาร์ทเดิมยังอยู่ในเกม
                 if par and par.Parent then pcall(function() s.Parent = par end) end
                 if n % 400 == 0 then task.wait() end
             end
@@ -1519,85 +1556,96 @@ end)
 if not okFL then warn("[FixLag] " .. tostring(errFL)) end
 ConfigTab:Space()
 ConfigTab:Section({ Title = "Config Manager" })
-local ConfigManager = Window.ConfigManager  
-local Loaded = false  
-local AutoSaveName = "MyAutoConfig"  
-_G.LastConfigName = _G.LastConfigName or AutoSaveName  
-local function SendNotify(title, content, icon)  
-    if WindUI and WindUI.Notify then  
+local ConfigManager = Window.ConfigManager
+local Loaded = false
+local AutoSaveName = "MyAutoConfig"
+_G.LastConfigName = _G.LastConfigName or AutoSaveName
+local function SendNotify(title, content, icon)
+    if WindUI and WindUI.Notify then
         pcall(function()
-            WindUI:Notify({  
-                Title = title or "Notification",  
-                Content = content or "",  
-                Duration = 2,  
-                Icon = icon or "zap"  
-            })  
+            WindUI:Notify({
+                Title = title or "Notification",
+                Content = content or "",
+                Duration = 2,
+                Icon = icon or "zap"
+            })
         end)
-    end  
-end  
--- ปุ่มบันทึก Config
-ConfigTab:Button({  
-    Title = "Save Config",  
-    Icon = "save",  
-    Callback = function()  
-        local oldCfg = ConfigManager:CreateConfig(AutoSaveName)  
-        oldCfg:Delete()  -- ลบก่อนบันทึกใหม่  
-        local c = ConfigManager:CreateConfig(AutoSaveName)  
-        c:Save()  
-        _G.LastConfigName = AutoSaveName  
-        SendNotify("Config Manager", "Config Successfully Saved", "save")  
-    end  
-})  
--- ปุ่มโหลด Config
-ConfigTab:Button({  
-    Title = "Load Config",  
-    Icon = "clock",  
-    Callback = function()  
-        local success, err = pcall(function()  
-            local cfg = ConfigManager:CreateConfig(AutoSaveName)  
-            cfg:Load()  
-        end)  
-        if success then  
-            _G.LastConfigName = AutoSaveName  
-            SendNotify("Config Manager", "Config Successfully Loaded", "check")  
-        else  
-            SendNotify("Config Manager", "Load Failed: " .. tostring(err), "alert")  
-        end  
-    end  
-})  
--- ปุ่มลบ Config
-ConfigTab:Button({  
-    Title = "Delete Config",  
-    Icon = "trash",  
-    Callback = function()  
-        local success, err = pcall(function()  
-            local cfg = ConfigManager:CreateConfig(AutoSaveName)  
-            cfg:Delete()  
-        end)  
-        if success then  
-            SendNotify("Config Manager", "Config Successfully Deleted", "trash")  
-        else  
-            SendNotify("Config Manager", "Delete Failed: " .. tostring(err), "alert")  
-        end  
-    end  
-})  
--- โหลดอัตโนมัติเมื่อสคริปต์เริ่ม
-task.spawn(function()  
-    while not ConfigManager or not WindUI or not WindUI.Notify do  
-        task.wait(0.5)  
-    end  
-    if Loaded then return end  
-    Loaded = true  
-    SendNotify("Config Manager", "Loading Config...", "clock")  
-    task.wait(1)  
-    local success, err = pcall(function()  
-        local cfg = ConfigManager:CreateConfig(AutoSaveName)  
-        cfg:Load()  
-    end)  
-    if success then  
-        _G.LastConfigName = AutoSaveName  
-        SendNotify("Config Manager", "Config Successfully Loaded", "check")  
-    else  
-        SendNotify("Config Manager", "Load Failed: " .. tostring(err), "alert")  
-    end  
+    end
+end
+ConfigTab:Button({
+    Title = "Save Config",
+    Icon = "save",
+    Callback = function()
+        local oldCfg = ConfigManager:CreateConfig(AutoSaveName)
+        oldCfg:Delete()
+        local c = ConfigManager:CreateConfig(AutoSaveName)
+        c:Save()
+        _G.LastConfigName = AutoSaveName
+        SendNotify("Config Manager", "Config Successfully Saved", "save")
+    end
+})
+ConfigTab:Button({
+    Title = "Load Config",
+    Icon = "clock",
+    Callback = function()
+        local success, err = pcall(function()
+            local cfg = ConfigManager:CreateConfig(AutoSaveName)
+            cfg:Load()
+        end)
+        if success then
+            _G.LastConfigName = AutoSaveName
+            SendNotify("Config Manager", "Config Successfully Loaded", "check")
+        else
+            SendNotify("Config Manager", "Load Failed: " .. tostring(err), "alert")
+        end
+    end
+})
+ConfigTab:Button({
+    Title = "Delete Config",
+    Icon = "trash",
+    Callback = function()
+        local success, err = pcall(function()
+            local cfg = ConfigManager:CreateConfig(AutoSaveName)
+            cfg:Delete()
+        end)
+        if success then
+            SendNotify("Config Manager", "Config Successfully Deleted", "trash")
+        else
+            SendNotify("Config Manager", "Delete Failed: " .. tostring(err), "alert")
+        end
+    end
+})
+task.spawn(function()
+    while not ConfigManager or not WindUI or not WindUI.Notify do
+        task.wait(0.5)
+    end
+    if Loaded then return end
+    Loaded = true
+    SendNotify("Config Manager", "Loading Config...", "clock")
+    task.wait(1)
+    local success, err = pcall(function()
+        local cfg = ConfigManager:CreateConfig(AutoSaveName)
+        cfg:Load()
+    end)
+    if success then
+        _G.LastConfigName = AutoSaveName
+        SendNotify("Config Manager", "Config Successfully Loaded", "check")
+    else
+        SendNotify("Config Manager", "Load Failed: " .. tostring(err), "alert")
+    end
 end)
+do
+    local StarterGui = game:GetService("StarterGui")
+    local DownedReset = game:GetService("ReplicatedStorage"):WaitForChild("DownedReset", 10)
+    if DownedReset then
+        local bindable = Instance.new("BindableEvent")
+        bindable.Event:Connect(function()
+            DownedReset:FireServer()
+        end)
+        task.spawn(function()
+            while not pcall(StarterGui.SetCore, StarterGui, "ResetButtonCallback", bindable) do
+                task.wait(0.5)
+            end
+        end)
+    end
+end
