@@ -1,0 +1,608 @@
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local CoreGui = game:GetService("CoreGui")
+local UserInputService = game:GetService("UserInputService")
+local Lighting = game:GetService("Lighting")
+local Workspace = game:GetService("Workspace")
+local TweenService = game:GetService("TweenService")
+local LocalPlayer = Players.LocalPlayer
+
+local ok, WindUI = pcall(function()
+    return loadstring(game:HttpGet("https://github.com/Footagesus/WindUI/releases/latest/download/main.lua"))()
+end)
+if not ok or not WindUI then
+    warn("[DekHoI] โหลด WindUI ไม่สำเร็จ: " .. tostring(WindUI))
+    return
+end
+
+local Window = WindUI:CreateWindow({
+    Title = "DEKHOI Hub",
+    Icon = "door-open",
+    Author = "by KONPOK8",
+    Folder = "MyKonxHub",
+    Size = UDim2.fromOffset(580, 460),
+    MinSize = Vector2.new(560, 350),
+    MaxSize = Vector2.new(850, 560),
+    Transparent = true,
+    Theme = "Dark",
+    Resizable = true,
+    SideBarWidth = 200,
+    BackgroundImageTransparency = 0.42,
+    HideSearchBar = true,
+    ScrollBarEnabled = false,
+    
+    
+    User = {
+        Enabled = true,
+        Anonymous = true,
+        Callback = function()
+            print("clicked")
+        end,
+    },
+    
+    KeySystem = { 
+        Key = { "RYJN-GGDS-GGRH-ZAWT-DGEY", "0" },
+        
+        Note = "Key Purchase Channel. (TikTok)",
+        
+        Thumbnail = {
+            Image = "rbxassetid://82474118010334",
+        },
+        
+        URL = "@gxlfmhenmht",
+        
+        SaveKey = false,
+        
+        
+    },
+})
+
+Window:Tag({
+    Title = "Paid",
+    Icon = "lock-keyhole",
+    Color = Color3.fromHex("#63F86D"),
+    Radius = 13,
+})
+
+Window:Tag({
+    Title = "V. 1.7.61",
+    Icon = "wrench",
+    Color = Color3.fromHex("#F4320B"),
+    Radius = 13,
+})
+
+Window:Tag({
+    Title = "Beta",
+    Icon = "wrench",
+    Color = Color3.fromHex("#FBFF00"),
+    Radius = 13,
+})
+
+Window:EditOpenButton({ Enabled = false })
+
+local ScreenGui = Instance.new("ScreenGui")
+local ToggleBtn = Instance.new("ImageButton")
+
+ScreenGui.Name = "WindUI_Toggle"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.Parent = CoreGui
+
+ToggleBtn.Size = UDim2.new(0, 50, 0, 50)
+ToggleBtn.Position = UDim2.new(0, 20, 0.5, -25)
+ToggleBtn.BackgroundTransparency = 1
+ToggleBtn.Image = "rbxassetid://82474118010334" 
+ToggleBtn.Active = true
+ToggleBtn.Draggable = true
+ToggleBtn.Parent = ScreenGui
+
+local opened = true
+
+local function toggle()
+    opened = not opened
+    if Window.UI then
+        Window.UI.Enabled = opened
+    else
+        Window:Toggle()
+    end
+end
+
+ToggleBtn.MouseButton1Click:Connect(function()
+    ToggleBtn:TweenSize(
+        UDim2.new(0, 56, 0, 56),
+        Enum.EasingDirection.Out,
+        Enum.EasingStyle.Quad,
+        0.12,
+        true,
+        function()
+            ToggleBtn:TweenSize(
+                UDim2.new(0, 50, 0, 50),
+                Enum.EasingDirection.Out,
+                Enum.EasingStyle.Quad,
+                0.12,
+                true
+            )
+        end
+    )
+    toggle()
+end)
+
+UserInputService.InputBegan:Connect(function(input, gp)
+    if gp then return end
+    if input.KeyCode == Enum.KeyCode.H then
+        pcall(function() Window:Toggle() end)
+    end
+end)
+local infoTab = Window:Tab({ Title = "INFO :", Icon = "info" })
+local MainSection = Window:Section({ Title = "MAIN", Opened = true })
+local CombatTab = MainSection:Tab({ Title = "COMBAT :", Icon = "swords" })
+local CheaterTab = MainSection:Tab({ Title = "CHARACTER :", Icon = "user-pen" })
+local EspTab = MainSection:Tab({ Title = "VISUAL :", Icon = "scan-eye" })
+local CarTab = MainSection:Tab({ Title = "CAR :", Icon = "car" })
+local farmingTab = MainSection:Tab({ Title = "FARMING :", Icon = "tractor" })
+Window:Divider()
+local ConfigTab = Window:Tab({ Title = "setting", Icon = "settings" })
+local function copyLink(name, url)
+    local function note(text)
+        pcall(function() WindUI:Notify({ Title = name, Content = text, Duration = 3 }) end)
+    end
+    if not url or url == "" then return note("ยังไม่ได้ใส่ลิงก์") end
+    local clip = setclipboard or toclipboard
+    if typeof(clip) ~= "function" then return note(url) end
+    note(pcall(clip, url) and "คัดลอกลิงก์แล้ว" or "คัดลอกไม่ได้")
+end
+infoTab:Paragraph({
+    Title = "About Script",
+    Desc = "Welcome, everyone! This is KUROVEx's free auto-farm script, updated weekly. It only supports the maps we've created. It has many features; check out the updates on Discord!",
+    Image = "rbxassetid://97999393514526",
+    ImageSize = 70,
+})
+infoTab:Button({
+    Title = '<font color="#5865F2">Discord</font>',
+    Icon = "message-circle",
+    Callback = function()
+        copyLink("Discord", "https://discord.gg/6nYtsQgpM2")
+    end,
+})
+infoTab:Button({
+    Title = '<font color="#000000">TikTok</font>',
+    Icon = "music",
+    Callback = function()
+        copyLink("TikTok", "tiktok.com/@gxlfmhenmht")
+    end,
+})
+do
+local RS = game:GetService("ReplicatedStorage")
+local lp = LocalPlayer
+local CFG = {
+    APPLY_POS = Vector3.new(-881, 833, -18),
+    CHEF_POS = Vector3.new(-896, 833, -26),
+    DROP_OFFSET = Vector3.new(-3, 2, -2),
+    PARK_POS = Vector3.new(-934, 833, -76),
+    CAR_SPEED = 70,
+    GROUND_Y = 829.5,
+    CAR_FAR = 150,
+    CAR_NAME = nil,
+    SPEED = 80,
+    HOLD_ORDER = 0.6,
+    HOLD_DELIVER = 1.6,
+}
+local env = (typeof(getgenv) == "function" and getgenv()) or _G
+if env.PizzaStop then env.PizzaStop() end
+local running, alive = false, true
+local done, failed, income = 0, 0, 0
+local statusText = "ปิดอยู่"
+local info
+local function render()
+    if not info then return end
+    info:SetDesc(string.format("%s\nสำเร็จ: %d | ไม่สำเร็จ: %d\nรายได้: $%d", statusText, done, failed, income))
+end
+local function status(text)
+    statusText = text
+    render()
+end
+local function parts()
+    local ch = lp.Character
+    local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+    local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+    if hrp and hum and hum.Health > 0 then return ch, hrp, hum end
+end
+local function waitFor(seconds, check)
+    local t0 = os.clock()
+    while running and os.clock() - t0 < seconds do
+        if check and check() then return true end
+        task.wait(0.1)
+    end
+    return false
+end
+local function remote(name)
+    return RS:FindFirstChild(name)
+end
+local params = RaycastParams.new()
+params.FilterType = Enum.RaycastFilterType.Exclude
+params.RespectCanCollide = true
+params.IgnoreWater = true
+local function refresh()
+    local list = {}
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr.Character then table.insert(list, plr.Character) end
+    end
+    local cars = workspace:FindFirstChild("PlayerCars")
+    if cars then table.insert(list, cars) end
+    params.FilterDescendantsInstances = list
+end
+local function clear(from, offset, size)
+    if offset.Magnitude < 0.1 then return true end
+    return workspace:Blockcast(CFrame.new(from), size, offset, params) == nil
+end
+local function steer(from, goal, size, look)
+    local flat = Vector3.new(goal.X - from.X, 0, goal.Z - from.Z)
+    if flat.Magnitude < 8 and clear(from, goal - from, size) then return goal end
+    if flat.Magnitude < 1 then return goal end
+    local dist, dir = math.min(flat.Magnitude, look), flat.Unit
+    for _, angle in ipairs({ 0, 35, -35, 70, -70, 110, -110 }) do
+        local d = CFrame.Angles(0, math.rad(angle), 0):VectorToWorldSpace(dir)
+        for _, h in ipairs({ 0, 6, 12, 20, 32, 48, 70 }) do
+            local climb = Vector3.new(0, goal.Y + h - from.Y, 0)
+            local top = from + climb
+            if clear(from, climb, size) and clear(top, d * dist, size) then
+                if math.abs(climb.Y) > 1 then return top end
+                return top + d * dist
+            end
+        end
+    end
+    return from + Vector3.new(0, 6, 0)
+end
+local function flyTo(goal)
+    local ch, hrp, hum = parts()
+    if not ch then return false end
+    local seat = hum.SeatPart
+    if seat then
+        hum.Sit = false
+        hum:ChangeState(Enum.HumanoidStateType.Jumping)
+        task.wait(0.3)
+        local weld = seat:FindFirstChild("SeatWeld")
+        if weld then weld:Destroy() end
+        task.wait(0.2)
+    end
+    local saved = {}
+    local noclip = RunService.Stepped:Connect(function()
+        for _, p in ipairs(ch:GetDescendants()) do
+            if p:IsA("BasePart") and p.CanCollide then
+                saved[p] = true
+                p.CanCollide = false
+            end
+        end
+    end)
+    local minY = CFG.GROUND_Y + 3.5
+    goal = Vector3.new(goal.X, math.max(goal.Y, minY), goal.Z)
+    local pos = Vector3.new(hrp.Position.X, math.max(hrp.Position.Y, minY), hrp.Position.Z)
+    local t0 = os.clock()
+    refresh()
+    while running and hrp.Parent and hum.Health > 0 and (goal - pos).Magnitude > 0.5 and os.clock() - t0 < 40 do
+        local dt = RunService.Heartbeat:Wait()
+        local delta = steer(pos, goal, Vector3.new(3, 4, 3), 10) - pos
+        if delta.Magnitude > 0.05 then
+            pos = pos + delta.Unit * math.min(delta.Magnitude, CFG.SPEED * dt)
+        end
+        hrp.CFrame = CFrame.new(pos) * hrp.CFrame.Rotation
+        hrp.AssemblyLinearVelocity = Vector3.zero
+    end
+    noclip:Disconnect()
+    for p in pairs(saved) do
+        if p.Parent then p.CanCollide = true end
+    end
+    task.wait(0.4)
+    return running and hrp.Parent ~= nil and (hrp.Position - goal).Magnitude < 12
+end
+local function myCar()
+    local folder = workspace:FindFirstChild("PlayerCars")
+    if not folder then return nil end
+    for _, d in ipairs(folder:GetDescendants()) do
+        if d:IsA("ProximityPrompt") and d.Name == "DrivePrompt"
+            and (string.find(d.ObjectText, lp.Name, 1, true) or string.find(d.ObjectText, lp.DisplayName, 1, true)) then
+            local car = d
+            while car.Parent ~= folder do car = car.Parent end
+            return car, d
+        end
+    end
+end
+local lastCar
+local function carName()
+    if CFG.CAR_NAME then return CFG.CAR_NAME end
+    for name, value in pairs(lp:GetAttributes()) do
+        local car = string.match(name, "^CarSpawned_(.+)$")
+        if car and value == true then
+            lastCar = car
+            return car
+        end
+    end
+    if lastCar then return lastCar end
+    for name in pairs(lp:GetAttributes()) do
+        local car = string.match(name, "^CarMax_(.+)$")
+        if car and (lp:GetAttribute("CarHP_" .. car) or 0) > 0 then return car end
+    end
+end
+local function respawnCar()
+    local name = carName()
+    local action = remote("CarAction")
+    if not name or not action then
+        status("ไม่รู้ชื่อรถ: เสกรถเองหนึ่งครั้ง")
+        return false
+    end
+    lastCar = name
+    if (lp:GetAttribute("CarHP_" .. name) or 1) <= 0 then
+        status("รถพัง ต้องซ่อมก่อน: " .. name)
+        return false
+    end
+    if lp:GetAttribute("CarSpawned_" .. name) then
+        status("เก็บรถ " .. name)
+        action:FireServer("despawn", name)
+        waitFor(6, function() return not lp:GetAttribute("CarSpawned_" .. name) end)
+    end
+    local cooldown = (lp:GetAttribute("CarCD_" .. name) or 0) - workspace:GetServerTimeNow()
+    if cooldown > 0 then
+        status(string.format("รอคูลดาวน์รถ %.0f วิ", cooldown))
+        waitFor(cooldown + 0.5)
+    end
+    if not running then return false end
+    status("เสกรถ " .. name)
+    action:FireServer("spawn", name)
+    return waitFor(10, function() return myCar() ~= nil end)
+end
+
+local function enterCar()
+    local ch, hrp, hum = parts()
+    if not ch then return nil end
+    local car, prompt = myCar()
+    local sitting = car and hum.SeatPart and hum.SeatPart:IsDescendantOf(car)
+    if not sitting and (not car or (car:GetPivot().Position - hrp.Position).Magnitude > CFG.CAR_FAR) then
+        if not respawnCar() then return nil end
+        task.wait(1)
+        car, prompt = myCar()
+    end
+    if not car then
+        status("เสกรถไม่สำเร็จ จะลองใหม่")
+        return nil
+    end
+    local function seated() return hum.SeatPart and hum.SeatPart:IsDescendantOf(car) end
+    if not seated() then
+        local at = prompt.Parent:IsA("Attachment") and prompt.Parent.WorldPosition or car:GetPivot().Position
+        if not flyTo(at) then return nil end
+        if fireproximityprompt then fireproximityprompt(prompt) else status("กดปุ่ม Drive ขึ้นรถเอง") end
+        if not waitFor(6, seated) then return nil end
+        task.wait(0.5)
+    end
+    return car, hum.SeatPart, hum
+end
+local aim, flyCar, saved = nil, nil, {}
+local ride = 2.5
+local carBox, carOff = Vector3.new(8, 4, 8), 0
+local function level()
+    return CFG.GROUND_Y + ride
+end
+local function measure(car)
+    local cf, size = car:GetBoundingBox()
+    local half = (math.abs(cf.RightVector.Y) * size.X + math.abs(cf.UpVector.Y) * size.Y
+        + math.abs(cf.LookVector.Y) * size.Z) / 2
+    local pivot = car:GetPivot().Position
+    ride = math.clamp(pivot.Y - (cf.Position.Y - half), 0.5, 8)
+    carOff = cf.Position.Y - pivot.Y
+    local width = math.min(size.X, size.Z) + 1
+    carBox = Vector3.new(width, math.max(half * 2 - 1, 1), width)
+    refresh()
+end
+local function stopParts()
+    for _, p in ipairs(flyCar:GetDescendants()) do
+        if p:IsA("BasePart") then
+            p.AssemblyLinearVelocity = Vector3.zero
+            p.AssemblyAngularVelocity = Vector3.zero
+        end
+    end
+end
+local function release()
+    aim = nil
+    if flyCar and flyCar.Parent and next(saved) then
+        local pivot = flyCar:GetPivot()
+        local y = level()
+        local center = pivot.Position + Vector3.new(0, carOff, 0)
+        local hit = workspace:Blockcast(CFrame.new(center), carBox, Vector3.new(0, -300, 0), params)
+        if hit then
+            y = center.Y - hit.Distance - carBox.Y / 2 + ride
+        end
+        local _, yaw = pivot:ToEulerAnglesYXZ()
+        flyCar:PivotTo(CFrame.new(pivot.Position.X, y + 0.5, pivot.Position.Z) * CFrame.Angles(0, yaw, 0))
+        stopParts()
+    end
+    for p in pairs(saved) do
+        if p.Parent then p.CanCollide = true end
+    end
+    table.clear(saved)
+end
+local holder = RunService.Stepped:Connect(function(_, dt)
+    local ch, _, hum = parts()
+    if not aim or not flyCar or not flyCar.Parent or not ch then return end
+    local seat = hum.SeatPart
+    if not seat or not seat:IsDescendantOf(flyCar) then return end
+    for _, model in ipairs({ flyCar, ch }) do
+        for _, p in ipairs(model:GetDescendants()) do
+            if p:IsA("BasePart") and p.CanCollide then
+                saved[p] = true
+                p.CanCollide = false
+            end
+        end
+    end
+    local P = flyCar:GetPivot().Position
+    if P.Y < level() - 1 then
+        flyCar:PivotTo(flyCar:GetPivot() + Vector3.new(0, level() - P.Y, 0))
+        P = flyCar:GetPivot().Position
+    end
+    local center = P + Vector3.new(0, carOff, 0)
+    local goal = Vector3.new(aim.X, level() + carOff, aim.Z)
+    local delta = steer(center, goal, carBox, 24) - center
+    local speed = tonumber(lp:GetAttribute("CarSpeed_" .. flyCar.Name)) or CFG.CAR_SPEED
+    local v = delta.Magnitude > 0.3 and delta.Unit * math.min(speed, delta.Magnitude * 4) or Vector3.zero
+    local flat, look = Vector3.new(delta.X, 0, delta.Z), seat.CFrame.LookVector
+    local face = Vector3.new(look.X, 0, look.Z)
+    if flat.Magnitude > 6 and face.Magnitude > 0.01 then
+        face, flat = face.Unit, flat.Unit
+        local turn = math.atan2(face:Cross(flat).Y, face:Dot(flat)) * math.min(1, 6 * dt)
+        local at = seat.Position
+        flyCar:PivotTo(CFrame.new(at) * CFrame.Angles(0, turn, 0) * CFrame.new(-at) * flyCar:GetPivot())
+    end
+    for _, p in ipairs(flyCar:GetDescendants()) do
+        if p:IsA("BasePart") then
+            p.AssemblyLinearVelocity = v
+            p.AssemblyAngularVelocity = Vector3.zero
+        end
+    end
+end)
+local function carTo(goal, label)
+    local car, seat, hum = enterCar()
+    if not car then return false end
+    flyCar = car
+    measure(car)
+    local function left()
+        local P = car:GetPivot().Position
+        return Vector3.new(goal.X - P.X, 0, goal.Z - P.Z).Magnitude
+    end
+    local function high()
+        return car:GetPivot().Position.Y - level() > 3
+    end
+    aim = goal
+    local t0 = os.clock()
+    while running and hum.SeatPart == seat and car.Parent and (left() > 5 or high()) and os.clock() - t0 < 60 do
+        status(string.format("%s อีก %.0f studs", label, left()))
+        task.wait(0.1)
+    end
+    return running and hum.SeatPart == seat and left() < 10
+end
+local function target()
+    local t = lp:GetAttribute("DeliveryTarget")
+    return typeof(t) == "Vector3" and t or nil
+end
+local function atShop(pos, label, send, check, timeout)
+    release()
+    local _, me = parts()
+    if not me then return false end
+    local car = myCar()
+    local parked = car and (car:GetPivot().Position - CFG.PARK_POS).Magnitude < 40
+        and (me.Position - pos).Magnitude < 80
+    if not parked then
+        if not carTo(CFG.PARK_POS, "บินรถไปร้าน") then return false end
+        release()
+    end
+    status(label)
+    if not flyTo(pos) then return false end
+    task.wait(CFG.HOLD_ORDER)
+    send()
+    return waitFor(timeout, check)
+end
+local function round()
+    if not parts() then
+        release()
+        status("รอเกิดใหม่...")
+        task.wait(2)
+        return
+    end
+    local function hasJob() return lp:GetAttribute("Job") == "pizza_delivery" end
+    if not hasJob() then
+        local ok = atShop(CFG.APPLY_POS, "บินไปสมัครงาน...", function()
+            remote("ApplyForJob"):FireServer("pizza_delivery")
+        end, hasJob, 4)
+        if not ok then
+            status("สมัครงานไม่สำเร็จ")
+            task.wait(3)
+            return
+        end
+    end
+    if not target() then
+        local ok = atShop(CFG.CHEF_POS, "บินไปรับพิซซ่า...", function()
+            if not lp:GetAttribute("OrderPending") then remote("RequestPizzaOrder"):FireServer() end
+        end, target, 8)
+        if not ok then
+            status("ยังไม่ได้ออเดอร์ จะลองใหม่")
+            task.wait(3)
+            return
+        end
+    end
+    local goal = target()
+    if not goal then return end
+    pcall(lp.RequestStreamAroundAsync, lp, goal)
+    if not carTo(goal + Vector3.new(-10, 1, -8), "ขับไปส่ง") then
+        status("ไปไม่ถึงจุดส่ง จะลองใหม่")
+        task.wait(2)
+        return
+    end
+    release()
+    if not flyTo(goal + CFG.DROP_OFFSET) then return end
+    local _, _, hum = parts()
+    local bag = lp:FindFirstChildOfClass("Backpack")
+    local box = bag and bag:FindFirstChild("PizzaBoxDelivery")
+    if box and hum then hum:EquipTool(box) end
+    task.wait(CFG.HOLD_DELIVER)
+    if not running or not target() then return end
+    local function money() return tonumber(lp:GetAttribute("Money")) or 0 end
+    local before = money()
+    remote("DeliverPizza"):FireServer()
+    status("รอเงินเข้า...")
+    if waitFor(10, function() return money() > before end) then
+        done += 1
+        income += money() - before
+        status("ส่งสำเร็จ")
+    elseif running then
+        failed += 1
+        status("ส่งแล้วแต่ไม่ได้เงิน")
+    end
+    waitFor(3)
+    if running then enterCar() end
+end
+local function setRunning(on)
+    if running == on then return end
+    running = on
+    if not on then
+        release()
+        status("ปิดอยู่")
+        return
+    end
+    status("เริ่มแล้ว")
+    if env.PizzaBusy then return end
+    env.PizzaBusy = true
+    task.spawn(function()
+        while alive do
+            if running then
+                local ok, err = pcall(round)
+                if not ok then
+                    warn("[PIZZA] " .. tostring(err))
+                    status("error: ดู F9")
+                    task.wait(3)
+                end
+            else
+                release()
+            end
+            task.wait(0.3)
+        end
+        env.PizzaBusy = false
+    end)
+end
+info = farmingTab:Paragraph({ Title = "ฟาร์มส่งพิซซ่า", Desc = "ปิดอยู่" })
+farmingTab:Toggle({
+    Title = "เริ่มฟาร์มพิซซ่า",
+    Value = false,
+    Callback = setRunning,
+})
+farmingTab:Slider({
+    Title = "ความเร็วบินตัวละคร",
+    Step = 5,
+    Value = { Min = 30, Max = 150, Default = CFG.SPEED },
+    Callback = function(value)
+        CFG.SPEED = tonumber(value) or CFG.SPEED
+    end,
+})
+render()
+env.PizzaBusy = false
+env.PizzaStop = function()
+    running, alive = false, false
+    release()
+    holder:Disconnect()
+end
+end
