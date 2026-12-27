@@ -919,8 +919,8 @@ infoTab:Button({
             combo.n = 0
             combo.total = 0
         end
-        combo.n += 1
-        combo.total += d
+        combo.n = combo.n + 1
+        combo.total = combo.total + d
         combo.t = now
         hitToken += 1
         local token = hitToken
