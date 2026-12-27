@@ -40,43 +40,14 @@ local Window = WindUI:CreateWindow({
         end,
     },
     
-    KeySystem = { 
-        -- ↓ Optional. You can remove it.
-        Key = { "RYJN-GGDS-GGRH-ZAWT-DGEY", "0" },
-        
-        Note = "Key Purchase Channel. (TikTok)",
-        
-        Thumbnail = {
-            Image = "rbxassetid://82474118010334",
-        },
-        
-        URL = "@gxlfmhenmht",
-        
-        SaveKey = false, -- automatically save and load the key.
-        
-    },
-})
 
 Window:Tag({
-    Title = "Paid",
+    Title = "test My Game",
     Icon = "lock-keyhole",
     Color = Color3.fromHex("#63F86D"),
     Radius = 13,
 })
 
-Window:Tag({
-    Title = "V. 1.7.61",
-    Icon = "wrench",
-    Color = Color3.fromHex("#F4320B"),
-    Radius = 13,
-})
-
-Window:Tag({
-    Title = "Beta",
-    Icon = "wrench",
-    Color = Color3.fromHex("#FBFF00"),
-    Radius = 13,
-})
 
 Window:EditOpenButton({ Enabled = false })
 
@@ -556,4 +527,371 @@ infoTab:Button({
         local total = v.Magnitude
         if total < 1 then line.Visible, dot.Visible = false, false return end
         dot.Visible = true
-  
+        dot.Position = UDim2.fromOffset(b.X, b.Y)
+        dot.Size = UDim2.fromOffset(CFG.DotSize, CFG.DotSize)
+        dot.Rotation = CFG.DotRotation
+        local e = b - v.Unit * math.min(total, CFG.DotSize * 0.71)
+        local w = e - a
+        local len = w.Magnitude
+        if len < 1 then line.Visible = false return end
+        line.Visible = true
+        line.Size = UDim2.fromOffset(math.ceil(len), CFG.LineThick)
+        line.Position = UDim2.fromOffset((a.X + e.X) / 2, (a.Y + e.Y) / 2)
+        line.Rotation = math.deg(math.atan2(w.Y, w.X))
+        line.BackgroundColor3 = CFG.LineColor
+        line.BackgroundTransparency = CFG.LineTransparency
+    end
+    local function hideLine() line.Visible, dot.Visible = false, false end
+    -- Hit Damage GUI: ตัวเลขดาเมจ + "N HITS COMBO" แบบไล่สีบน→ล่าง มีขอบเข้ม มีอนิเมชันเข้า/ออก (รวม ~HitShowTime วินาที)
+    local HIT_IN, HIT_OUT = 0.22, 0.35 -- เวลาอนิเมชันเข้า / ออก (วินาที)
+    print("[Aim] Hit GUI v4 loaded")
+    local hitGui = Instance.new("Frame")
+    hitGui.AnchorPoint = Vector2.new(0.5, 0.5)
+    hitGui.BackgroundTransparency = 1
+    hitGui.Position = CFG.HitGuiPos
+    hitGui.Size = UDim2.fromOffset(260, 70)
+    hitGui.Visible = false
+    hitGui.Active = false
+    hitGui.Parent = gui
+    local hitScale = Instance.new("UIScale", hitGui)
+    local hitBox = Instance.new("Frame")
+    hitBox.BackgroundTransparency = 1
+    hitBox.Size = UDim2.fromScale(1, 1)
+    hitBox.Active = false
+    hitBox.Parent = hitGui
+    local function hitLabel(font, size, y, h, thick)
+        local t = Instance.new("TextLabel")
+        t.BackgroundTransparency = 1
+        t.Font = font
+        t.TextSize = size
+        t.TextColor3 = Color3.new(1, 1, 1) -- สีจริงมาจาก UIGradient
+        t.AnchorPoint = Vector2.new(0.5, 0)
+        t.Position = UDim2.new(0.5, 0, 0, y)
+        t.Size = UDim2.new(1, 0, 0, h)
+        t.Active = false
+        t.Parent = hitBox
+        local grad = Instance.new("UIGradient")
+        grad.Rotation = 90
+        grad.Parent = t
+        local st = Instance.new("UIStroke")
+        st.ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual
+        st.LineJoinMode = Enum.LineJoinMode.Round
+        st.Thickness = thick
+        st.Parent = t
+        return t, grad, st
+    end
+    local dmgLabel, dmgGrad, dmgStroke = hitLabel(Enum.Font.FredokaOne, 40, 0, 44, 3)
+    local comboLabel, comboGrad, comboStroke = hitLabel(Enum.Font.GothamBlack, 17, 45, 22, 2.5)
+    local combo = { n = 0, t = 0, total = 0 }
+    local hitToken = 0
+    local fades = {}
+    local WHITE, BLACK = Color3.new(1, 1, 1), Color3.new(0, 0, 0)
+    local function dmgColor(d)
+        if d >= CFG.DmgRedFrom then return CFG.DmgRedColor end
+        return CFG.DmgOrangeColor
+    end
+    -- สีคอมโบเปลี่ยนตามจำนวนฮิต: เหลือง → ส้ม → แดง → ชมพู → ม่วง → ฟ้า → เขียวมิ้นต์ (แก้ตารางนี้ได้)
+    local COMBO_STOPS = {
+        { 1, Color3.fromRGB(255, 200, 60) },
+        { 2, Color3.fromRGB(255, 140, 30) },
+        { 3, Color3.fromRGB(255, 60, 50) },
+        { 5, Color3.fromRGB(255, 50, 140) },
+        { 7, Color3.fromRGB(190, 70, 255) },
+        { 10, Color3.fromRGB(70, 170, 255) },
+        { 14, Color3.fromRGB(60, 255, 200) },
+    }
+    local function comboColor(n)
+        local first, last = COMBO_STOPS[1], COMBO_STOPS[#COMBO_STOPS]
+        if n <= first[1] then return first[2] end
+        if n >= last[1] then return last[2] end
+        for i = 2, #COMBO_STOPS do
+            local a, b = COMBO_STOPS[i - 1], COMBO_STOPS[i]
+            if n <= b[1] then
+                return a[2]:Lerp(b[2], (n - a[1]) / (b[1] - a[1]))
+            end
+        end
+        return last[2]
+    end
+    -- สุ่มตำแหน่งเฉพาะแถบด้านบนของจอ (ปรับช่วงได้ที่ CFG.HitRandX / CFG.HitRandY)
+    local function randPos()
+        local x = CFG.HitRandX[1] + math.random() * (CFG.HitRandX[2] - CFG.HitRandX[1])
+        local y = CFG.HitRandY[1] + math.random() * (CFG.HitRandY[2] - CFG.HitRandY[1])
+        return UDim2.fromScale(math.clamp(x, 0.1, 0.9), math.min(y, 0.35)) -- ไม่ให้ต่ำกว่า 35% ของจอ
+    end
+    -- ไล่สีบน→ล่าง: ดาเมจ เหลือง/ส้ม → แดง | คอมโบ แดงอ่อน → แดงเข้ม | ขอบเข้มตามสี
+    local function paintHit(d, n)
+        local t = math.clamp(d / math.max(CFG.DmgRedFrom, 1), 0, 1)
+        local bottom = CFG.DmgOrangeColor:Lerp(CFG.DmgRedColor, t)
+        local top = bottom:Lerp(Color3.fromRGB(255, 175, 45), 0.65)
+        dmgGrad.Color = ColorSequence.new(top, bottom)
+        dmgStroke.Color = bottom:Lerp(BLACK, 0.75)
+        local cb = comboColor(n)
+        comboGrad.Color = ColorSequence.new(cb:Lerp(WHITE, 0.25), cb:Lerp(BLACK, 0.2))
+        comboStroke.Color = cb:Lerp(BLACK, 0.75)
+    end
+    local function setAlpha(a) -- 0 = ทึบ, 1 = จาง
+        dmgLabel.TextTransparency = a
+        comboLabel.TextTransparency = a
+        dmgStroke.Transparency = a
+        comboStroke.Transparency = a
+    end
+    local function playTween(inst, info, goal)
+        local tw = TweenService:Create(inst, info, goal)
+        fades[#fades + 1] = tw
+        tw:Play()
+        return tw
+    end
+    local function tweenAlpha(a, info)
+        playTween(dmgLabel, info, { TextTransparency = a })
+        playTween(comboLabel, info, { TextTransparency = a })
+        playTween(dmgStroke, info, { Transparency = a })
+        return playTween(comboStroke, info, { Transparency = a })
+    end
+    local function showHit(d)
+        if not CFG.HitGui then return end
+        local now = os.clock()
+        if now - combo.t > CFG.ComboWindow then
+            combo.n = 0
+            combo.total = 0
+        end
+        combo.n += 1
+        combo.total += d
+        combo.t = now
+        hitToken += 1
+        local token = hitToken
+        for _, f in ipairs(fades) do pcall(function() f:Cancel() end) end
+        table.clear(fades)
+
+        dmgLabel.Text = tostring(math.floor(combo.total + 0.5))
+        comboLabel.Visible = true -- แสดงตั้งแต่นัดแรก (1 HITS COMBO)
+        comboLabel.Text = combo.n .. " HITS COMBO"
+        paintHit(combo.total, combo.n)
+
+        if combo.n == 1 then
+            -- เข้า: เด้งขยายจาก 0.5 + เลื่อนลงจากด้านบนเล็กน้อย + จางเข้า
+            hitGui.Position = CFG.HitGuiRandom and randPos() or CFG.HitGuiPos
+            hitGui.Visible = true
+            setAlpha(1)
+            hitScale.Scale = 0.5
+            hitBox.Position = UDim2.fromOffset(0, -18)
+            playTween(hitScale, TweenInfo.new(HIT_IN, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 })
+            playTween(hitBox, TweenInfo.new(HIT_IN, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Position = UDim2.fromOffset(0, 0) })
+            tweenAlpha(0, TweenInfo.new(HIT_IN * 0.7, Enum.EasingStyle.Quad, Enum.EasingDirection.Out))
+        else
+            -- โดนต่อเนื่อง: เด้งเน้นตัวเลข
+            hitGui.Visible = true
+            setAlpha(0)
+            hitBox.Position = UDim2.fromOffset(0, 0)
+            hitScale.Scale = 1.25
+            playTween(hitScale, TweenInfo.new(0.14, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 })
+        end
+
+        -- ค้าง แล้วออก: อนิเมชันออกจบพอดี HitShowTime (รวมทั้งหมด ~1.5 วิ นับจากโดนครั้งล่าสุด)
+        task.delay(math.max(CFG.HitShowTime - HIT_OUT, HIT_IN), function()
+            if token ~= hitToken or not alive() then return end
+            combo.n = 0
+            combo.total = 0
+            local out = TweenInfo.new(HIT_OUT, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+            playTween(hitScale, out, { Scale = 0.85 })
+            playTween(hitBox, out, { Position = UDim2.fromOffset(0, -10) })
+            local last = tweenAlpha(1, out)
+            last.Completed:Connect(function(state)
+                if state == Enum.PlaybackState.Completed and token == hitToken then
+                    hitGui.Visible = false
+                end
+            end)
+        end)
+    end
+    local acc, warned = 0, false
+    conns[#conns + 1] = RunService.RenderStepped:Connect(function(dt)
+        if not alive() then return end
+        pingTick()
+        ring.Visible = CFG.On and CFG.ShowFOV
+        rs.Color = Color3.new(1, 1, 1)
+        rsGrad.Enabled = CFG.FovRainbow
+        if CFG.FovRainbow then
+            rsGrad.Rotation = (os.clock() * CFG.FovRainbowSpeed * 360) % 360
+        end
+        ring.Size = UDim2.fromOffset(CFG.FOV * 2, CFG.FOV * 2)
+        local cam = workspace.CurrentCamera
+        local center = cam and aimCenter(cam)
+        if center then ring.Position = UDim2.fromOffset(center.X, center.Y) end
+        if not CFG.On then
+            hideLine()
+            cache.target = nil
+            return
+        end
+        local w = cache.watch
+        if w then
+            if os.clock() - w.t > CFG.HitWindow or not w.hum.Parent then
+                cache.watch = nil
+            else
+                local hp = w.hum.Health
+                if hp < w.hp - 0.4 then showHit(w.hp - hp) end
+                w.hp = hp
+            end
+        end
+        acc += dt
+        if acc >= CFG.PickInterval then
+            acc = 0
+            local ok, tgt = pcall(pick)
+            if ok then
+                cache.target = tgt
+                if tgt then cache.t = os.clock() end
+                env.AimLockedChar = tgt and tgt.model or nil
+            elseif not warned then
+                warned = true
+                warn("[Aim] pick error: " .. tostring(tgt))
+            end
+        end
+        if cache.target then sample(cache.target.root) end
+        local tgt = cache.target
+        if tgt and tgt.head.Parent and cam then
+            local spot = aimSpotOf(tgt)
+            local sp, on = cam:WorldToViewportPoint(spot)
+            if on then
+                if CFG.HideLines then hideLine() else
+                    setLine(center, Vector2.new(sp.X, sp.Y))
+                end
+                return
+            end
+        end
+        hideLine()
+    end)
+    CombatTab:Section({ Title = "Fov :" })
+    CombatTab:Toggle({
+        Title = "Show FOV",
+        Flag = "AimShowFOV",
+        Value = CFG.ShowFOV,
+        Callback = function(s) CFG.ShowFOV = s end,
+    })
+    CombatTab:Toggle({
+        Title = "FOV Rainbow",
+        Flag = "AimFovRainbow",
+        Value = CFG.FovRainbow,
+        Callback = function(s) CFG.FovRainbow = s end,
+    })
+    CombatTab:Slider({
+        Title = "FOV Size :",
+        Flag = "AimFOVSize",
+        Value = { Min = 100, Max = 2000, Default = CFG.FOV },
+        Callback = function(v) CFG.FOV = v end,
+    })
+
+CombatTab:Divider()
+CombatTab:Section({ Title = "Aim Silent :" })
+CombatTab:Space()
+
+    CombatTab:Toggle({
+        Title = "Aim Silent",
+        Flag = "AimOn",
+        Value = CFG.On,
+        Callback = function(s) CFG.On = s end,
+    })
+    CombatTab:Toggle({
+        Title = "Attack Anti lock",
+        Flag = "AimLead",
+        Value = CFG.Lead,
+        Callback = function(s) CFG.Lead = s end,
+    })
+    CombatTab:Toggle({
+        Title = "Hide Lines",
+        Flag = "AimHideLines",
+        Value = CFG.HideLines,
+        Callback = function(s) CFG.HideLines = s end,
+    })
+    CombatTab:Toggle({
+        Title = "Ui Hit Damage",
+        Flag = "AimHitGui",
+        Value = CFG.HitGui,
+        Callback = function(s) CFG.HitGui = s end,
+    })
+
+
+CombatTab:Divider()
+CombatTab:Space()
+    CombatTab:Dropdown({
+        Title = "FOV Mode",
+        Values = { "Mouse", "Center" },
+        Multi = false,
+        AllowNone = false,
+        Flag = "AimFOVMode",
+        Value = "Center",
+        Callback = function(v)
+            local name = v
+            if type(v) == "table" then name = v.Title or v.Name or v[1] end
+            CFG.FOVMode = (name == "Center") and "Center" or "Mouse"
+        end,
+    })
+    CombatTab:Slider({
+        Title = "Lock Range",
+        Flag = "AimLockRange",
+        Value = { Min = 100, Max = 1500, Default = CFG.LockRange },
+        Callback = function(v) CFG.LockRange = v end,
+    })
+    CombatTab:Slider({
+        Title = "Hit Position",
+        Flag = "AimHitPercent",
+        Value = { Min = 50, Max = 100, Default = CFG.HitPercent },
+        Callback = function(v) CFG.HitPercent = v end,
+    })
+    CombatTab:Toggle({
+        Title = "Lock Through Walls",
+        Flag = "AimWallCheck",
+        Value = not CFG.WallCheck,
+        Callback = function(s) CFG.WallCheck = not s end,
+    })
+
+    CombatTab:Slider({
+        Title = "Skip Low Health",
+        Flag = "AimMinHealthSkip",
+        Value = { Min = 0, Max = 30, Default = CFG.MinHealthSkip },
+        Callback = function(v) CFG.MinHealthSkip = v end,
+    })
+    local function playerNames()
+        local names = {}
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= LP then names[#names + 1] = p.Name end
+        end
+        return names
+    end
+    local excludeDropdown
+    excludeDropdown = CombatTab:Dropdown({
+        Title = "Exclude Players",
+        Values = playerNames(),
+        Multi = true,
+        AllowNone = true,
+        Flag = "AimExcludedPlayers",
+        Value = {},
+        Callback = function(selected)
+            table.clear(Excluded)
+            if type(selected) == "table" then
+                for k, v in pairs(selected) do
+                    if type(v) == "string" then
+                        Excluded[v] = true
+                    elseif type(v) == "table" and (v.Title or v.Name) then
+                        Excluded[v.Title or v.Name] = true
+                    elseif v == true and type(k) == "string" then
+                        Excluded[k] = true
+                    end
+                end
+            elseif type(selected) == "string" and selected ~= "" then
+                Excluded[selected] = true
+            end
+        end,
+    })
+    local function tryRefreshDropdown()
+        if not excludeDropdown then return end
+        local names = playerNames()
+        local ok = pcall(function() excludeDropdown:Refresh(names) end)
+        if not ok then pcall(function() excludeDropdown:SetValues(names) end) end
+    end
+    conns[#conns + 1] = Players.PlayerAdded:Connect(function() task.wait(0.5) tryRefreshDropdown() end)
+    conns[#conns + 1] = Players.PlayerRemoving:Connect(function(p)
+        Excluded[p.Name] = nil
+        env.AimLockedChar = nil
+        task.wait(0.5)
+        tryRefreshDropdown()
+    end)
+end)()
+
