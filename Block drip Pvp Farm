@@ -922,7 +922,7 @@ infoTab:Button({
         combo.n = combo.n + 1
         combo.total = combo.total + d
         combo.t = now
-        hitToken += 1
+        hitToken = hitToken + 1
         local token = hitToken
         for _, f in ipairs(fades) do pcall(function() f:Cancel() end) end
         table.clear(fades)
