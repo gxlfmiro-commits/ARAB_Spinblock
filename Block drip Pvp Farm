@@ -30,7 +30,38 @@ local Window = WindUI:CreateWindow({
     BackgroundImageTransparency = 0.42,
     HideSearchBar = true,
     ScrollBarEnabled = false,
+
+    -- ↓ Optional. You can remove it.
+    User = {
+        Enabled = true,
+        Anonymous = true,
+        Callback = function()
+            print("clicked")
+        end,
+    },
+    
+    --       remove this all, 
+    -- !  ↓  if you DON'T need the key system
+    KeySystem = { 
+        -- ↓ Optional. You can remove it.
+        Key = { "RYJN-GGDS-GGRH-ZAWT-DGEY", "DEKHOI-LOVE-FEMBOY-ZXXXE-REASS" },
+        
+        Note = "Key Purchase Channel. (TikTok)",
+        
+        -- ↓ Optional. You can remove it.
+        Thumbnail = {
+            Image = "rbxassetid://82474118010334",
+        },
+        
+        URL = "@gxlfmhenmht",
+        
+        SaveKey = false, -- automatically save and load the key.
+        
+        -- ↓ Optional. You can remove it.
+        -- API = {} ← Services. Read about it below ↓
+    },
 })
+
 
 
 Window:Tag({
