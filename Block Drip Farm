@@ -211,7 +211,37 @@ local function status(text)
     statusText = text
     render()
 end
+local freshCar = false
+lp.CharacterAdded:Connect(function()
+    freshCar = true
+end)
+local function downed()
+    local ch = lp.Character
+    local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+    if not hum then return false end
+    for _, obj in ipairs({ lp, ch, hum }) do
+        for key, value in pairs(obj:GetAttributes()) do
+            local name = string.lower(key)
+            if value == true and (string.find(name, "downed", 1, true) or string.find(name, "knocked", 1, true) or name == "fullydead") then
+                return true
+            end
+        end
+    end
+    local state = hum:GetState()
+    return hum.PlatformStand or state == Enum.HumanoidStateType.Physics or state == Enum.HumanoidStateType.Ragdoll
+end
+local function unseat()
+    local ch = lp.Character
+    local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+    local seat = hum and hum.SeatPart
+    if not seat then return end
+    hum.Sit = false
+    hum:ChangeState(Enum.HumanoidStateType.Jumping)
+    local weld = seat:FindFirstChild("SeatWeld")
+    if weld then weld:Destroy() end
+end
 local function parts()
+    if downed() then return end
     local ch = lp.Character
     local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
     local hum = ch and ch:FindFirstChildOfClass("Humanoid")
@@ -354,7 +384,7 @@ local function flyTo(goal)
     local limit = math.max(40, far / speed * 2)
     local step = 1
     local t0 = os.clock()
-    while running and not resetting and hrp.Parent and hum.Health > 0 and (goal - pos).Magnitude > 0.5 and os.clock() - t0 < limit do
+    while running and not resetting and not downed() and hrp.Parent and hum.Health > 0 and (goal - pos).Magnitude > 0.5 and os.clock() - t0 < limit do
         local dt = RunService.Heartbeat:Wait()
         if step < #path and (path[step] - pos).Magnitude < 1 then step += 1 end
         local delta = path[step] - pos
@@ -548,7 +578,7 @@ local function enterCar()
         hum:ChangeState(Enum.HumanoidStateType.Jumping)
         task.wait(0.5)
     end
-    if broken or (not sitting and (not car or (car:GetPivot().Position - hrp.Position).Magnitude > CFG.CAR_FAR)) then
+    if broken or (not sitting and (not car or (car:GetPivot().Position - hrp.Position).Magnitude > (freshCar and 30 or CFG.CAR_FAR))) then
         if not respawnCar() then return nil end
         task.wait(1)
         car, prompt = myCar()
@@ -565,6 +595,7 @@ local function enterCar()
         if not waitFor(6, seated) then return nil end
         task.wait(0.5)
     end
+    freshCar = false
     return car, hum.SeatPart, hum
 end
 local aim, flyCar, saved = nil, nil, {}
@@ -724,11 +755,11 @@ local function carTo(goal, label)
         return math.abs(car:GetPivot().Position.Y - level())
     end
     local t0 = os.clock()
-    while running and hum.SeatPart == seat and car.Parent and (left() > 5 or off() > 3) and os.clock() - t0 < 60 do
+    while running and not downed() and hum.SeatPart == seat and car.Parent and (left() > 5 or off() > 3) and os.clock() - t0 < 60 do
         status(string.format("%s อีก %.0f studs", label, left()))
         task.wait(0.1)
     end
-    return running and hum.SeatPart == seat and left() < 10 and off() < 5
+    return running and not downed() and hum.SeatPart == seat and left() < 10 and off() < 5
 end
 local function target()
     local t = lp:GetAttribute("DeliveryTarget")
@@ -736,7 +767,9 @@ local function target()
 end
 function parkAt(spot, label)
     local car = myCar()
-    if car and (car:GetPivot().Position - spot).Magnitude < 20 then
+    local _, hrp = parts()
+    if car and hrp and not freshCar and (car:GetPivot().Position - spot).Magnitude < 20
+        and (hrp.Position - spot).Magnitude < CFG.FOOT_RANGE - 10 then
         release()
         return true
     end
@@ -939,6 +972,25 @@ task.spawn(function()
         end
     end
 end)
+task.spawn(function()
+    local wasDown = false
+    while alive do
+        task.wait(0.1)
+        local down = running and downed()
+        if down then
+            if not wasDown then
+                release()
+                status("โดนยิงล้ม หยุดรอฟื้น")
+            end
+            unseat()
+        elseif wasDown then
+            unseat()
+            freshCar = true
+            status("ฟื้นแล้ว ไปขึ้นรถใหม่")
+        end
+        wasDown = down
+    end
+end)
 local function setRunning(on)
     if running == on then return end
     running = on
@@ -988,7 +1040,7 @@ farmingTab:Toggle({
 })
 farmingTab:Slider({
     Title = "ความเร็วรถ",
-    Flag = "SpeedCar",
+    Flag = "SpeedCarSlow",
     Step = 5,
     Value = { Min = 30, Max = 150, Default = CFG.CAR_SPEED },
     Callback = function(value)
