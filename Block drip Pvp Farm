@@ -187,15 +187,17 @@ infoTab:Button({
     local CoreGui = game:GetService("CoreGui")
     local Debris = game:GetService("Debris")
     local TweenService = game:GetService("TweenService")
-    local LP = Players.LocalPlayer
     local caps = {
-        hookmetamethod = hookmetamethod, newcclosure = newcclosure,
-        checkcaller = checkcaller, getnamecallmethod = getnamecallmethod,
+        hookmetamethod = typeof(hookmetamethod) == "function",
+        newcclosure = typeof(newcclosure) == "function",
+        checkcaller = typeof(checkcaller) == "function",
+        getnamecallmethod = typeof(getnamecallmethod) == "function",
     }
-    for name, fn in pairs(caps) do
-        if typeof(fn) ~= "function" then
+    local capsOk = true
+    for name, present in pairs(caps) do
+        if not present then
+            capsOk = false
             warn("[Aim] executor ไม่รองรับ " .. name)
-            return
         end
     end
     local CFG = {
@@ -540,7 +542,7 @@ infoTab:Button({
                 args[i] = part
                 changed = true
                 local nxt = args[i + 1]
-                if typeof(nxt) == "Vector3" and math.abs(nxt.Magnitude - 1) > 0.01 then
+              endf typeof(nxt) == "Vector3" and math.abs(nxt.Magnitude - 1) > 0.01 then
                     args[i + 1] = part.Position
                     i = i + 1
                 end
@@ -641,28 +643,27 @@ infoTab:Button({
         return nil
     end
 
-    local old
-    local okHook, errHook = pcall(function()
-        old = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
-            local method = getnamecallmethod()
-            if method == "FireServer" and alive() and CFG.Enabled and typeof(self) == "Instance"
-                and not checkcaller() then
-                local ok, res = pcall(process, self, ...)
-                -- process เรียก method อื่นซ้อนข้างใน ต้องตั้งชื่อ method กลับก่อนเรียกของจริง
-                if typeof(setnamecallmethod) == "function" then setnamecallmethod("FireServer") end
-                if ok and res then
-                    return old(self, table.unpack(res, 1, res.n))
+        local old
+    if capsOk then
+        local okHook, errHook = pcall(function()
+            old = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
+                local method = getnamecallmethod()
+                if method == "FireServer" and alive() and CFG.Enabled and typeof(self) == "Instance"
+                    and not checkcaller() then
+                    local ok, res = pcall(process, self, ...)
+                    if typeof(setnamecallmethod) == "function" then setnamecallmethod("FireServer") end
+                    if ok and res then
+                        return old(self, table.unpack(res, 1, res.n))
+                    end
+                    return old(self, ...)
                 end
                 return old(self, ...)
-            end
-            return old(self, ...)
-        end))
-    end)
-    if not okHook then
-        warn("[Aim] ติดตั้ง hook ไม่ได้: " .. tostring(errHook))
-        return
+            end))
+        end)
+        if not okHook then
+            warn("[Aim] ติดตั้ง hook ไม่ได้: " .. tostring(errHook))
+        end
     end
-
     -- ---------- แก้ภาพกระทบฝั่ง client ----------
     -- สคริปต์ปืนยิงเส้นตรวจจากกล้องเอง (AnacondaBallistics.castBullet) แล้วใช้ผลนั้นทำจุดกระทบ/ประกายไฟ/เลขดาเมจ
     -- ใช้ hookfunction (ทนกว่าการเขียนทับ field ตรงๆ) แล้ว fallback เป็นเขียนทับ field ถ้า hookfunction ใช้ไม่ได้
