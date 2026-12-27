@@ -174,6 +174,10 @@ local CFG = {
     WASH_APPLY = Vector3.new(-551, 832.9, 605.9),
     WASH_STAND = Vector3.new(-561.9, 832.9, 620.1),
     WASH_TIME = 4.3,
+    WOOD_PARK = Vector3.new(-1540, 833, 600),
+    WOOD_APPLY = Vector3.new(-1537.4, 833.7, 658.9),
+    WOOD_LOGS = Vector3.new(-1518.5, 833.7, 675),
+    WOOD_RANGE = 200,
     FOOT_RANGE = 100,
     UNDER_LIMIT = 4,
     VOID_DEPTH = 40,
@@ -203,18 +207,37 @@ task.spawn(function()
         if alive then poke() end
     end
 end)
-local done, failed, income = 0, 0, 0
+local JOB_ORDER = { "pizza", "wash", "wood" }
+local stats = {
+    pizza = { title = "งานส่งพิซซ่า", image = "rbxassetid://114960857929609", done = 0, failed = 0, income = 0, status = "-" },
+    wash = { title = "งานล้างรถ", image = "rbxassetid://134668376088325", done = 0, failed = 0, income = 0, status = "-" },
+    wood = { title = "งานตัดไม้", image = "rbxassetid://101111222312507", done = 0, failed = 0, income = 0, status = "-" },
+}
 local statusText = "ปิดอยู่"
-local info
+local cards = {}
 local botText = ""
 local resetting = false
 local parkAt
+local function setCard(key, text)
+    local card = cards[key]
+    if not card or card.text == text then return end
+    card.text = text
+    pcall(function() card.box:SetDesc(text) end)
+end
 local function render()
-    if not info then return end
-    info:SetDesc(string.format("%s\nสำเร็จ: %d | ไม่สำเร็จ: %d\nรายได้: $%d\n%s", statusText, done, failed, income, botText))
+    local total = 0
+    for _, mode in ipairs(JOB_ORDER) do
+        local job = stats[mode]
+        total += job.income
+        local state = running and CFG.MODE == mode and job.status or "ปิดอยู่"
+        setCard(mode, string.format("สถานะ: %s\nสำเร็จ: %d\nไม่สำเร็จ: %d\nรายได้: $%d", state, job.done, job.failed, job.income))
+    end
+    setCard("bot", statusText .. "\n" .. botText)
+    setCard("total", "$" .. math.floor(total))
 end
 local function status(text)
     statusText = text
+    if running then stats[CFG.MODE].status = text end
     render()
 end
 local freshCar = false
@@ -346,11 +369,11 @@ local function plan(from, goal, size, cell)
     path[#path] = goal
     return path
 end
-local function flyTo(goal)
+local function flyTo(goal, range)
     local speed = CFG.FOOT_SPEED
     local ch, hrp, hum = parts()
     if not ch or resetting then return false end
-    if Vector3.new(goal.X - hrp.Position.X, 0, goal.Z - hrp.Position.Z).Magnitude > CFG.FOOT_RANGE then
+    if Vector3.new(goal.X - hrp.Position.X, 0, goal.Z - hrp.Position.Z).Magnitude > (range or CFG.FOOT_RANGE) then
         status("ยังไม่ได้นั่งรถไปถึงจุด ห้ามบิน")
         return false
     end
@@ -549,6 +572,13 @@ local function leaveSafe(force)
     end
     local inPizza = flat(CFG.CHEF_POS) <= CFG.SHOP_RADIUS or flat(CFG.APPLY_POS) <= CFG.SHOP_RADIUS
     local inWash = flat(CFG.WASH_STAND) <= CFG.SHOP_RADIUS or flat(CFG.WASH_APPLY) <= CFG.SHOP_RADIUS
+    local inWood = flat(CFG.WOOD_APPLY) <= 170
+    if inWood then
+        status("ออกนอกโรงไม้ก่อนเรียกรถ")
+        local left = flyTo(CFG.WOOD_PARK, CFG.WOOD_RANGE)
+        task.wait(0.5)
+        return left
+    end
     if not inPizza and not inWash and not force then return true end
     local exit = (inWash or (not inPizza and CFG.MODE == "wash")) and CFG.WASH_PARK or CFG.PARK_POS
     if flat(exit) > CFG.FOOT_RANGE then return false end
@@ -932,12 +962,12 @@ local function round()
     remote("DeliverPizza"):FireServer()
     status("รอเงินเข้า...")
     if waitFor(10, function() return money() > before end) then
-        done += 1
+        stats.pizza.done += 1
         sinceDeposit += 1
-        income += money() - before
+        stats.pizza.income += money() - before
         status("ส่งสำเร็จ")
     elseif running then
-        failed += 1
+        stats.pizza.failed += 1
         status("ส่งแล้วแต่ไม่ได้เงิน")
     end
     waitFor(1.5)
@@ -1123,14 +1153,14 @@ function wash.round()
     remote("CarWashDone"):FireServer(name)
     remote("MopPoseState"):FireServer(true)
     if waitFor(6, function() return money() > before end) then
-        done += 1
+        stats.wash.done += 1
         sinceDeposit += 1
-        income += money() - before
+        stats.wash.income += money() - before
         status("ล้างเสร็จ ได้เงินแล้ว")
         waitFor(6, function() return wash.car() ~= name end)
         waitFor(3.5)
     elseif running then
-        failed += 1
+        stats.wash.failed += 1
         status("ล้างแล้วแต่ไม่ได้เงิน")
         waitFor(3)
     end
@@ -1143,7 +1173,7 @@ task.spawn(function()
         wash.gone[id] = true
     end)
     local second = earned.OnClientEvent:Connect(function(drops)
-        if not alive or not running or CFG.MODE ~= "wash" or type(drops) ~= "table" then return end
+        if not alive or not running or CFG.MODE == "pizza" or type(drops) ~= "table" then return end
         task.delay(3.2, function()
             for _, drop in pairs(drops) do
                 if type(drop) == "table" and drop.id and not wash.gone[drop.id] then
@@ -1157,6 +1187,145 @@ task.spawn(function()
     first:Disconnect()
     second:Disconnect()
 end)
+local wood = {}
+function wood.job()
+    return lp:GetAttribute("Job") == "wood_cut_factory"
+end
+function wood.has()
+    return lp:GetAttribute("WoodHasLogs") == true
+end
+function wood.go(pos)
+    if math.min(wash.distance(CFG.WOOD_APPLY), wash.distance(CFG.WOOD_LOGS)) > 100 then
+        if not parkAt(CFG.WOOD_PARK, "ขับไปโรงไม้") then return false end
+    end
+    if wash.distance(pos) <= 3 then return true end
+    return flyTo(pos, CFG.WOOD_RANGE)
+end
+function wood.prompt(holder, name)
+    local model = workspace:FindFirstChild(holder, true)
+    local prompt = model and model:FindFirstChild(name, true)
+    if not prompt then return nil end
+    local parent = prompt.Parent
+    local pos = parent:IsA("Attachment") and parent.WorldPosition or parent:IsA("BasePart") and parent.Position
+    return prompt, pos or nil
+end
+function wood.stand(prompt, pos)
+    local _, hrp = parts()
+    if not hrp then return nil end
+    local side = Vector3.new(hrp.Position.X - pos.X, 0, hrp.Position.Z - pos.Z)
+    side = side.Magnitude > 0.1 and side.Unit or Vector3.new(-1, 0, 0)
+    local reach = math.clamp(prompt.MaxActivationDistance - 1, 2, 5)
+    return Vector3.new(pos.X, CFG.WOOD_APPLY.Y, pos.Z) + side * reach
+end
+function wood.axe()
+    local ch, _, hum = parts()
+    if not ch then return false end
+    for _, holder in ipairs({ ch, lp:FindFirstChildOfClass("Backpack") }) do
+        for _, tool in ipairs(holder:GetChildren()) do
+            if tool:IsA("Tool") and tool:GetAttribute("JobAxe") then
+                if tool.Parent ~= ch then hum:EquipTool(tool) end
+                return true
+            end
+        end
+    end
+    return false
+end
+function wood.use(holder, name, check)
+    local prompt, pos = wood.prompt(holder, name)
+    if not prompt or not pos then
+        status("หาไม่เจอ: " .. holder)
+        pcall(lp.RequestStreamAroundAsync, lp, CFG.WOOD_LOGS)
+        task.wait(2)
+        return false
+    end
+    local stand = wood.stand(prompt, pos)
+    if not stand or not wood.go(stand) then return false end
+    task.wait(0.3)
+    if not fireproximityprompt then
+        status("กดปุ่ม " .. prompt.ActionText .. " เอง")
+    else
+        fireproximityprompt(prompt)
+    end
+    return waitFor(5, check)
+end
+function wood.cut()
+    local function active() return lp:GetAttribute("WoodBarActive") == true end
+    local own = false
+    if not waitFor(1.5, active) then
+        if not running or lp:GetAttribute("WoodLogPlaced") ~= true then return end
+        own = true
+    end
+    local t0 = os.clock()
+    local length = tonumber(lp:GetAttribute("WoodCutTime")) or 5
+    local from = tonumber(lp:GetAttribute("WoodZoneStart"))
+    local size = tonumber(lp:GetAttribute("WoodZoneSize"))
+    if not from or not size then return end
+    if own then
+        remote("WoodCutDone"):FireServer("start", length)
+        remote("MopPoseState"):FireServer(false)
+    end
+    local function money() return tonumber(lp:GetAttribute("Money")) or 0 end
+    local before = money()
+    status("กำลังหั่นไม้")
+    local hit = length * (from + size / 2)
+    while running and parts() and os.clock() - t0 < hit do
+        RunService.Heartbeat:Wait()
+    end
+    if not running or not parts() then return end
+    remote("WoodCutDone"):FireServer("done", length, false)
+    if own then remote("MopPoseState"):FireServer(true) end
+    if waitFor(6, function() return money() > before end) then
+        stats.wood.done += 1
+        sinceDeposit += 1
+        stats.wood.income += money() - before
+        status("หั่นเสร็จ ได้เงินแล้ว")
+        waitFor(3.5)
+    elseif running then
+        stats.wood.failed += 1
+        status("หั่นแล้วแต่ไม่ได้เงิน")
+        waitFor(2)
+    end
+end
+function wood.round()
+    if resetting or not parts() then
+        release()
+        status("รอเกิดใหม่...")
+        task.wait(2)
+        return
+    end
+    if not wood.job() then
+        if not wood.go(CFG.WOOD_APPLY) then task.wait(2) return end
+        status("สมัครงานตัดไม้")
+        task.wait(CFG.HOLD_ORDER)
+        remote("ApplyForJob"):FireServer("wood_cut_factory")
+        if not waitFor(5, wood.job) then
+            status("สมัครงานตัดไม้ไม่สำเร็จ")
+            task.wait(3)
+        end
+        return
+    end
+    if not wood.has() then
+        deposit()
+        if not running then return end
+        if not wood.go(CFG.WOOD_LOGS) then task.wait(2) return end
+        wood.axe()
+        status("หยิบไม้")
+        if not wood.use("WoodLogPile", "TakeLogsPrompt", wood.has) then task.wait(1) end
+        return
+    end
+    wood.axe()
+    if lp:GetAttribute("WoodLogPlaced") ~= true then
+        local number = lp:GetAttribute("WoodBeacon")
+        if not number then task.wait(0.5) return end
+        status("ไปโต๊ะหั่น " .. tostring(number))
+        local function placed() return lp:GetAttribute("WoodLogPlaced") == true end
+        if not wood.use("WoodBench" .. tostring(number), "PlaceLogPrompt", placed) then
+            task.wait(1)
+            return
+        end
+    end
+    wood.cut()
+end
 local function setRunning(on)
     if running == on then return end
     running = on
@@ -1171,7 +1340,7 @@ local function setRunning(on)
     task.spawn(function()
         while alive do
             if running then
-                local ok, err = pcall(CFG.MODE == "wash" and wash.round or round)
+                local ok, err = pcall(CFG.MODE == "wood" and wood.round or CFG.MODE == "wash" and wash.round or round)
                 if not ok then
                     warn("[PIZZA] " .. tostring(err))
                     status("error: ดู F9")
@@ -1185,7 +1354,6 @@ local function setRunning(on)
         env.PizzaBusy = false
     end)
 end
-info = farmingTab:Paragraph({ Title = "ฟาร์มส่งพิซซ่า", Desc = "ปิดอยู่" })
 local DEPOSIT_MODES = { ["ปิด"] = "off", ["ตามจำนวนเงิน"] = "money", ["ตามจำนวนครั้งที่ทำงาน"] = "count" }
 local function number(text)
     local n = tonumber((tostring(text):gsub("[,%s$]", "")))
@@ -1198,40 +1366,26 @@ farmingTab:Toggle({
         CFG.AUTO_REPAIR = value
     end,
 })
+local JOBS = { ["ส่งพิซซ่า"] = "pizza", ["ล้างรถ"] = "wash", ["ตัดไม้"] = "wood" }
+farmingTab:Dropdown({
+    Title = "เลือกงาน",
+    Flag = "FarmJob",
+    Values = { "ส่งพิซซ่า", "ล้างรถ", "ตัดไม้" },
+    Value = "ส่งพิซซ่า",
+    Callback = function(value)
+        local mode = JOBS[value]
+        if mode and mode ~= CFG.MODE then
+            CFG.MODE = mode
+            release()
+            if running then status("เปลี่ยนงานเป็น " .. value) end
+        end
+    end,
+})
 farmingTab:Toggle({
-    Title = "เริ่มฟาร์มพิซซ่า",
+    Title = "เริ่มฟาร์ม",
     Flag = "AtuoFarm",
     Value = false,
-    Callback = function(value)
-        if value then
-            CFG.MODE = "pizza"
-            setRunning(true)
-        elseif CFG.MODE == "pizza" then
-            setRunning(false)
-        end
-    end,
-})
-farmingTab:Toggle({
-    Title = "เริ่มฟาร์มล้างรถ",
-    Value = false,
-    Callback = function(value)
-        if value then
-            CFG.MODE = "wash"
-            setRunning(true)
-        elseif CFG.MODE == "wash" then
-            setRunning(false)
-        end
-    end,
-})
-farmingTab:Button({
-    Title = "ตั้งจุดจอดล้างรถตรงนี้",
-    Callback = function()
-        local _, hrp = parts()
-        if hrp then
-            CFG.WASH_PARK = hrp.Position
-            status("ตั้งจุดจอดล้างรถแล้ว")
-        end
-    end,
+    Callback = setRunning,
 })
 farmingTab:Slider({
     Title = "ความเร็วรถ",
@@ -1240,16 +1394,6 @@ farmingTab:Slider({
     Value = { Min = 30, Max = 150, Default = CFG.CAR_SPEED },
     Callback = function(value)
         CFG.CAR_SPEED = tonumber(value) or CFG.CAR_SPEED
-    end,
-})
-ATMTab:Button({
-    Title = "บันทึกตู้ ATM ตรงนี้",
-    Callback = function()
-        local _, hrp = parts()
-        if hrp then
-            atms.add(hrp.Position, hrp.Position)
-            status("บันทึกตู้ ATM แล้ว")
-        end
     end,
 })
 ATMTab:Dropdown({
@@ -1293,6 +1437,16 @@ ATMTab:Slider({
         CFG.KEEP_CASH = tonumber(value) or CFG.KEEP_CASH
     end,
 })
+local function addCard(key, title, image)
+    cards[key] = { box = farmingTab:Paragraph({ Title = title, Desc = "...", Image = image, ImageSize = 48 }) }
+end
+farmingTab:Section({ Title = "บอท :" })
+addCard("bot", "บอทสถานะ", "bot")
+farmingTab:Section({ Title = "รายได้ :" })
+addCard("total", "รายได้รวมทุกงาน", "wallet")
+for _, mode in ipairs(JOB_ORDER) do
+    addCard(mode, stats[mode].title, stats[mode].image)
+end
 render()
 env.PizzaBusy = false
 env.PizzaStop = function()
