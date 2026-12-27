@@ -41,6 +41,8 @@ local Window = WindUI:CreateWindow({
     },
     
 
+})
+
 Window:Tag({
     Title = "test My Game",
     Icon = "lock-keyhole",
@@ -156,6 +158,7 @@ infoTab:Button({
 })
 
 ;(function()
+    -- ระบบเล็งใหม่ (SilentAim v7) ใส่แทนระบบเก่าของฮับ | วง FOV / เส้นล็อก / เส้นกระสุน / Hit GUI ยังเป็นโค้ดเดิมของฮับทุกบรรทัด
     local Players = game:GetService("Players")
     local RS = game:GetService("ReplicatedStorage")
     local UIS = game:GetService("UserInputService")
@@ -167,7 +170,6 @@ infoTab:Button({
     local caps = {
         hookmetamethod = hookmetamethod, newcclosure = newcclosure,
         checkcaller = checkcaller, getnamecallmethod = getnamecallmethod,
-        setnamecallmethod = setnamecallmethod,
     }
     for name, fn in pairs(caps) do
         if typeof(fn) ~= "function" then
@@ -175,34 +177,40 @@ infoTab:Button({
             return
         end
     end
-    local Remote = RS:WaitForChild("SpawnAnacondaAction", 5)
-    if not Remote then
-        warn("[Aim] ไม่เจอ SpawnAnacondaAction ในแมพนี้")
-        return
-    end
     local CFG = {
-        On = true,
+        -- ผูกกับ UI ของฮับ
+        Enabled = true,
         ShowFOV = true,
         FOV = 250,
-        LockRange = 500,
-        HitPercent = 100,
-        WallCheck = true,
+        FOVMode = "Center",       -- Mouse / Center (ตรงกับค่าที่ dropdown แสดง)
+        HitPercent = 100,         -- >= 75 = เล็งหัว, ต่ำกว่า = เล็งลำตัว (ระบบใหม่เลือกชิ้นส่วนจริง ไม่ไล่ระดับแบบเดิม)
         MinHealthSkip = 0,
-        Jitter = 0.2,
-        PickInterval = 0.01,
-        Stale = 0.1,
-        Overshoot = 3,
-        HideLocalImpact = true,
-        FillHits = false,
         HideLines = false,
-        FOVMode = "Mouse",
-        Lead = false,
-        LeadBase = 0.04,   -- เวลานำหน้าพื้นฐาน (วินาที)
-        LeadPingMul = 1,   -- ตัวคูณปิง: ยิ่งปิง/ความหน่วงสูง ยิ่งนำหน้ามาก (1 = นำตามปิงเต็ม)
-        LeadMax = 0.5,     -- เพดานเวลานำหน้า (วินาที)
-        PredictY = false,
-        MinSpeed = 2,
-        MaxLead = 8,
+        HitGui = true,
+        -- ระบบเล็งใหม่ (v7)
+        AimPart = "Head",
+        HitChance = 100,
+        MaxDistance = 1500,       -- ผูกกับสไลเดอร์ Lock Range
+        WallCheck = true,
+        SeeThrough = 0.9,
+        EdgeTolerance = 0.5,
+        TeamCheck = true,
+        SkipCrew = true,
+        SkipDowned = true,
+        SkipSafeZone = true,
+        Lead = 0,                 -- วินาที (0 = ปิด) ผูกกับ toggle Attack Anti lock
+        LeadTime = 0.12,          -- ค่าที่ใช้ตอนเปิด toggle (ประมาณเอง ไม่ได้ยืนยันกับเซิร์ฟเวอร์)
+        FixVisual = true,
+        RewriteHits = true,
+        HitNames = { "hit", "damage" },
+        LogArgs = true,
+        LogHits = true,
+        LogShots = false,
+        FirePattern = "Fire$",
+        ExtraRemotes = {},
+        Shotguns = { Remington = 9, DoubleBarrel = 12, Sawnoff = 8 }, -- เดาเริ่มต้น attribute ของเกมมาก่อนเสมอ
+        PelletSpreadScale = 0.02,
+        -- ภาพ (ของเดิมในฮับ ไม่แตะ)
         TracerEnabled = true,
         TracerLife = 1,
         TracerWidth = 0.12,
@@ -213,7 +221,6 @@ infoTab:Button({
         LineTransparency = 0.35,
         DotSize = 8,
         DotRotation = 45,
-        HitGui = true,
         HitGuiPos = UDim2.fromScale(0.5, 0.22),
         HitWindow = 1,
         ComboWindow = 1.5,
@@ -230,7 +237,11 @@ infoTab:Button({
     }
     local Excluded = {}
     local env = (typeof(getgenv) == "function" and getgenv()) or _G
+    if env.SilentAimStop then pcall(env.SilentAimStop) end -- กันรันซ้อนกับไฟล์ SilentAim แยก
+    if env.AimStop then pcall(env.AimStop) end
     env.AimExcluded = Excluded
+    env.AimCFG = CFG
+    env.SilentAimCFG = CFG
     env.AimGen = (env.AimGen or 0) + 1
     local GEN = env.AimGen
     local function alive() return env.AimGen == GEN end
@@ -238,44 +249,115 @@ infoTab:Button({
     if env.AimConns then
         for _, c in ipairs(env.AimConns) do pcall(function() c:Disconnect() end) end
     end
+    if env.AimBind then pcall(function() RunService:UnbindFromRenderStep(env.AimBind) end) end
     local conns = {}
     env.AimConns = conns
-    local targets = {}
-    local function rescan()
+    local BIND = "KuolAim_" .. tostring(GEN)
+    env.AimBind = BIND
+    local restores = {}
+    local cache = {}
+    local currentPlr, currentPart
+    local frameMuzzle, frameOrigin
+
+    local okCrew, Crew = pcall(function() return require(RS:WaitForChild("CrewUtil", 2)) end)
+    if not okCrew then Crew = nil end
+
+    local rayParams = RaycastParams.new()
+    rayParams.FilterType = Enum.RaycastFilterType.Exclude
+    rayParams.IgnoreWater = true
+    pcall(function() rayParams.RespectCanCollide = true end)
+
+    local function applyHitPercent(v)
+        CFG.HitPercent = v
+        CFG.AimPart = (v >= 75) and "Head" or "UpperTorso"
+    end
+
+    local function muzzlePos()
+        local char = LP.Character
+        local tool = char and char:FindFirstChildOfClass("Tool")
+        local handle = tool and tool:FindFirstChild("Handle")
+        local att = handle and (handle:FindFirstChild("MuzzleTip") or handle:FindFirstChild("BarrelAttachment"))
+        if att and att:IsA("Attachment") then return att.WorldPosition end
+        return nil
+    end
+
+    local function computeOrigin(muzzle)
+        local cf = workspace.CurrentCamera.CFrame
+        if muzzle then
+            local look = cf.LookVector
+            return cf.Position + look * math.max((muzzle - cf.Position):Dot(look), 0)
+        end
+        return cf.Position
+    end
+    local function blockedFrom(origin, aim, char)
+        local filter = { workspace.CurrentCamera }
+        if LP.Character then filter[#filter + 1] = LP.Character end
+        for _ = 1, 10 do
+            rayParams.FilterDescendantsInstances = filter
+            local hit = workspace:Raycast(origin, aim - origin, rayParams)
+            if not hit then return false end
+            local inst = hit.Instance
+            if inst:IsDescendantOf(char) then return false end
+            if (hit.Position - aim).Magnitude <= CFG.EdgeTolerance then return false end
+            local model = inst:FindFirstAncestorOfClass("Model")
+            if model and model:FindFirstChildOfClass("Humanoid") then
+                filter[#filter + 1] = model
+            elseif inst.Transparency >= CFG.SeeThrough then
+                filter[#filter + 1] = inst
+            else
+                return true
+            end
+        end
+        return true
+    end
+
+    local function aimPoint(part)
+        local pos = part.Position
+        if CFG.Lead > 0 then
+            local root = part.Parent and part.Parent:FindFirstChild("HumanoidRootPart")
+            local v = (root and root.AssemblyLinearVelocity) or part.AssemblyLinearVelocity
+            if v.Magnitude > 80 then v = v.Unit * 80 end
+            pos = pos + v * CFG.Lead
+        end
+        return pos
+    end
+
+    local function candidates(char)
         local list = {}
-        for _, p in ipairs(Players:GetPlayers()) do
-            if p ~= LP and not Excluded[p.Name] then
-                local m = p.Character
-                local h = m and m:FindFirstChildOfClass("Humanoid")
-                local head = m and m:FindFirstChild("Head")
-                local root = m and m:FindFirstChild("HumanoidRootPart")
-                if h and h.Health > CFG.MinHealthSkip and head and head:IsA("BasePart") and root then
-                    list[#list + 1] = { hum = h, head = head, root = root, model = m }
+        local first = char:FindFirstChild(CFG.AimPart)
+        if first then list[#list + 1] = first end
+        for _, n in ipairs({ "UpperTorso", "Torso", "HumanoidRootPart" }) do
+            local p = char:FindFirstChild(n)
+            if p and p ~= first then list[#list + 1] = p end
+        end
+        return list
+    end
+
+    local function usable(plr)
+        if plr == LP or Excluded[plr.Name] then return nil end
+        local char = plr.Character
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        if not hum or hum.Health <= 0 or hum.Health <= CFG.MinHealthSkip then return nil end
+        if CFG.TeamCheck and plr.Team ~= nil and plr.Team == LP.Team then return nil end
+        if CFG.SkipDowned and char:GetAttribute("Downed") then return nil end
+        if CFG.SkipSafeZone and (plr:GetAttribute("IsSafeZoneProtected") or LP:GetAttribute("IsSafeZoneProtected")
+            or char:FindFirstChildOfClass("ForceField")) then return nil end
+        if CFG.SkipCrew and Crew and Crew.sameCrew then
+            local ok, same = pcall(Crew.sameCrew, LP, plr)
+            if ok and same == true then return nil end
+        end
+        local camPos = workspace.CurrentCamera.CFrame.Position
+        for _, part in ipairs(candidates(char)) do
+            if (part.Position - camPos).Magnitude <= CFG.MaxDistance then
+                if not CFG.WallCheck or not blockedFrom(camPos, part.Position, char) then
+                    return part
                 end
             end
         end
-        targets = list
+        return nil
     end
-    task.spawn(function()
-        while alive() do
-            pcall(rescan)
-            task.wait(1)
-        end
-    end)
-    local function aimSpotOf(t)
-        local pct = math.clamp(CFG.HitPercent, 50, 100)
-        local a = (pct - 50) / 50
-        return t.root.Position:Lerp(t.head.Position, a)
-    end
-    local rp = RaycastParams.new()
-    rp.FilterType = Enum.RaycastFilterType.Exclude
-    pcall(function() rp.RespectCanCollide = true end)
-    rp.IgnoreWater = true
-    local function visible(cam, pos, excludeModel)
-        local o = cam.CFrame.Position
-        local hit = workspace:Raycast(o, pos - o, rp)
-        return not hit or hit.Instance:IsDescendantOf(excludeModel)
-    end
+
+    -- ศูนย์กลางวง FOV: เมาส์หรือกลางจอ (ของเดิมในฮับ) ใช้ทั้งวาดวงและเลือกเป้า ให้ตรงกันเสมอ
     local function aimCenter(cam)
         if CFG.FOVMode == "Mouse" then
             local okM, m = pcall(function() return UIS:GetMouseLocation() end)
@@ -284,89 +366,26 @@ infoTab:Button({
         local vp = cam.ViewportSize
         return Vector2.new(vp.X / 2, vp.Y / 2)
     end
-    local function pick()
+
+    local function screenDist(part)
         local cam = workspace.CurrentCamera
-        if not cam then return nil end
-        local filter = { cam }
-        if LP.Character then filter[#filter + 1] = LP.Character end
-        rp.FilterDescendantsInstances = filter
-        local c = aimCenter(cam)
-        local myPos = LP.Character and LP.Character.PrimaryPart and LP.Character.PrimaryPart.Position
-        local best, bestD = nil, math.huge
-        for _, t in ipairs(targets) do
-            if t.head.Parent and t.hum.Health > CFG.MinHealthSkip
-                and t.hum:GetState() ~= Enum.HumanoidStateType.Dead then
-                local spot = aimSpotOf(t)
-                if myPos and (spot - myPos).Magnitude > CFG.LockRange then
-                    continue
-                end
-                local sp, on = cam:WorldToViewportPoint(spot)
-                if on then
-                    local d = (Vector2.new(sp.X, sp.Y) - c).Magnitude
-                    if d < CFG.FOV and d < bestD then
-                        if (not CFG.WallCheck) or visible(cam, spot, t.head.Parent) then
-                            best, bestD = t, d
-                        end
-                    end
-                end
+        local v, onScreen = cam:WorldToViewportPoint(part.Position)
+        if not onScreen or v.Z <= 0 then return nil end
+        return (Vector2.new(v.X, v.Y) - aimCenter(cam)).Magnitude
+    end
+
+    local function pick()
+        local bp, bpart, bd = nil, nil, CFG.FOV
+        for _, plr in ipairs(Players:GetPlayers()) do
+            local part = usable(plr)
+            if part then
+                local d = screenDist(part)
+                if d and d < bd then bp, bpart, bd = plr, part, d end
             end
         end
-        return best
+        return bp, bpart
     end
-    local cache = { target = nil, t = 0 }
-    local function visibleFrom(from, pos, excludeModel)
-        local hit = workspace:Raycast(from, pos - from, rp)
-        return not hit or hit.Instance:IsDescendantOf(excludeModel)
-    end
-    local track = setmetatable({}, { __mode = "k" })
-    local function sample(root)
-        local now = os.clock()
-        local pos = root.Position
-        local s = track[root]
-        if not s then
-            track[root] = { p = pos, t = now, v = Vector3.zero }
-            return
-        end
-        local dt = now - s.t
-        if dt > 0.5 then
-            s.p, s.t, s.v = pos, now, Vector3.zero
-            return
-        end
-        if dt > 0 then
-            s.v = s.v:Lerp((pos - s.p) / dt, 1 - math.exp(-dt * 20))
-            s.p, s.t = pos, now
-        end
-    end
-    -- ปิง (ความหน่วง) ของเรา: อ่านต่อเนื่องทุก 0.25 วิ แล้วเฉลี่ยให้นิ่ง ใช้ปรับระยะนำหน้าอัตโนมัติ
-    local Stats = game:GetService("Stats")
-    local pingMs, pingAt = 0, 0
-    local function readPing()
-        local ok, v = pcall(function() return Stats.Network.ServerStatsItem["Data Ping"]:GetValue() end)
-        if ok and type(v) == "number" and v > 0 then return v end
-        local ok2, p = pcall(function() return LP:GetNetworkPing() * 1000 end)
-        return (ok2 and type(p) == "number") and p or 0
-    end
-    local function pingTick()
-        local now = os.clock()
-        if now - pingAt < 0.25 then return end
-        pingAt = now
-        local v = readPing()
-        pingMs = (pingMs == 0) and v or (pingMs + (v - pingMs) * 0.35)
-    end
-    local function leadTime()
-        return math.clamp(CFG.LeadBase + (pingMs / 1000) * CFG.LeadPingMul, 0, CFG.LeadMax)
-    end
-    local function lead(spot, root)
-        local s = track[root]
-        local v = s and s.v or Vector3.zero
-        if not CFG.PredictY then v = Vector3.new(v.X, 0, v.Z) end
-        local lt = leadTime()
-        if not CFG.Lead or lt <= 0 or v.Magnitude < CFG.MinSpeed then return spot end
-        local off = v * lt
-        local cap = CFG.MaxLead * math.max(lt / 0.1, 1) -- เพดานระยะขยายตามเวลานำหน้า
-        if off.Magnitude > cap then off = off.Unit * cap end
-        return spot + off
-    end
+
     local function anchorPart(pos)
         local p = Instance.new("Part")
         p.Anchored = true
@@ -406,62 +425,214 @@ infoTab:Button({
         end)
         if not ok then warn("[Aim] tracer error: " .. tostring(err)) end
     end
-    local function rewrite(a)
-        if a[2] ~= "shoot" or typeof(a[4]) ~= "Vector3" then return false end
-        local tgt = cache.target
-        if not (tgt and tgt.head.Parent and os.clock() - cache.t < CFG.Stale) then return false end
-        if tgt.hum.Health <= CFG.MinHealthSkip then return false end
-        local cam = workspace.CurrentCamera
-        local from = (typeof(a[5]) == "Vector3" and a[5]) or (cam and cam.CFrame.Position)
-        if not from then return false end
-        local model = tgt.head.Parent
-        local spot = aimSpotOf(tgt)
-        if CFG.WallCheck and not visibleFrom(from, spot, model) then
-            spot = tgt.root.Position
-            if not visibleFrom(from, spot, model) then return false end
+
+    -- ลูกซอง: วาดเส้นกระสุนหลายเส้นกระจายรอบจุดเล็ง (หน้าตาเส้นเหมือนเดิม ภาพอย่างเดียว นัดจริงยังเป็นนัดเดียว)
+    local function spawnPelletTracers(origin, aim, count)
+        local dist = (aim - origin).Magnitude
+        if dist < 0.5 then return end
+        local spread = math.clamp(dist * CFG.PelletSpreadScale, 0.5, 4)
+        local cf = CFrame.lookAt(origin, aim)
+        for _ = 1, count do
+            local ox = (math.random() * 2 - 1) * spread
+            local oy = (math.random() * 2 - 1) * spread
+            spawnTracer((cf * CFrame.new(ox, oy, -dist)).Position)
         end
-        local base = lead(spot, tgt.root)
-        local j = CFG.Jitter
-        local aimPos = base + Vector3.new(
-            (math.random() - 0.5) * 2 * j, (math.random() - 0.5) * 2 * j, (math.random() - 0.5) * 2 * j)
-        local dir = aimPos - from
-        local dist = dir.Magnitude
-        if dist < 0.5 then return false end
-        a[4] = from + dir.Unit * (dist + CFG.Overshoot)
-        cache.rw = os.clock()
-        if CFG.FillHits then
-            local pellets = (type(a[8]) == "table" and #a[8] > 0) and #a[8] or 1
-            a[8] = table.create(pellets, tgt.head)
+    end
+
+    local function currentTool()
+        local char = LP.Character
+        return char and char:FindFirstChildOfClass("Tool")
+    end
+
+    -- จำนวนลูกปราย: attribute ของเกมมาก่อนเสมอ ถ้าไม่มีค่อย fallback ไปตาราง CFG.Shotguns (เดา)
+    local function pelletCount(tool)
+        if not tool then return 1 end
+        local attr = tool:GetAttribute("Pellets") or tool:GetAttribute("PelletCount") or tool:GetAttribute("BulletsPerShot")
+        if type(attr) == "number" and attr > 1 then return math.floor(attr) end
+        local guess = CFG.Shotguns[tool.Name]
+        if type(guess) == "number" and guess > 1 then return guess end
+        return 1
+    end
+
+    local kinds = setmetatable({}, { __mode = "k" })
+    local logged = setmetatable({}, { __mode = "k" })
+    local extra = {}
+    for _, n in ipairs(CFG.ExtraRemotes) do extra[n] = true end
+
+    local function isHitName(name)
+        local l = name:lower()
+        for _, n in ipairs(CFG.HitNames) do
+            if l:find(n:lower(), 1, true) then return true end
         end
+        return false
+    end
+
+    local function classify(remote)
+        local kind = kinds[remote]
+        if kind then return kind end
+        local n = remote.Name
+        if extra[n] or n:find(CFG.FirePattern) then
+            kind = "fire"
+        elseif isHitName(n) then
+            kind = "hit"
+        else
+            local ge = RS:FindFirstChild("GunEvents")
+            if (ge and remote:IsDescendantOf(ge)) or remote:FindFirstAncestorOfClass("Tool") then
+                kind = "maybe"
+            else
+                kind = "other"
+            end
+        end
+        kinds[remote] = kind
+        if kind == "fire" or kind == "hit" then
+            print("[SilentAim] พบ remote " .. kind .. ": " .. remote:GetFullName())
+        end
+        return kind
+    end
+
+    local function typesOf(args)
+        local t = {}
+        for i = 1, args.n do t[i] = typeof(args[i]) end
+        return table.concat(t, ", ")
+    end
+
+    local function describe(args)
+        local t = {}
+        for i = 1, args.n do
+            local v = args[i]
+            if typeof(v) == "Instance" then
+                t[i] = v:GetFullName()
+            else
+                t[i] = typeof(v) .. ":" .. tostring(v)
+            end
+        end
+        return table.concat(t, " | ")
+    end
+
+    local function rewriteHit(args, part)
+        local changed = false
+        local i = 1
+        while i <= args.n do
+            local v = args[i]
+            if typeof(v) == "Instance" and v:IsA("BasePart")
+                and not (LP.Character and v:IsDescendantOf(LP.Character)) then
+                args[i] = part
+                changed = true
+                local nxt = args[i + 1]
+                if typeof(nxt) == "Vector3" and math.abs(nxt.Magnitude - 1) > 0.01 then
+                    args[i + 1] = part.Position
+                    i = i + 1
+                end
+            end
+            i = i + 1
+        end
+        return changed
+    end
+
+    -- ให้ Hit GUI ของฮับเฝ้าเลือดเป้าหลังยิงนัดที่ถูกแก้ (ลอจิกเดิม: เลือดลด = โชว์เลขดาเมจ)
+    local function watchTarget(part)
+        local hum = part.Parent and part.Parent:FindFirstChildOfClass("Humanoid")
+        if not hum then return end
         local w = cache.watch
-        if w and w.hum == tgt.hum then
+        if w and w.hum == hum then
             w.t = os.clock()
         else
-            cache.watch = { hum = tgt.hum, hp = tgt.hum.Health, t = os.clock() }
+            cache.watch = { hum = hum, hp = hum.Health, t = os.clock() }
         end
-        if CFG.TracerEnabled then spawnTracer(aimPos) end
-        return true
     end
-    local terrain = workspace:FindFirstChildOfClass("Terrain")
-    if terrain then
-        conns[#conns + 1] = terrain.ChildAdded:Connect(function(d)
-            if CFG.HideLocalImpact and (d.Name == "XXImpact" or d.Name == "XXHitSound")
-                and os.clock() - (cache.rw or 0) < 0.6 then
-                task.defer(function() d:Destroy() end)
+
+    -- คืน table อาร์กิวเมนต์ใหม่ถ้าแก้ค่า ไม่งั้นคืน nil (ปล่อยผ่าน)
+    local function process(self, ...)
+        if not self:IsA("BaseRemoteEvent") then return nil end
+        local kind = classify(self)
+        if kind == "other" then return nil end
+        local args = table.pack(...)
+        if CFG.LogArgs and not logged[self] then
+            logged[self] = true
+            print(("[SilentAim] %s ← (%s)"):format(self.Name, typesOf(args)))
+        end
+
+        if kind == "hit" then
+            if CFG.LogHits then
+                print(("[SilentAim] HIT %s ← %s"):format(self.Name, describe(args)))
             end
-        end)
+            local part = currentPart
+            if CFG.RewriteHits and part and part.Parent and rewriteHit(args, part) then
+                if CFG.LogHits then
+                    print(("[SilentAim] HIT %s → %s"):format(self.Name, describe(args)))
+                end
+                return args
+            end
+            return nil
+        end
+
+        local a1 = args[1]
+        local isVec = typeof(a1) == "Vector3"
+        local looksFire = isVec and math.abs(a1.Magnitude - 1) < 0.01
+        if not (kind == "fire" or looksFire) then return nil end
+
+        local part = currentPart
+        local why
+        if not (isVec and (args[2] == nil or typeof(args[2]) == "Instance")) then
+            why = "layout ไม่ตรง (" .. typesOf(args) .. ")"
+        elseif not (part and part.Parent) then
+            why = "ไม่มีเป้า"
+        elseif math.random(1, 100) > CFG.HitChance then
+            why = "HitChance"
+        else
+            -- arg3 ใกล้กล้อง (<50 studs) = จุดเริ่มยิงจริง ใช้เป็น origin ตรงๆ
+            -- arg3 ไกลกล้อง (>=50 studs) = น่าจะเป็นปลายทาง/ระยะ ไม่ใช่ origin -> คำนวณ origin เอง แล้วแก้ arg3 ให้ชี้ไปที่เป้าแทน
+            local camPos = workspace.CurrentCamera.CFrame.Position
+            local a3 = args[3]
+            local origin = frameOrigin or camPos
+            if typeof(a3) == "Vector3" and (a3 - camPos).Magnitude < 50 then
+                origin = a3
+            end
+            local aim = aimPoint(part)
+            local delta = aim - origin
+            if delta.Magnitude <= 0.1 then
+                why = "เป้าใกล้เกินไป"
+            else
+                args[1] = delta.Unit
+                args[2] = part
+                if typeof(a3) == "Vector3" and (a3 - camPos).Magnitude >= 50 then
+                    args[3] = aim
+                end
+                if args.n < 3 then args.n = 3 end
+                if CFG.TracerEnabled then
+                    local pellets = pelletCount(currentTool())
+                    if pellets > 1 then
+                        task.defer(spawnPelletTracers, frameMuzzle or origin, aim, pellets)
+                    else
+                        task.defer(spawnTracer, aim)
+                    end
+                end
+                watchTarget(part)
+                if CFG.LogShots then
+                    print(("[SilentAim] %s → %s ของ %s"):format(self.Name, part.Name, part.Parent.Name))
+                end
+                return args
+            end
+        end
+        if CFG.LogShots then
+            print(("[SilentAim] %s ปล่อยผ่าน: %s"):format(self.Name, why))
+        end
+        return nil
     end
+
     local old
     local okHook, errHook = pcall(function()
         old = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
-            if self == Remote and CFG.On and alive() and not checkcaller()
-                and getnamecallmethod() == "FireServer" then
-                local a = table.pack(...)
-                local ok, changed = pcall(rewrite, a)
-                if ok and changed then
-                    setnamecallmethod("FireServer")
-                    return old(self, table.unpack(a, 1, a.n))
+            local method = getnamecallmethod()
+            if method == "FireServer" and alive() and CFG.Enabled and typeof(self) == "Instance"
+                and not checkcaller() then
+                local ok, res = pcall(process, self, ...)
+                -- process เรียก method อื่นซ้อนข้างใน ต้องตั้งชื่อ method กลับก่อนเรียกของจริง
+                if typeof(setnamecallmethod) == "function" then setnamecallmethod("FireServer") end
+                if ok and res then
+                    return old(self, table.unpack(res, 1, res.n))
                 end
+                return old(self, ...)
             end
             return old(self, ...)
         end))
@@ -469,6 +640,78 @@ infoTab:Button({
     if not okHook then
         warn("[Aim] ติดตั้ง hook ไม่ได้: " .. tostring(errHook))
         return
+    end
+
+    -- ---------- แก้ภาพกระทบฝั่ง client ----------
+    -- สคริปต์ปืนยิงเส้นตรวจจากกล้องเอง (AnacondaBallistics.castBullet) แล้วใช้ผลนั้นทำจุดกระทบ/ประกายไฟ/เลขดาเมจ
+    -- ใช้ hookfunction (ทนกว่าการเขียนทับ field ตรงๆ) แล้ว fallback เป็นเขียนทับ field ถ้า hookfunction ใช้ไม่ได้
+    local hookedFn = setmetatable({}, { __mode = "k" })
+
+    local function redirect(origin, vector)
+        if alive() and CFG.Enabled and currentPart and currentPart.Parent
+            and typeof(origin) == "Vector3" and typeof(vector) == "Vector3"
+            and (origin - workspace.CurrentCamera.CFrame.Position).Magnitude < 20 then
+            local delta = aimPoint(currentPart) - origin
+            if delta.Magnitude > 0.1 then
+                return delta.Unit * math.max(vector.Magnitude, delta.Magnitude + 1)
+            end
+        end
+        return vector
+    end
+
+    local function hookTable(tbl)
+        local cur = tbl.castBullet
+        if type(cur) ~= "function" or hookedFn[cur] then return end
+        hookedFn[cur] = true
+        local done = false
+        if hookfunction then
+            local prev
+            local ok = pcall(function()
+                prev = hookfunction(cur, newcclosure(function(origin, vector, ...)
+                    return prev(origin, redirect(origin, vector), ...)
+                end))
+            end)
+            done = ok and prev ~= nil
+        end
+        if not done then
+            local mine
+            mine = function(origin, vector, ...)
+                return cur(origin, redirect(origin, vector), ...)
+            end
+            hookedFn[mine] = true
+            tbl.castBullet = mine
+            restores[#restores + 1] = function()
+                if tbl.castBullet == mine then tbl.castBullet = cur end
+            end
+        end
+        print("[SilentAim] FixVisual: เบี่ยง castBullet แล้ว")
+    end
+
+    local function tryModule(m)
+        local ok, t = pcall(require, m)
+        if ok and type(t) == "table" then hookTable(t) end
+    end
+
+    local function scan()
+        local m = RS:FindFirstChild("AnacondaBallistics")
+        if m then tryModule(m) end
+        if getloadedmodules then
+            for _, mod in ipairs(getloadedmodules()) do
+                if mod.Name == "AnacondaBallistics" then tryModule(mod) end
+            end
+        end
+    end
+
+    if CFG.FixVisual then
+        task.spawn(function()
+            while alive() do
+                pcall(scan)
+                task.wait(1)
+            end
+        end)
+        conns[#conns + 1] = LP.CharacterAdded:Connect(function()
+            task.defer(function() pcall(scan) end)
+        end)
     end
 
     local okU, ui = pcall(function() return gethui and gethui() end)
@@ -661,7 +904,6 @@ infoTab:Button({
         local token = hitToken
         for _, f in ipairs(fades) do pcall(function() f:Cancel() end) end
         table.clear(fades)
-
         dmgLabel.Text = tostring(math.floor(combo.total + 0.5))
         comboLabel.Visible = true -- แสดงตั้งแต่นัดแรก (1 HITS COMBO)
         comboLabel.Text = combo.n .. " HITS COMBO"
@@ -702,11 +944,10 @@ infoTab:Button({
             end)
         end)
     end
-    local acc, warned = 0, false
-    conns[#conns + 1] = RunService.RenderStepped:Connect(function(dt)
-        if not alive() then return end
-        pingTick()
-        ring.Visible = CFG.On and CFG.ShowFOV
+
+    local warned = false
+    local function step()
+        ring.Visible = CFG.Enabled and CFG.ShowFOV
         rs.Color = Color3.new(1, 1, 1)
         rsGrad.Enabled = CFG.FovRainbow
         if CFG.FovRainbow then
@@ -716,9 +957,10 @@ infoTab:Button({
         local cam = workspace.CurrentCamera
         local center = cam and aimCenter(cam)
         if center then ring.Position = UDim2.fromOffset(center.X, center.Y) end
-        if not CFG.On then
+        if not CFG.Enabled then
             hideLine()
-            cache.target = nil
+            currentPlr, currentPart = nil, nil
+            env.AimLockedChar = nil
             return
         end
         local w = cache.watch
@@ -731,24 +973,15 @@ infoTab:Button({
                 w.hp = hp
             end
         end
-        acc += dt
-        if acc >= CFG.PickInterval then
-            acc = 0
-            local ok, tgt = pcall(pick)
-            if ok then
-                cache.target = tgt
-                if tgt then cache.t = os.clock() end
-                env.AimLockedChar = tgt and tgt.model or nil
-            elseif not warned then
-                warned = true
-                warn("[Aim] pick error: " .. tostring(tgt))
-            end
-        end
-        if cache.target then sample(cache.target.root) end
-        local tgt = cache.target
-        if tgt and tgt.head.Parent and cam then
-            local spot = aimSpotOf(tgt)
-            local sp, on = cam:WorldToViewportPoint(spot)
+
+        frameMuzzle = muzzlePos()
+        frameOrigin = computeOrigin(frameMuzzle)
+        currentPlr, currentPart = pick()
+        env.AimLockedChar = currentPlr and currentPlr.Character or nil
+
+        local part = currentPart
+        if part and part.Parent and cam then
+            local sp, on = cam:WorldToViewportPoint(part.Position)
             if on then
                 if CFG.HideLines then hideLine() else
                     setLine(center, Vector2.new(sp.X, sp.Y))
@@ -757,7 +990,32 @@ infoTab:Button({
             end
         end
         hideLine()
+    end
+
+    RunService:BindToRenderStep(BIND, Enum.RenderPriority.Camera.Value + 2, function()
+        if not alive() then return end
+        local ok, err = pcall(step)
+        if not ok then
+            currentPlr, currentPart = nil, nil
+            hideLine()
+            if not warned then
+                warned = true
+                warn("[Aim] step error: " .. tostring(err))
+            end
+        end
     end)
+
+    env.AimStop = function()
+        CFG.Enabled = false
+        env.AimGen = (env.AimGen or 0) + 1
+        for _, r in ipairs(restores) do pcall(r) end
+        pcall(function() RunService:UnbindFromRenderStep(BIND) end)
+        for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
+        table.clear(conns)
+        pcall(function() gui:Destroy() end)
+        env.AimStop = nil
+    end
+
     CombatTab:Section({ Title = "Fov :" })
     CombatTab:Toggle({
         Title = "Show FOV",
@@ -785,14 +1043,14 @@ CombatTab:Space()
     CombatTab:Toggle({
         Title = "Aim Silent",
         Flag = "AimOn",
-        Value = CFG.On,
-        Callback = function(s) CFG.On = s end,
+        Value = CFG.Enabled,
+        Callback = function(s) CFG.Enabled = s end,
     })
     CombatTab:Toggle({
         Title = "Attack Anti lock",
         Flag = "AimLead",
-        Value = CFG.Lead,
-        Callback = function(s) CFG.Lead = s end,
+        Value = CFG.Lead > 0,
+        Callback = function(s) CFG.Lead = s and CFG.LeadTime or 0 end,
     })
     CombatTab:Toggle({
         Title = "Hide Lines",
@@ -826,14 +1084,14 @@ CombatTab:Space()
     CombatTab:Slider({
         Title = "Lock Range",
         Flag = "AimLockRange",
-        Value = { Min = 100, Max = 1500, Default = CFG.LockRange },
-        Callback = function(v) CFG.LockRange = v end,
+        Value = { Min = 100, Max = 1500, Default = CFG.MaxDistance },
+        Callback = function(v) CFG.MaxDistance = v end,
     })
     CombatTab:Slider({
         Title = "Hit Position",
         Flag = "AimHitPercent",
         Value = { Min = 50, Max = 100, Default = CFG.HitPercent },
-        Callback = function(v) CFG.HitPercent = v end,
+        Callback = function(v) applyHitPercent(v) end,
     })
     CombatTab:Toggle({
         Title = "Lock Through Walls",
@@ -894,4 +1152,3 @@ CombatTab:Space()
         tryRefreshDropdown()
     end)
 end)()
-
