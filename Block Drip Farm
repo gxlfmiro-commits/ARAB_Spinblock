@@ -168,6 +168,7 @@ local CFG = {
     GROUND_Y = 829.5,
     CAR_FAR = 100,
     SHOP_RADIUS = 60,
+    DOWN_HP = 20,
     FOOT_RANGE = 100,
     UNDER_LIMIT = 4,
     VOID_DEPTH = 40,
@@ -218,17 +219,7 @@ end)
 local function downed()
     local ch = lp.Character
     local hum = ch and ch:FindFirstChildOfClass("Humanoid")
-    if not hum then return false end
-    for _, obj in ipairs({ lp, ch, hum }) do
-        for key, value in pairs(obj:GetAttributes()) do
-            local name = string.lower(key)
-            if value == true and (string.find(name, "downed", 1, true) or string.find(name, "knocked", 1, true) or name == "fullydead") then
-                return true
-            end
-        end
-    end
-    local state = hum:GetState()
-    return hum.PlatformStand or state == Enum.HumanoidStateType.Physics or state == Enum.HumanoidStateType.Ragdoll
+    return hum ~= nil and hum.Health <= CFG.DOWN_HP
 end
 local function unseat()
     local ch = lp.Character
