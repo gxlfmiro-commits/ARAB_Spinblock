@@ -169,6 +169,11 @@ local CFG = {
     CAR_FAR = 100,
     SHOP_RADIUS = 60,
     DOWN_HP = 20,
+    MODE = "pizza",
+    WASH_PARK = Vector3.new(-590, 833, 575),
+    WASH_APPLY = Vector3.new(-551, 832.9, 605.9),
+    WASH_STAND = Vector3.new(-561.9, 832.9, 620.1),
+    WASH_TIME = 4.3,
     FOOT_RANGE = 100,
     UNDER_LIMIT = 4,
     VOID_DEPTH = 40,
@@ -435,20 +440,65 @@ local function bankSend(action, amount)
     if not ok then status("ฝาก/ถอนไม่สำเร็จ") end
     return ok
 end
+local atms = { list = { { pos = CFG.ATM_POS, stand = CFG.ATM_POS + CFG.ATM_OFFSET } } }
+function atms.add(pos, stand)
+    for _, entry in ipairs(atms.list) do
+        if (entry.pos - pos).Magnitude < 8 then
+            if stand then entry.stand, entry.bad = stand, false end
+            return
+        end
+    end
+    table.insert(atms.list, { pos = pos, stand = stand })
+end
+function atms.scan()
+    for _, d in ipairs(workspace:GetDescendants()) do
+        if (d:IsA("Model") or d:IsA("BasePart")) and (string.find(d.Name, "ATM", 1, true) or string.lower(d.Name) == "atm") then
+            atms.add(d:IsA("Model") and d:GetPivot().Position or d.Position)
+        end
+    end
+end
+function atms.nearest()
+    local _, hrp = parts()
+    if not hrp then return nil end
+    atms.scan()
+    local best, bestDistance
+    for _, entry in ipairs(atms.list) do
+        local distance = Vector3.new(entry.pos.X - hrp.Position.X, 0, entry.pos.Z - hrp.Position.Z).Magnitude
+        if not entry.bad and (not best or distance < bestDistance) then
+            best, bestDistance = entry, distance
+        end
+    end
+    return best, bestDistance
+end
+function atms.go()
+    local entry, distance = atms.nearest()
+    if not entry then return false end
+    atms.current = entry
+    pcall(lp.RequestStreamAroundAsync, lp, entry.pos)
+    status(string.format("ไปตู้ ATM ใกล้สุด %.0f studs", distance))
+    if distance > CFG.FOOT_RANGE - 5 then
+        if not parkAt(entry.pos + CFG.ATM_CAR_OFFSET, "ขับไปธนาคาร") then return false end
+    end
+    local _, hrp = parts()
+    if not hrp then return false end
+    local stand = entry.stand
+    if not stand then
+        local side = Vector3.new(hrp.Position.X - entry.pos.X, 0, hrp.Position.Z - entry.pos.Z)
+        side = side.Magnitude > 0.1 and side.Unit or Vector3.new(1, 0, 0)
+        stand = Vector3.new(entry.pos.X, CFG.ATM_POS.Y, entry.pos.Z) + side * 4
+    end
+    return flyTo(stand)
+end
 local withdrawing = false
 local function withdraw(amount)
     if withdrawing or stat("Bank") < amount then return false end
     withdrawing = true
     local ok, result = pcall(function()
         status("ไปถอนเงินซ่อมรถ...")
-        pcall(lp.RequestStreamAroundAsync, lp, CFG.ATM_POS)
-        local _, hrp = parts()
-        if not hrp then return false end
-        if (hrp.Position - CFG.ATM_POS).Magnitude > CFG.FOOT_RANGE then
-            if not parkAt(CFG.ATM_POS + CFG.ATM_CAR_OFFSET, "ขับไปธนาคาร") then return false end
-        end
-        if not flyTo(CFG.ATM_POS + CFG.ATM_OFFSET) then return false end
-        return bankSend("withdraw", amount)
+        if not atms.go() then return false end
+        local done = bankSend("withdraw", amount)
+        if not done and running then atms.current.bad = atms.current.pos ~= CFG.ATM_POS end
+        return done
     end)
     withdrawing = false
     return ok and result
@@ -497,11 +547,13 @@ local function leaveSafe(force)
     local function flat(pos)
         return Vector3.new(pos.X - hrp.Position.X, 0, pos.Z - hrp.Position.Z).Magnitude
     end
-    local inShop = flat(CFG.CHEF_POS) <= CFG.SHOP_RADIUS or flat(CFG.APPLY_POS) <= CFG.SHOP_RADIUS
-    if not inShop and not force then return true end
-    if flat(CFG.PARK_POS) > CFG.FOOT_RANGE then return false end
+    local inPizza = flat(CFG.CHEF_POS) <= CFG.SHOP_RADIUS or flat(CFG.APPLY_POS) <= CFG.SHOP_RADIUS
+    local inWash = flat(CFG.WASH_STAND) <= CFG.SHOP_RADIUS or flat(CFG.WASH_APPLY) <= CFG.SHOP_RADIUS
+    if not inPizza and not inWash and not force then return true end
+    local exit = (inWash or (not inPizza and CFG.MODE == "wash")) and CFG.WASH_PARK or CFG.PARK_POS
+    if flat(exit) > CFG.FOOT_RANGE then return false end
     status("ออกนอกร้านก่อนเรียกรถ")
-    local ok = flyTo(CFG.PARK_POS)
+    local ok = flyTo(exit)
     task.wait(0.5)
     return ok
 end
@@ -794,12 +846,12 @@ local function depositDue()
 end
 local function deposit()
     if not depositDue() then return end
-    pcall(lp.RequestStreamAroundAsync, lp, CFG.ATM_POS)
-    parkAt(CFG.ATM_POS + CFG.ATM_CAR_OFFSET, "ขับไปธนาคาร")
-    if not running then return end
-    status("ไปยืนฝากเงิน...")
-    if not flyTo(CFG.ATM_POS + CFG.ATM_OFFSET) then return end
-    if bankSend("deposit", stat("Money") - CFG.KEEP_CASH) then sinceDeposit = 0 end
+    if not atms.go() or not running then return end
+    if bankSend("deposit", stat("Money") - CFG.KEEP_CASH) then
+        sinceDeposit = 0
+    elseif running then
+        atms.current.bad = atms.current.pos ~= CFG.ATM_POS
+    end
 end
 local function boxCap()
     local xp, level = stat("Skill_pizza_delivery_xp"), 0
@@ -982,6 +1034,129 @@ task.spawn(function()
         wasDown = down
     end
 end)
+local wash = { gone = {} }
+function wash.job()
+    return lp:GetAttribute("Job") == "car_wash"
+end
+function wash.car()
+    local name = lp:GetAttribute("CarWashCar")
+    return type(name) == "string" and name ~= "" and name or nil
+end
+function wash.distance(pos)
+    local _, hrp = parts()
+    if not hrp then return math.huge end
+    return Vector3.new(pos.X - hrp.Position.X, 0, pos.Z - hrp.Position.Z).Magnitude
+end
+function wash.go(pos)
+    if wash.distance(CFG.WASH_STAND) > 70 then
+        if not parkAt(CFG.WASH_PARK, "ขับไปร้านล้างรถ") then return false end
+    end
+    if wash.distance(pos) <= 3 then return true end
+    return flyTo(pos)
+end
+function wash.brush()
+    local ch, _, hum = parts()
+    if not ch then return false end
+    for _, holder in ipairs({ ch, lp:FindFirstChildOfClass("Backpack") }) do
+        for _, tool in ipairs(holder:GetChildren()) do
+            if tool:IsA("Tool") and tool:GetAttribute("JobCarWash") then
+                if tool.Parent ~= ch then hum:EquipTool(tool) end
+                return true
+            end
+        end
+    end
+    return false
+end
+function wash.spot(name)
+    local model = workspace:FindFirstChild(name, true)
+    if not model or not model:IsA("Model") then return CFG.WASH_STAND end
+    local center = model:GetPivot().Position
+    local away = Vector3.new(CFG.WASH_STAND.X - center.X, 0, CFG.WASH_STAND.Z - center.Z)
+    if away.Magnitude <= 14 then return CFG.WASH_STAND end
+    return Vector3.new(center.X, CFG.WASH_STAND.Y, center.Z) + away.Unit * 7
+end
+function wash.round()
+    if resetting or not parts() then
+        release()
+        status("รอเกิดใหม่...")
+        task.wait(2)
+        return
+    end
+    if not wash.job() then
+        if not wash.go(CFG.WASH_APPLY) then task.wait(2) return end
+        status("สมัครงานล้างรถ")
+        task.wait(CFG.HOLD_ORDER)
+        remote("ApplyForJob"):FireServer("car_wash")
+        if not waitFor(5, wash.job) then
+            status("สมัครงานล้างรถไม่สำเร็จ")
+            task.wait(3)
+        end
+        return
+    end
+    local name = wash.car()
+    if not name then
+        deposit()
+        if not running then return end
+        if not wash.go(CFG.WASH_STAND) then task.wait(2) return end
+        wash.brush()
+        status("สแตนบายรอรถ...")
+        waitFor(10, wash.car)
+        return
+    end
+    if not wash.go(wash.spot(name)) then task.wait(1) return end
+    if not wash.brush() then
+        status("ไม่เจอแปรงล้างรถ")
+        task.wait(2)
+        return
+    end
+    task.wait(0.4)
+    if wash.car() ~= name then return end
+    local function money() return tonumber(lp:GetAttribute("Money")) or 0 end
+    local before = money()
+    status("กำลังล้าง " .. name)
+    remote("MopPoseState"):FireServer(false)
+    local interrupted = waitFor(CFG.WASH_TIME, function() return wash.car() ~= name or not parts() end)
+    if interrupted or not running then
+        remote("MopPoseState"):FireServer(true)
+        return
+    end
+    remote("CarWashDone"):FireServer(name)
+    remote("MopPoseState"):FireServer(true)
+    if waitFor(6, function() return money() > before end) then
+        done += 1
+        sinceDeposit += 1
+        income += money() - before
+        status("ล้างเสร็จ ได้เงินแล้ว")
+        waitFor(6, function() return wash.car() ~= name end)
+        waitFor(3.5)
+    elseif running then
+        failed += 1
+        status("ล้างแล้วแต่ไม่ได้เงิน")
+        waitFor(3)
+    end
+end
+task.spawn(function()
+    local gone = RS:WaitForChild("MoneyDropGone", 30)
+    local earned = RS:WaitForChild("MoneyEarned", 30)
+    if not gone or not earned then return end
+    local first = gone.OnClientEvent:Connect(function(id)
+        wash.gone[id] = true
+    end)
+    local second = earned.OnClientEvent:Connect(function(drops)
+        if not alive or not running or CFG.MODE ~= "wash" or type(drops) ~= "table" then return end
+        task.delay(3.2, function()
+            for _, drop in pairs(drops) do
+                if type(drop) == "table" and drop.id and not wash.gone[drop.id] then
+                    remote("MoneyPickup"):FireServer(drop.id)
+                    task.wait(0.1)
+                end
+            end
+        end)
+    end)
+    while alive do task.wait(1) end
+    first:Disconnect()
+    second:Disconnect()
+end)
 local function setRunning(on)
     if running == on then return end
     running = on
@@ -996,7 +1171,7 @@ local function setRunning(on)
     task.spawn(function()
         while alive do
             if running then
-                local ok, err = pcall(round)
+                local ok, err = pcall(CFG.MODE == "wash" and wash.round or round)
                 if not ok then
                     warn("[PIZZA] " .. tostring(err))
                     status("error: ดู F9")
@@ -1027,7 +1202,36 @@ farmingTab:Toggle({
     Title = "เริ่มฟาร์มพิซซ่า",
     Flag = "AtuoFarm",
     Value = false,
-    Callback = setRunning,
+    Callback = function(value)
+        if value then
+            CFG.MODE = "pizza"
+            setRunning(true)
+        elseif CFG.MODE == "pizza" then
+            setRunning(false)
+        end
+    end,
+})
+farmingTab:Toggle({
+    Title = "เริ่มฟาร์มล้างรถ",
+    Value = false,
+    Callback = function(value)
+        if value then
+            CFG.MODE = "wash"
+            setRunning(true)
+        elseif CFG.MODE == "wash" then
+            setRunning(false)
+        end
+    end,
+})
+farmingTab:Button({
+    Title = "ตั้งจุดจอดล้างรถตรงนี้",
+    Callback = function()
+        local _, hrp = parts()
+        if hrp then
+            CFG.WASH_PARK = hrp.Position
+            status("ตั้งจุดจอดล้างรถแล้ว")
+        end
+    end,
 })
 farmingTab:Slider({
     Title = "ความเร็วรถ",
@@ -1036,6 +1240,16 @@ farmingTab:Slider({
     Value = { Min = 30, Max = 150, Default = CFG.CAR_SPEED },
     Callback = function(value)
         CFG.CAR_SPEED = tonumber(value) or CFG.CAR_SPEED
+    end,
+})
+ATMTab:Button({
+    Title = "บันทึกตู้ ATM ตรงนี้",
+    Callback = function()
+        local _, hrp = parts()
+        if hrp then
+            atms.add(hrp.Position, hrp.Position)
+            status("บันทึกตู้ ATM แล้ว")
+        end
     end,
 })
 ATMTab:Dropdown({
