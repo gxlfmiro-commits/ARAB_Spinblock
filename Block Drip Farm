@@ -151,8 +151,9 @@ local CFG = {
     APPLY_POS = Vector3.new(-881, 833, -18),
     CHEF_POS = Vector3.new(-896, 833, -26),
     DROP_OFFSET = Vector3.new(-3, 2, -2),
-    CAR_SPEED = 70,
-    CAR_ACCEL = 150,
+    CAR_SPEED = 45,
+    FOOT_SPEED = 22,
+    CAR_ACCEL = 90,
     DEPTH = 12,
     AUTO_REPAIR = true,
     DEPOSIT_MODE = "money",
@@ -166,6 +167,7 @@ local CFG = {
     REPAIR_AT = 0.6,
     GROUND_Y = 829.5,
     CAR_FAR = 100,
+    SHOP_RADIUS = 60,
     FOOT_RANGE = 100,
     UNDER_LIMIT = 4,
     VOID_DEPTH = 40,
@@ -319,7 +321,7 @@ local function plan(from, goal, size, cell)
     return path
 end
 local function flyTo(goal)
-    local speed = CFG.CAR_SPEED
+    local speed = CFG.FOOT_SPEED
     local ch, hrp, hum = parts()
     if not ch or resetting then return false end
     if Vector3.new(goal.X - hrp.Position.X, 0, goal.Z - hrp.Position.Z).Magnitude > CFG.FOOT_RANGE then
@@ -433,19 +435,57 @@ end
 local function repairCar(name)
     local action = remote("CarAction")
     if not CFG.AUTO_REPAIR or not name or not action then return false end
-    local hp = lp:GetAttribute("CarHP_" .. name)
+    local function health() return lp:GetAttribute("CarHP_" .. name) end
+    local hp = health()
     local max = lp:GetAttribute("CarMax_" .. name)
     if not hp or not max or hp >= max * CFG.REPAIR_AT then return false end
-    local cost = lp:GetAttribute("CarRepairCost_" .. name) or 0
-    if stat("Money") < cost and not withdraw(math.ceil(cost - stat("Money"))) then
-        status("เงินไม่พอซ่อม $" .. math.floor(cost))
-        return false
+    for attempt = 1, 3 do
+        if not running then return false end
+        if (health() or 0) <= 0 and lp:GetAttribute("CarSpawned_" .. name) then
+            status("เก็บซากรถ " .. name)
+            action:FireServer("despawn", name)
+            waitFor(6, function() return not lp:GetAttribute("CarSpawned_" .. name) end)
+        end
+        waitFor(5, function() return (lp:GetAttribute("CarRepairCost_" .. name) or 0) > 0 end)
+        local cost = lp:GetAttribute("CarRepairCost_" .. name) or 0
+        if stat("Money") < cost and not withdraw(math.ceil(cost - stat("Money"))) then
+            status("เงินไม่พอซ่อม $" .. math.floor(cost))
+            return false
+        end
+        local before = health() or 0
+        status(string.format("ซ่อมรถ %s $%d (ครั้งที่ %d)", name, math.floor(cost), attempt))
+        action:FireServer("repair", name)
+        if waitFor(6, function() return (health() or 0) > before end) then return true end
+        task.wait(2)
     end
-    status("ซ่อมรถ " .. name)
-    action:FireServer("repair", name)
-    return waitFor(5, function() return (lp:GetAttribute("CarHP_" .. name) or 0) > hp end)
+    return false
+end
+local function repairWrecks()
+    local names = {}
+    for key in pairs(lp:GetAttributes()) do
+        local name = string.match(key, "^CarMax_(.+)$")
+        if name and not usable(name) then table.insert(names, name) end
+    end
+    for _, name in ipairs(names) do
+        repairCar(name)
+    end
+end
+local function leaveSafe(force)
+    local _, hrp = parts()
+    if not hrp then return false end
+    local function flat(pos)
+        return Vector3.new(pos.X - hrp.Position.X, 0, pos.Z - hrp.Position.Z).Magnitude
+    end
+    local inShop = flat(CFG.CHEF_POS) <= CFG.SHOP_RADIUS or flat(CFG.APPLY_POS) <= CFG.SHOP_RADIUS
+    if not inShop and not force then return true end
+    if flat(CFG.PARK_POS) > CFG.FOOT_RANGE then return false end
+    status("ออกนอกร้านก่อนเรียกรถ")
+    local ok = flyTo(CFG.PARK_POS)
+    task.wait(0.5)
+    return ok
 end
 local function respawnCar()
+    repairWrecks()
     repairCar(CFG.CAR_NAME or lastCar)
     local name = carName()
     if not name then
@@ -485,10 +525,15 @@ local function respawnCar()
         status(string.format("รอคูลดาวน์รถ %.0f วิ", cooldown))
         waitFor(cooldown + 0.5)
     end
-    if not running then return false end
-    status("เสกรถ " .. name)
-    action:FireServer("spawn", name)
-    return waitFor(10, function() return myCar() ~= nil end)
+    for attempt = 1, 3 do
+        if not running then return false end
+        leaveSafe(attempt > 1)
+        status("เสกรถ " .. name)
+        action:FireServer("spawn", name)
+        if waitFor(8, function() return myCar() ~= nil end) then return true end
+        task.wait(1)
+    end
+    return false
 end
 local function enterCar()
     repairCar(CFG.CAR_NAME or lastCar)
@@ -864,6 +909,13 @@ task.spawn(function()
         if running and not resetting and ch then
             local y = hrp.Position.Y
             local seat = hum.SeatPart
+            local own = seat and myCar()
+            if own and seat:IsDescendantOf(own) and not usable(own.Name) then
+                lastCar = own.Name
+                hum.Sit = false
+                hum:ChangeState(Enum.HumanoidStateType.Jumping)
+                release()
+            end
             local driving = aim and flyCar and flyCar.Parent and seat and seat:IsDescendantOf(flyCar)
             local carGone = aim and flyCar and not flyCar:IsDescendantOf(workspace)
             local under = y < CFG.GROUND_Y - CFG.UNDER_LIMIT
