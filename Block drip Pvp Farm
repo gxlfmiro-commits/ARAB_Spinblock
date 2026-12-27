@@ -187,6 +187,7 @@ infoTab:Button({
     local CoreGui = game:GetService("CoreGui")
     local Debris = game:GetService("Debris")
     local TweenService = game:GetService("TweenService")
+    local LP = Players.LocalPlayer
     local caps = {
         hookmetamethod = typeof(hookmetamethod) == "function",
         newcclosure = typeof(newcclosure) == "function",
@@ -542,8 +543,7 @@ infoTab:Button({
                 args[i] = part
                 changed = true
                 local nxt = args[i + 1]
-              endf typeof(nxt) == "Vector3" and math.abs(nxt.Magnitude - 1) > 0.01 then
-                    args[i + 1] = part.Position
+                if typeof(nxt) == "Vector3" and math.abs(nxt.Magnitude - 1) > 0.01 then                    args[i + 1] = part.Position
                     i = i + 1
                 end
             end
