@@ -1787,621 +1787,72 @@ do
     end
 end
 
+-- =====================================================================
+--  ESP รวม  : ผู้เล่น (ชื่อ / เลือด / ระยะ / โครงกระดูก / โปรไฟล์ / ไอเทมที่ถือ)
+--             + ไอเทมที่ตกพื้น
+--  เปิดตลอด ไม่มีสวิตช์ ไม่จำกัดระยะ ใช้แทน "สองบล็อก ESP เดิมทั้งหมด"
+-- =====================================================================
 do
     local Players = game:GetService("Players")
     local RunService = game:GetService("RunService")
     local CoreGui = game:GetService("CoreGui")
     local RS = game:GetService("ReplicatedStorage")
-    local ContentProvider = game:GetService("ContentProvider")
-    local LP = Players.LocalPlayer
-    local UITab = EspTab
-    local SHRINK = 1.5
-    local CFG = {
-        On = (UITab == nil), Name = true, Health = true, Distance = true, Skeleton = true, Items = true,
-        MaxDist = 2000,
-        NameSize = 7,
-        DistSize = 6,
-        HpTextSize = 6,
-        BarW = 42,
-        BarH = 4,
-        HpDrain = 4,
-        HpRise = 8,
-        MaxItems = 3,
-        CardW = 14,
-        CardH = 14,
-        CardGap = 3,
-        Profile = true,
-        AvatarSize = 22,
-        SkelThick = 1.5,
-        SkelDist = 800,
-    }
-    local env = (typeof(getgenv) == "function" and getgenv()) or _G
-    env.EspGen = (env.EspGen or 0) + 1
-    local GEN = env.EspGen
-    if env.EspGui then pcall(function() env.EspGui:Destroy() end) end
-    if env.EspConn then pcall(function() env.EspConn:Disconnect() end) end
-    if env.EspRemoving then pcall(function() env.EspRemoving:Disconnect() end) end
-    local okU, ui = pcall(function() return gethui and gethui() end)
-    local gui = Instance.new("ScreenGui")
-    gui.Name = "EspGui"
-    gui.ResetOnSpawn = false
-    gui.IgnoreGuiInset = true
-    gui.DisplayOrder = 900
-    gui.Parent = (okU and ui) or CoreGui
-    env.EspGui = gui
-    for _, r in ipairs({ (okU and ui) or CoreGui, CoreGui }) do
-        local old = r and r:FindFirstChild("EspHighlights")
-        if old then pcall(function() old:Destroy() end) end
-    end
-    local WHITE = Color3.new(1, 1, 1)
-    local LOCK_RED = Color3.fromRGB(255, 120, 130)
-    local NAME_RED = Color3.fromRGB(255, 45, 45)
-    local EXCL_GREEN = Color3.fromRGB(80, 255, 120)
-    local SKEL_RED = Color3.fromRGB(255, 50, 50)
-    local AVATAR_RED = Color3.fromRGB(255, 50, 50)
-    local RARITY_COLORS = {
-        Common    = Color3.fromRGB(150, 150, 150),
-        Uncommon  = Color3.fromRGB(60, 170, 80),
-        Rare      = Color3.fromRGB(50, 110, 220),
-        Epic      = Color3.fromRGB(160, 70, 230),
-        Legendary = Color3.fromRGB(220, 150, 30),
-        Omega     = Color3.fromRGB(220, 50, 50),
-    }
-    local UNKNOWN_BG = Color3.fromRGB(110, 110, 110)
-    local WeaponDB, ImageOK, PreloadedImages = {}, {}, {}
-    local function generateUniqueKey(tool)
-        if not tool or not tool:IsA("Tool") then return nil end
-        local itemId = tool:GetAttribute("ItemId") or tool:GetAttribute("Id")
-            or tool:GetAttribute("WeaponId") or tool:GetAttribute("GunId")
-        if itemId and itemId ~= "" then return "ITEMID_" .. tostring(itemId) end
-        local partsData = {}
-        for _, part in ipairs(tool:GetDescendants()) do
-            if part:IsA("SpecialMesh") and part.MeshId and part.MeshId ~= "" then
-                table.insert(partsData, "MESH_" .. part.MeshId .. "|TEX_" .. (part.TextureId or "NOTEX"))
-            elseif part:IsA("MeshPart") and part.MeshId and part.MeshId ~= "" then
-                local okT, tex = pcall(function() return part.TextureID end)
-                table.insert(partsData, "MESH_" .. part.MeshId .. "|TEX_" .. ((okT and tex) or "NOTEX"))
-            elseif part:IsA("Decal") and part.Texture and part.Texture ~= "" then
-                table.insert(partsData, "DECAL_" .. part.Texture)
-            end
-        end
-        if #partsData > 0 then
-            table.sort(partsData)
-            return "MESHKEY_" .. table.concat(partsData, ";")
-        end
-        local displayName = tool:GetAttribute("DisplayName") or tool.Name
-        local rarity = tool:GetAttribute("RarityName") or tool:GetAttribute("Rarity") or "Common"
-        local imageId = tool:GetAttribute("ImageId") or "NOIMAGE"
-        return "NAME_" .. displayName .. "_" .. tool.Name .. "_" .. rarity .. "_" .. imageId
-    end
-    local keyCache = setmetatable({}, { __mode = "k" })
-    local function cachedKey(tool)
-        local k = keyCache[tool]
-        if k == nil then
-            k = generateUniqueKey(tool) or false
-            keyCache[tool] = k
-        end
-        return k or nil
-    end
-    local function registerItems(folder)
-        for _, tool in ipairs(folder:GetDescendants()) do
-            if not tool:IsA("Tool") then continue end
-            local key = generateUniqueKey(tool)
-            if not key then continue end
-            local displayName = tool:GetAttribute("DisplayName") or tool.Name
-            local imageId = tool:GetAttribute("ImageId") or "rbxassetid://7072725737"
-            local rarity = tool:GetAttribute("RarityName") or tool:GetAttribute("Rarity") or "Common"
-            WeaponDB[key] = { Name = displayName, Rarity = rarity, ImageId = imageId, ToolName = tool.Name }
-            if imageId and imageId ~= "" and not PreloadedImages[imageId] then
-                PreloadedImages[imageId] = true
-                task.spawn(function()
-                    local okP = pcall(function()
-                        ContentProvider:PreloadAsync({ imageId }, function(_, status)
-                            ImageOK[imageId] = (status == Enum.AssetFetchStatus.Success)
-                        end)
-                    end)
-                    if not okP and ImageOK[imageId] == nil then ImageOK[imageId] = false end
-                end)
-            end
-        end
-    end
-    pcall(function()
-        local itemsFolder = RS:WaitForChild("Items", 5)
-        if itemsFolder then registerItems(itemsFolder) end
-        local info = RS:FindFirstChild("ConsumableItemsInfo")
-        if info then registerItems(info) end
-        for _, obj in ipairs(RS:GetChildren()) do
-            if obj:IsA("Folder") and (obj.Name:find("Weapon") or obj.Name:find("Item") or obj.Name:find("Tool")) then
-                registerItems(obj)
-            end
-        end
-        registerItems(game:GetService("StarterPack"))
-    end)
-    local function getWeaponInfo(tool)
-        if not tool or not tool:IsA("Tool") then return nil end
-        local key = cachedKey(tool)
-        return key and WeaponDB[key]
-    end
-    local function getItems(char, player)
-        local out, seen = {}, {}
-        local function add(tool)
-            if #out >= CFG.MaxItems then return end
-            if tool.Name == "Fists" then return end
-            local info = getWeaponInfo(tool)
-            if not info or not info.ImageId or info.ImageId == "" then return end
-            if ImageOK[info.ImageId] ~= true then return end
-            local dk = tostring(info.ImageId) .. "|" .. tostring(info.Name)
-            if seen[dk] then return end
-            seen[dk] = true
-            out[#out + 1] = { img = info.ImageId, color = RARITY_COLORS[info.Rarity] or UNKNOWN_BG, name = tostring(info.Name or "") }
-        end
-        for _, c in ipairs(char:GetChildren()) do
-            if #out >= CFG.MaxItems then break end
-            if c:IsA("Tool") then add(c) end
-        end
-        if #out < CFG.MaxItems then
-            local backpack = player:FindFirstChildOfClass("Backpack")
-            if backpack then
-                for _, c in ipairs(backpack:GetChildren()) do
-                    if #out >= CFG.MaxItems then break end
-                    if c:IsA("Tool") then add(c) end
-                end
-            end
-        end
-        return out
-    end
-    local objs = {}
-    local function label(size)
-        local t = Instance.new("TextLabel")
-        t.BackgroundTransparency = 1
-        t.Font = Enum.Font.Code
-        t.TextSize = size or 13
-        t.TextColor3 = Color3.new(1, 1, 1)
-        t.TextStrokeTransparency = 0.3
-        t.AnchorPoint = Vector2.new(0.5, 0.5)
-        t.Size = UDim2.fromOffset(160, 16)
-        t.Visible = false
-        t.Parent = gui
-        return t
-    end
-    local function frame(color)
-        local f = Instance.new("Frame")
-        f.BorderSizePixel = 0
-        f.BackgroundColor3 = color or Color3.new(1, 1, 1)
-        f.Visible = false
-        f.Active = false
-        f.Parent = gui
-        return f
-    end
-    local function itemCard()
-        local card = Instance.new("Frame")
-        card.AnchorPoint = Vector2.new(0.5, 0.5)
-        card.Size = UDim2.fromOffset(CFG.CardW, CFG.CardH)
-        card.BackgroundColor3 = Color3.new(1, 1, 1)
-        card.BackgroundTransparency = 0.05
-        card.BorderSizePixel = 0
-        card.Visible = false
-        card.Active = false
-        card.Parent = gui
-        Instance.new("UICorner", card).CornerRadius = UDim.new(1, 0)
-        local stroke = Instance.new("UIStroke", card)
-        stroke.Color = UNKNOWN_BG
-        stroke.Thickness = 2
-        stroke.Transparency = 0
-        local img = Instance.new("ImageLabel")
-        img.BackgroundTransparency = 1
-        img.AnchorPoint = Vector2.new(0.5, 0.5)
-        img.Position = UDim2.fromScale(0.5, 0.5)
-        img.Size = UDim2.new(1, -4, 1, -4)
-        img.ScaleType = Enum.ScaleType.Fit
-        img.Image = ""
-        img.Parent = card
-        Instance.new("UICorner", img).CornerRadius = UDim.new(1, 0)
-        return { card = card, img = img, stroke = stroke, lastImg = nil }
-    end
-    local function newObj(p)
-        local o = {
-            name = label(CFG.NameSize), dist = label(CFG.DistSize), hpText = label(CFG.HpTextSize),
-            hpBack = frame(Color3.fromRGB(235, 235, 240)),
-            hpFill = frame(Color3.fromRGB(190, 255, 205)),
-            items = {}, bones = {},
-        }
-        for i = 1, 18 do
-            local f = Instance.new("Frame")
-            f.AnchorPoint = Vector2.new(0.5, 0.5)
-            f.BorderSizePixel = 0
-            f.BackgroundColor3 = WHITE
-            f.BackgroundTransparency = 0
-            f.Active = false
-            f.Visible = false
-            f.ZIndex = 2
-            f.Parent = gui
-            Instance.new("UICorner", f).CornerRadius = UDim.new(1, 0)
-            local fs = Instance.new("UIStroke", f)
-            fs.Color = Color3.new(0, 0, 0)
-            fs.Thickness = 1
-            fs.Transparency = 0.5
-            o.bones[i] = f
-        end
-        local ring = Instance.new("Frame")
-        ring.AnchorPoint = Vector2.new(0.5, 0.5)
-        ring.BackgroundTransparency = 1
-        ring.BorderSizePixel = 0
-        ring.Active = false
-        ring.Visible = false
-        ring.ZIndex = 2
-        ring.Parent = gui
-        Instance.new("UICorner", ring).CornerRadius = UDim.new(1, 0)
-        local ringStroke = Instance.new("UIStroke", ring)
-        ringStroke.Color = WHITE
-        ringStroke.Thickness = 1.5
-        o.ring, o.ringStroke = ring, ringStroke
-        local av = Instance.new("ImageLabel")
-        av.AnchorPoint = Vector2.new(0.5, 0.5)
-        av.Size = UDim2.fromOffset(CFG.AvatarSize, CFG.AvatarSize)
-        av.BackgroundColor3 = Color3.fromRGB(30, 30, 34)
-        av.BackgroundTransparency = 0.2
-        av.BorderSizePixel = 0
-        av.ScaleType = Enum.ScaleType.Crop
-        av.Image = ("rbxthumb://type=AvatarHeadShot&id=%d&w=150&h=150"):format(p.UserId)
-        av.Visible = false
-        av.Active = false
-        av.Parent = gui
-        Instance.new("UICorner", av).CornerRadius = UDim.new(1, 0)
-        local avStroke = Instance.new("UIStroke", av)
-        avStroke.Color, avStroke.Thickness = WHITE, 2
-        o.av, o.avStroke = av, avStroke
-        o.hpBack.BackgroundTransparency = 0.5
-        o.hpBack.ZIndex = 2
-        o.hpFill.ZIndex = 3
-        o.name.TextStrokeTransparency = 0
-        o.hpText.TextStrokeTransparency = 0
-        o.hpText.Size = UDim2.fromOffset(90, 10)
-        o.hpText.TextColor3 = Color3.fromRGB(225, 255, 230)
-        for i = 1, CFG.MaxItems do o.items[i] = itemCard() end
-        return o
-    end
-    local function partOf(char, n)
-        local x = char:FindFirstChild(n)
-        return (x and x:IsA("BasePart")) and x or nil
-    end
-    local function joint(p, name)
-        if not p then return nil end
-        local a = p:FindFirstChild(name)
-        return (a and a:IsA("Attachment")) and a.WorldPosition or p.Position
-    end
-    local function boneList(char)
-        local B = {}
-        local function add(a, b)
-            if a and b then B[#B + 1] = a B[#B + 1] = b end
-        end
-        local head = partOf(char, "Head")
-        local headBase = head and (head.Position - head.CFrame.UpVector * (head.Size.Y * 0.5))
-        local ut = partOf(char, "UpperTorso")
-        if ut then
-            local lt = partOf(char, "LowerTorso")
-            local neck, waist = joint(ut, "NeckRigAttachment"), joint(ut, "WaistRigAttachment")
-            add(headBase, neck)
-            add(neck, waist)
-            for _, s in ipairs({ "Left", "Right" }) do
-                local sh = joint(ut, s .. "ShoulderRigAttachment")
-                local el = joint(partOf(char, s .. "UpperArm"), s .. "ElbowRigAttachment")
-                local wr = joint(partOf(char, s .. "LowerArm"), s .. "WristRigAttachment")
-                local hand = partOf(char, s .. "Hand")
-                add(neck, sh) add(sh, el) add(el, wr) add(wr, hand and hand.Position)
-                local hip = joint(lt, s .. "HipRigAttachment")
-                local kn = joint(partOf(char, s .. "UpperLeg"), s .. "KneeRigAttachment")
-                local an = joint(partOf(char, s .. "LowerLeg"), s .. "AnkleRigAttachment")
-                local foot = partOf(char, s .. "Foot")
-                add(waist, hip) add(hip, kn) add(kn, an) add(an, foot and foot.Position)
-            end
-        else
-            local torso = partOf(char, "Torso")
-            if torso then
-                local up, h = torso.CFrame.UpVector, torso.Size.Y / 2
-                local neck, pelvis = torso.Position + up * h, torso.Position - up * h
-                add(headBase, neck)
-                add(neck, pelvis)
-                for _, s in ipairs({ "Left", "Right" }) do
-                    local arm, leg = partOf(char, s .. " Arm"), partOf(char, s .. " Leg")
-                    if arm then
-                        local u, ah = arm.CFrame.UpVector, arm.Size.Y / 2
-                        add(neck, arm.Position + u * ah) add(arm.Position + u * ah, arm.Position - u * ah)
-                    end
-                    if leg then
-                        local u, lh = leg.CFrame.UpVector, leg.Size.Y / 2
-                        add(pelvis, leg.Position + u * lh) add(leg.Position + u * lh, leg.Position - u * lh)
-                    end
-                end
-            end
-        end
-        return B
-    end
-    local function hideBones(o)
-        if o.bonesOn then
-            o.bonesOn = false
-            for _, f in ipairs(o.bones) do f.Visible = false end
-            o.ring.Visible = false
-        end
-    end
-    local function drawSkeleton(o, char, cam, color, dist)
-        local pts = boneList(char)
-        if o.boneColor ~= color then
-            o.boneColor = color
-            for _, f in ipairs(o.bones) do f.BackgroundColor3 = color end
-            o.ringStroke.Color = color
-        end
-        o.bonesOn = true
-        local thick = CFG.SkelThick * math.clamp(45 / math.max(dist, 1), 1, 2)
-        for i = 1, #o.bones do
-            local f = o.bones[i]
-            local a, b = pts[i * 2 - 1], pts[i * 2]
-            local drawn = false
-            if a and b then
-                local pa, pb = cam:WorldToViewportPoint(a), cam:WorldToViewportPoint(b)
-                if pa.Z > 0 and pb.Z > 0 then
-                    local dx, dy = pb.X - pa.X, pb.Y - pa.Y
-                    f.Size = UDim2.fromOffset(math.sqrt(dx * dx + dy * dy) + thick, thick)
-                    f.Position = UDim2.fromOffset((pa.X + pb.X) / 2, (pa.Y + pb.Y) / 2)
-                    f.Rotation = math.deg(math.atan2(dy, dx))
-                    drawn = true
-                end
-            end
-            f.Visible = drawn
-        end
-        local head = char:FindFirstChild("Head")
-        local ringOn = false
-        if head and head:IsA("BasePart") then
-            local hc = cam:WorldToViewportPoint(head.Position)
-            if hc.Z > 0 then
-                local topP = cam:WorldToViewportPoint(head.Position + head.CFrame.UpVector * (head.Size.Y * 0.5))
-                local d = math.clamp(math.abs(topP.Y - hc.Y) * 2, 4, 120)
-                o.ring.Size = UDim2.fromOffset(d, d)
-                o.ring.Position = UDim2.fromOffset(hc.X, hc.Y)
-                o.ringStroke.Thickness = math.clamp(thick, 1, 3)
-                ringOn = true
-            end
-        end
-        o.ring.Visible = ringOn
-    end
-    local function hide(o)
-        o.name.Visible, o.dist.Visible, o.hpText.Visible = false, false, false
-        o.hpBack.Visible, o.hpFill.Visible = false, false
-        hideBones(o)
-        o.av.Visible = false
-        o.shown = nil
-        for _, it in ipairs(o.items) do it.card.Visible = false end
-    end
-    local function destroyObj(p)
-        local o = objs[p]
-        if not o then return end
-        for _, k in ipairs({ "name", "dist", "hpText", "hpBack", "hpFill", "av", "ring" }) do pcall(function() o[k]:Destroy() end) end
-        for _, f in ipairs(o.bones) do pcall(function() f:Destroy() end) end
-        for _, it in ipairs(o.items) do
-            pcall(function() it.card:Destroy() end)
-        end
-        objs[p] = nil
-    end
-
-    local function update(dt)
-        if GEN ~= env.EspGen then return end
-        local cam = workspace.CurrentCamera
-        if not cam then return end
-        local lockedChar = env.AimLockedChar
-        local excluded = env.AimExcluded
-        for _, p in ipairs(Players:GetPlayers()) do
-            if p ~= LP then
-                local o = objs[p]
-                if not o then
-                    if not CFG.On then continue end
-                    o = newObj(p)
-                    objs[p] = o
-                end
-                local char = p.Character
-                local hum = char and char:FindFirstChildOfClass("Humanoid")
-                local head = char and char:FindFirstChild("Head")
-                local root = char and char:FindFirstChild("HumanoidRootPart")
-                if CFG.On and hum and head and root and hum.Health > 0 then
-                    local dist = (root.Position - cam.CFrame.Position).Magnitude
-                    local rsp, on = cam:WorldToViewportPoint(root.Position)
-                    if on and dist <= CFG.MaxDist then
-                        local top = cam:WorldToViewportPoint(head.Position + Vector3.new(0, 1.2, 0))
-                        local bot = cam:WorldToViewportPoint(root.Position - Vector3.new(0, 3.2, 0))
-                        local cx = rsp.X
-                        local isLocked = (lockedChar == char)
-                        local isExcluded = excluded ~= nil and excluded[p.Name] == true
-                        local y = top.Y - 3
-                        o.dist.Visible = CFG.Distance
-                        if CFG.Distance then
-                            o.dist.Text = math.floor(dist) .. " studs"
-                            o.dist.Position = UDim2.fromOffset(cx, y - 3)
-                            y = y - 7
-                        end
-                        local show = CFG.Health
-                        o.hpBack.Visible, o.hpFill.Visible, o.hpText.Visible = show, show, show
-                        if show then
-                            local maxH = hum.MaxHealth
-                            local target
-                            if maxH ~= maxH or maxH == math.huge or maxH <= 0 then
-                                target = o.shown or 1
-                            else
-                                target = math.clamp(hum.Health / maxH, 0, 1)
-                            end
-                            if o.shown == nil then o.shown = target end
-                            local step = math.min(dt or 0.016, 0.1)
-                            local speed = target < o.shown and CFG.HpDrain or CFG.HpRise
-                            o.shown = o.shown + (target - o.shown) * (1 - math.exp(-speed * step))
-                            if math.abs(target - o.shown) < 0.002 then o.shown = target end
-                            local ratio = o.shown
-                            local pct = math.floor(ratio * 100 + 0.5)
-                            o.hpText.Text = (pct >= 100 and "FULL " or "") .. "(" .. pct .. "/100)"
-                            o.hpText.Position = UDim2.fromOffset(cx, y - 3)
-                            y = y - 6
-                            local x0 = cx - CFG.BarW / 2
-                            o.hpBack.Position = UDim2.fromOffset(x0, y - CFG.BarH)
-                            o.hpBack.Size = UDim2.fromOffset(CFG.BarW, CFG.BarH)
-                            o.hpFill.Position = UDim2.fromOffset(x0, y - CFG.BarH)
-                            o.hpFill.Size = UDim2.fromOffset(CFG.BarW * ratio, CFG.BarH)
-                            o.hpFill.BackgroundColor3 = Color3.fromHSV(ratio * 0.33, 0.5, 1)
-                            y = y - CFG.BarH - 2
-                        end
-                        o.name.Visible = CFG.Name
-                        if CFG.Name then
-                            o.name.Text = p.DisplayName
-                            o.name.TextColor3 = isLocked and NAME_RED or (isExcluded and EXCL_GREEN or WHITE)
-                            o.name.Position = UDim2.fromOffset(cx, y - 4)
-                        end
-                        if CFG.Profile then
-                            local ay = (CFG.Name and (y - 10) or (y - 1)) - CFG.AvatarSize / 2
-                            o.av.Position = UDim2.fromOffset(cx, ay)
-                            o.avStroke.Color = isLocked and AVATAR_RED or WHITE
-                            o.av.Visible = true
-                        else
-                            o.av.Visible = false
-                        end
-                        if CFG.Skeleton and dist <= CFG.SkelDist then
-                            drawSkeleton(o, char, cam, isLocked and SKEL_RED or (isExcluded and EXCL_GREEN or WHITE), dist)
-                        else
-                            hideBones(o)
-                        end
-                        if CFG.Items then
-                            local ok, items = pcall(getItems, char, p)
-                            if not ok then items = {} end
-                            local n = #items
-                            local itemsY = bot.Y + CFG.CardH / 2 + 2
-                            local totalW = n * CFG.CardW + (n - 1) * CFG.CardGap
-                            for i = 1, CFG.MaxItems do
-                                local it, data = o.items[i], items[i]
-                                if data then
-                                    if it.lastImg ~= data.img then
-                                        it.img.Image = data.img
-                                        it.lastImg = data.img
-                                    end
-                                    it.stroke.Color = data.color
-                                    local x = cx - totalW / 2 + CFG.CardW / 2 + (i - 1) * (CFG.CardW + CFG.CardGap)
-                                    it.card.Position = UDim2.fromOffset(x, itemsY)
-                                    it.card.Visible = true
-                                else
-                                    it.card.Visible = false
-                                end
-                            end
-                        else
-                            for _, it in ipairs(o.items) do it.card.Visible = false end
-                        end
-                    else
-                        hide(o)
-                    end
-                else
-                    hide(o)
-                end
-            end
-        end
-    end
-    env.EspConn = RunService.RenderStepped:Connect(function(dt)
-        local ok, err = pcall(update, dt)
-        if not ok and not env.EspWarned then
-            env.EspWarned = true
-            warn("[ESP] error: " .. tostring(err))
-        end
-    end)
-    env.EspRemoving = Players.PlayerRemoving:Connect(destroyObj)
-    env.EspStop = function()
-        CFG.On = false
-        pcall(function() env.EspConn:Disconnect() end)
-        pcall(function() env.EspRemoving:Disconnect() end)
-        pcall(function() gui:Destroy() end)
-        env.EspStop = nil
-    end
-    _G.EspConfig = CFG
-    if EspTab then
-        EspTab:Section({ Title = "ESP :" })
-        EspTab:Toggle({
-            Title = "open Esp",
-            Desc = "เปิด/ปิด ESP ทั้งหมด มองเห็นผู้เล่นคนอื่นผ่านกำแพงพร้อมข้อมูลที่เลือกไว้ด้านล่าง",
-            Flag = "EspOn",
-            Value = CFG.On,
-            Callback = function(s) CFG.On = s end,
-        })
-EspTab:Divider()
-EspTab:Space()
-        EspTab:Toggle({
-            Title = "ESP Name",
-            Desc = "แสดงชื่อที่แสดงของผู้เล่นไว้เหนือหัว (แดงเมื่อถูกล็อก เขียวเมื่ออยู่ในรายชื่อที่ไม่ล็อก)",
-            Flag = "EspName",
-            Value = CFG.Name,
-            Callback = function(s) CFG.Name = s end,
-        })
-        EspTab:Toggle({
-            Title = "ESP Health",
-            Desc = "หลอดเลือดเส้นเดียวโทนอ่อน ใต้ชื่อ (ไม่มีเส้นดำแบ่งช่อง) พร้อมตัวเลขเปอร์เซ็นต์ใต้หลอด ไหลลงนุ่มๆ ไม่กระชาก",
-            Flag = "EspHealth",
-            Value = CFG.Health,
-            Callback = function(s) CFG.Health = s end,
-        })
-        EspTab:Toggle({
-            Title = "ESP Distance",
-            Desc = "แสดงระยะห่างจากเราเป็น studs ไว้ใต้ตัวเลขเลือด เหนือหัว",
-            Flag = "EspDistance",
-            Value = CFG.Distance,
-            Callback = function(s) CFG.Distance = s end,
-        })
-        EspTab:Toggle({
-            Title = "ESP Skeleton",
-            Desc = "โครงกระดูกเป็นเส้นต่อกันทุกส่วนของตัว มองทะลุกำแพง สีขาว (แดงเมื่อถูกล็อกเป้า เขียวเมื่ออยู่ในรายชื่อที่ไม่ล็อก)",
-            Flag = "EspSkeleton",
-            Value = CFG.Skeleton,
-            Callback = function(s) CFG.Skeleton = s end,
-        })
-        EspTab:Toggle({
-            Title = "ESP Profile",
-            Desc = "รูปโปรไฟล์ผู้เล่นเหนือชื่อ ขอบขาว (แดงเมื่อถูกล็อกเป้า)",
-            Flag = "EspProfile",
-            Value = CFG.Profile,
-            Callback = function(s) CFG.Profile = s end,
-        })
-        EspTab:Toggle({
-            Title = "ESP Items",
-            Desc = "แสดงไอเทมหรืออาวุธที่ผู้เล่นมี (สูงสุด 3 ชิ้น) เป็นวงกลมไว้ใต้ตีน ขอบสีตามความหายาก",
-            Flag = "EspItems",
-            Value = CFG.Items,
-            Callback = function(s) CFG.Items = s end,
-        })
-EspTab:Divider()
-EspTab:Space()
-        EspTab:Slider({
-            Title = "Esp Max Dist (studs)",
-            Desc = "ผู้เล่นที่อยู่ไกลกว่าค่านี้จะไม่ถูกวาด ตั้งน้อยลงเพื่อให้เกมลื่นขึ้น",
-            Flag = "EspMaxDist",
-            Value = { Min = 100, Max = 5000, Default = CFG.MaxDist },
-            Callback = function(v) CFG.MaxDist = v end,
-        })
-    else
-        print("[ESP] เปิดแล้ว (ปิดด้วย getgenv().EspStop())")
-    end
-end
-
-do
-    local Players = game:GetService("Players")
-    local CoreGui = game:GetService("CoreGui")
-    local RS = game:GetService("ReplicatedStorage")
     local SP = game:GetService("StarterPack")
+    local ContentProvider = game:GetService("ContentProvider")
     local TextService = game:GetService("TextService")
     local LP = Players.LocalPlayer
+    local UITab = EspTab        -- แท็บ VISUAL ของ WindUI (ถ้าไม่มีจะเปิดทุกอย่างให้เลย)
+    local ItemTab = CheaterTab  -- แท็บที่ใช้วางสวิตช์ Item ESP (Dropped)
 
     local env = (typeof(getgenv) == "function" and getgenv()) or _G
+
+    ---------------------------------------------------------------- เก็บกวาดของเก่า (กันรันซ้ำซ้อนกันหลายชุด)
+    if env.EspStop then pcall(env.EspStop) end
     if env.ItemEspStop then pcall(env.ItemEspStop) end
+    if env.EspConn then pcall(function() env.EspConn:Disconnect() end) end
+    if env.EspRemoving then pcall(function() env.EspRemoving:Disconnect() end) end
+    if env.EspGui then pcall(function() env.EspGui:Destroy() end) end
+    pcall(function() RunService:UnbindFromRenderStep("EspUpdate") end)
+    env.EspGen = (env.EspGen or 0) + 1
+    local GEN = env.EspGen
 
-    local CFG = {
-        Enabled = true,          -- ถ้ามี CheaterTab จะเริ่มปิดแล้วใช้สวิตช์แทน
-        MaxDistance = 600,
-        DefaultColor = Color3.fromRGB(200, 200, 200), -- สีขอบเมื่อไม่รู้สีของไอเทมนั้น
-        SkipCash = true,         -- ข้ามของที่มี attribute CashValue (เงิน)
-        IconSize = 26,
-        IconCorner = 6,          -- ความโค้งมุมของรูปสี่เหลี่ยม (พิกเซล)
-        RingSize = 36,           -- ขนาดวงแหวนที่ครอบของ (พิกเซล)
-        RingSoftness = 0.55,     -- 0 = สีไอเทมเต็ม, 1 = ขาว (ยิ่งมากยิ่งอ่อน)
-    }
+    local function container()
+        if typeof(gethui) == "function" then
+            local ok, h = pcall(gethui)
+            if ok and h then return h end
+        end
+        local ok = pcall(function() return CoreGui.Name end)
+        if ok then return CoreGui end
+        return LP:WaitForChild("PlayerGui")
+    end
+    local host = container()
+    for _, r in ipairs({ host, CoreGui }) do
+        for _, n in ipairs({ "EspGui", "ItemEsp", "EspHighlights" }) do
+            pcall(function()
+                local old = r:FindFirstChild(n)
+                if old then old:Destroy() end
+            end)
+        end
+    end
 
+    local conns = {}
+    local function listen(signal, fn)
+        local c = signal:Connect(fn)
+        conns[#conns + 1] = c
+        return c
+    end
+
+    local function new(class, parent, props)
+        local inst = Instance.new(class)
+        if props then
+            for k, v in pairs(props) do inst[k] = v end
+        end
+        inst.Parent = parent
+        return inst
+    end
+    local function R(x) return math.floor(x + 0.5) end
+
+    ---------------------------------------------------------------- ข้อมูลสี / รูป / ความหายาก (ของเดิมของคุณ ไม่ได้แตะ)
     -- ความหายากจริงของเกมหาไม่เจอ จึงแบ่งสีตามหมวด (แก้ได้) และสีตามชื่อระดับในชื่อไอเทม
     local C = Color3.fromRGB
     local GROUPS = {
@@ -2662,26 +2113,32 @@ do
         return r and RARITY_COLORS[r] or nil
     end
 
-    local active = true
-    local conns = {}
-    local guis = {}
-    local cache = {}
 
-    local function container()
-        if typeof(gethui) == "function" then
-            local ok, h = pcall(gethui)
-            if ok and h then return h end
-        end
-        local ok = pcall(function() return CoreGui.Name end)
-        if ok then return CoreGui end
-        return LP:WaitForChild("PlayerGui")
+    local DEFAULT_COLOR = Color3.fromRGB(200, 200, 200) -- สีเมื่อไม่รู้สีของไอเทมนั้น
+
+    -- ลำดับสี: ITEMS -> RARITY_LIST ของคุณ -> ความหายากจาก attribute ของเกม -> ชื่อระดับ -> หมวด -> ค่าเริ่มต้น
+    local function colorFor(name, attrRarity, altName)
+        local conf = ITEMS[name]
+        local c = (conf and conf.color) or rarityColor(name)
+        if not c and altName and altName ~= name then c = rarityColor(altName) end
+        if not c and attrRarity then c = RARITY_COLORS[attrRarity] end
+        return c or tierColor(name) or colorOf[name] or DEFAULT_COLOR
     end
 
-    local root = Instance.new("Folder")
-    root.Name = "ItemEsp"
-    root.Parent = container()
 
-    ---------------------------------------------------------------- หาสี/รูปของไอเทม
+    ---------------------------------------------------------------- ไอเทมที่ตกพื้น (BillboardGui ให้เอนจินวางตำแหน่งเอง ไม่กระตุก)
+    local ITEM = {
+        SkipCash = true,     -- ข้ามของที่มี attribute CashValue (เงิน)
+        IconSize = 26,
+        IconCorner = 6,      -- ความโค้งมุมรูปสี่เหลี่ยม
+        RingSize = 36,       -- ขนาดวงแหวนที่ครอบของ
+        RingSoftness = 0.55, -- 0 = สีไอเทมเต็ม, 1 = ขาว
+        Enabled = true,      -- ถ้ามีแท็บ UI จะเริ่มปิดแล้วใช้สวิตช์แทน
+    }
+    local itemRoot = new("Folder", host, { Name = "ItemEsp" })
+    local itemGuis, itemConns, itemInfoCache = {}, {}, {}
+    local seenMap
+
     local function findTool(name)
         local places = { LP:FindFirstChild("Backpack"), SP, RS }
         for i = 1, 3 do
@@ -2694,208 +2151,777 @@ do
         return nil
     end
 
-    local seenMap
-    local function info(name)
+    local function itemInfo(name)
         if env.ItemRarityMap ~= seenMap then
             seenMap = env.ItemRarityMap
-            table.clear(cache)
+            table.clear(itemInfoCache)
         end
-        local c = cache[name]
+        local c = itemInfoCache[name]
         if c then return c end
         local conf = ITEMS[name]
-        c = {
-            color = (conf and conf.color) or rarityColor(name) or tierColor(name) or colorOf[name],
-            icon = (conf and conf.icon) or ICONS[name],
-        }
+        c = { color = colorFor(name), icon = (conf and conf.icon) or ICONS[name] }
         if not c.icon then
             local tool = findTool(name)
             if tool and tool.TextureId ~= "" then c.icon = tool.TextureId end
         end
-        c.color = c.color or CFG.DefaultColor
-        cache[name] = c
+        itemInfoCache[name] = c
         return c
     end
 
-    ---------------------------------------------------------------- สร้างป้าย
-    local function round(inst)
-        local c = Instance.new("UICorner")
-        c.CornerRadius = UDim.new(1, 0)
-        c.Parent = inst
-    end
-
-    local function destroyGui(item)
-        local g = guis[item]
+    local function destroyItemGui(item)
+        local g = itemGuis[item]
         if g then
-            guis[item] = nil
+            itemGuis[item] = nil
             g:Destroy()
         end
+        local c = itemConns[item]
+        if c then
+            itemConns[item] = nil
+            c:Disconnect()
+        end
     end
-
     -- คืน true = สร้างแล้ว, "skip" = ไม่ต้องสร้าง, false = ข้อมูลยังไม่พร้อม
-    local function build(item)
-        if guis[item] then return true end
+    local function buildItem(item)
+        if itemGuis[item] then return true end
         if not item.Parent then return "skip" end
-        if CFG.SkipCash and item:GetAttribute("CashValue") ~= nil then return "skip" end
+        if ITEM.SkipCash and item:GetAttribute("CashValue") ~= nil then return "skip" end
         local name = item:GetAttribute("ItemName")
         if type(name) ~= "string" or name == "" then return false end
         local adornee = item:FindFirstChild("Handle") or item:FindFirstChildWhichIsA("BasePart", true)
+            or (item:IsA("BasePart") and item) or nil
         if not adornee then return false end
 
-        local data = info(name)
+        local data = itemInfo(name)
         local okT, ts = pcall(function()
             return TextService:GetTextSize(name, 14, Enum.Font.GothamBold, Vector2.new(1000, 100))
         end)
         local textW = okT and ts.X or (#name * 8)
         local pillW = math.clamp(math.floor(textW) + 56, 100, 280)
 
-        local gui = Instance.new("BillboardGui")
-        gui.Name = "Esp"
-        gui.Adornee = adornee
-        gui.AlwaysOnTop = true
-        gui.LightInfluence = 0
-        gui.MaxDistance = CFG.MaxDistance
-        gui.ResetOnSpawn = false
-        gui.Size = UDim2.fromOffset(pillW + 8, math.max(120, CFG.RingSize + 84))
-        gui.Enabled = CFG.Enabled
+        local gui = new("BillboardGui", nil, {
+            Name = "Esp", Adornee = adornee, AlwaysOnTop = true, LightInfluence = 0, ResetOnSpawn = false,
+            Enabled = ITEM.Enabled,
+            Size = UDim2.fromOffset(pillW + 8, math.max(120, ITEM.RingSize + 84)),
+        })
 
         -- วงแหวนบางๆ ครอบตำแหน่งไอเทม (ไม่มีพื้นข้างใน) สีอ่อนตามสีไอเทม
-        local ring = Instance.new("Frame")
-        ring.AnchorPoint = Vector2.new(0.5, 0.5)
-        ring.Position = UDim2.fromScale(0.5, 0.5)
-        ring.Size = UDim2.fromOffset(CFG.RingSize, CFG.RingSize)
-        ring.BackgroundTransparency = 1
-        ring.BorderSizePixel = 0
-        ring.Parent = gui
-        round(ring)
-        local rs = Instance.new("UIStroke")
-        rs.Color = data.color:Lerp(Color3.new(1, 1, 1), CFG.RingSoftness)
-        rs.Thickness = 1.5
-        rs.Transparency = 0.2
-        rs.Parent = ring
+        local ring = new("Frame", gui, {
+            AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+            Size = UDim2.fromOffset(ITEM.RingSize, ITEM.RingSize),
+            BackgroundTransparency = 1, BorderSizePixel = 0,
+        })
+        new("UICorner", ring, { CornerRadius = UDim.new(1, 0) })
+        new("UIStroke", ring, {
+            Color = data.color:Lerp(Color3.new(1, 1, 1), ITEM.RingSoftness), Thickness = 1.5, Transparency = 0.2,
+        })
 
-        -- กรอบด้านบน พื้นดำทึบ ปลายสองข้างโค้ง ขอบบางไล่สี: สีไอเทม -> ขาว
-        local pill = Instance.new("Frame")
-        pill.AnchorPoint = Vector2.new(0.5, 1)
-        pill.Position = UDim2.new(0.5, 0, 0.5, -(CFG.RingSize / 2 + 6))
-        pill.Size = UDim2.fromOffset(pillW, 34)
-        pill.BackgroundColor3 = Color3.new(0, 0, 0)
-        pill.BackgroundTransparency = 0
-        pill.BorderSizePixel = 0
-        pill.Parent = gui
-        round(pill)
-        local ps = Instance.new("UIStroke")
-        ps.Color = Color3.new(1, 1, 1) -- สีที่ UIGradient จะคูณทับ ต้องเป็นขาว
-        ps.Thickness = 1
-        ps.Parent = pill
-        local pg = Instance.new("UIGradient")
-        pg.Color = ColorSequence.new(data.color, Color3.new(1, 1, 1))
-        pg.Rotation = 0
-        pg.Parent = ps
+        -- กรอบด้านบน พื้นดำทึบ ปลายโค้ง ขอบบางไล่สี: สีไอเทม -> ขาว
+        local pill = new("Frame", gui, {
+            AnchorPoint = Vector2.new(0.5, 1),
+            Position = UDim2.new(0.5, 0, 0.5, -(ITEM.RingSize / 2 + 6)),
+            Size = UDim2.fromOffset(pillW, 34),
+            BackgroundColor3 = Color3.new(0, 0, 0), BackgroundTransparency = 0, BorderSizePixel = 0,
+        })
+        new("UICorner", pill, { CornerRadius = UDim.new(1, 0) })
+        local ps = new("UIStroke", pill, { Color = Color3.new(1, 1, 1), Thickness = 1 }) -- ต้องขาว ให้ UIGradient คูณทับ
+        new("UIGradient", ps, { Color = ColorSequence.new(data.color, Color3.new(1, 1, 1)), Rotation = 0 })
 
-        -- ซ้าย: รูปไอเทมสี่เหลี่ยมมุมมน ขอบสีไอเทม (สีเดียว ไม่ไล่สี)
-        local icon = Instance.new("ImageLabel")
-        icon.AnchorPoint = Vector2.new(0, 0.5)
-        icon.Position = UDim2.new(0, 4, 0.5, 0)
-        icon.Size = UDim2.fromOffset(CFG.IconSize, CFG.IconSize)
-        if data.icon then
-            icon.BackgroundColor3 = Color3.fromRGB(28, 28, 32)
-            icon.BackgroundTransparency = 0
-        else
-            icon.BackgroundColor3 = data.color
-            icon.BackgroundTransparency = 0.25
-        end
-        icon.BorderSizePixel = 0
-        icon.Image = data.icon or ""
-        icon.ScaleType = Enum.ScaleType.Fit
-        icon.Parent = pill
-        local ic = Instance.new("UICorner")
-        ic.CornerRadius = UDim.new(0, CFG.IconCorner)
-        ic.Parent = icon
-        local is = Instance.new("UIStroke")
-        is.Color = data.color
-        is.Thickness = 1.5
-        is.Parent = icon
+        -- ซ้าย: รูปไอเทมสี่เหลี่ยมมุมมน ขอบสีไอเทมสีเดียว
+        local icon = new("ImageLabel", pill, {
+            AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 4, 0.5, 0),
+            Size = UDim2.fromOffset(ITEM.IconSize, ITEM.IconSize),
+            BackgroundColor3 = data.icon and Color3.fromRGB(28, 28, 32) or data.color,
+            BackgroundTransparency = data.icon and 0 or 0.25,
+            BorderSizePixel = 0, Image = data.icon or "", ScaleType = Enum.ScaleType.Fit,
+        })
+        new("UICorner", icon, { CornerRadius = UDim.new(0, ITEM.IconCorner) })
+        new("UIStroke", icon, { Color = data.color, Thickness = 1.5 })
         if not data.icon then
-            local letter = Instance.new("TextLabel")
-            letter.BackgroundTransparency = 1
-            letter.Size = UDim2.fromScale(1, 1)
-            letter.Text = string.upper(string.sub(name, 1, 1))
-            letter.TextColor3 = Color3.new(1, 1, 1)
-            letter.Font = Enum.Font.GothamBold
-            letter.TextSize = 14
-            letter.Parent = icon
+            new("TextLabel", icon, {
+                BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1),
+                Text = string.upper(string.sub(name, 1, 1)), TextColor3 = Color3.new(1, 1, 1),
+                Font = Enum.Font.GothamBold, TextSize = 14,
+            })
         end
 
         -- ขวา: ชื่อไอเทม
-        local label = Instance.new("TextLabel")
-        label.BackgroundTransparency = 1
-        label.Position = UDim2.new(0, 36, 0, 0)
-        label.Size = UDim2.new(1, -44, 1, 0)
-        label.Text = name
-        label.TextColor3 = Color3.new(1, 1, 1)
-        label.Font = Enum.Font.GothamBold
-        label.TextSize = 14
-        label.TextXAlignment = Enum.TextXAlignment.Left
-        label.TextTruncate = Enum.TextTruncate.AtEnd
-        label.Parent = pill
+        new("TextLabel", pill, {
+            BackgroundTransparency = 1, Position = UDim2.new(0, 36, 0, 0), Size = UDim2.new(1, -44, 1, 0),
+            Text = name, TextColor3 = Color3.new(1, 1, 1), Font = Enum.Font.GothamBold, TextSize = 14,
+            TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
+        })
 
-        gui.Parent = root
-        guis[item] = gui
+        gui.Parent = itemRoot
+        itemGuis[item] = gui
         return true
     end
 
-    ---------------------------------------------------------------- ติดตามของที่ตกพื้น
-    local function track(item)
-        conns[#conns + 1] = item.AncestryChanged:Connect(function(_, parent)
-            if not parent then destroyGui(item) end
+    local function trackItem(item)
+        if itemConns[item] then return end
+        itemConns[item] = item.AncestryChanged:Connect(function(_, parent)
+            if not parent then destroyItemGui(item) end
         end)
         task.spawn(function()
             for _ = 1, 20 do
-                if not active or not item.Parent then return end
-                local r = build(item)
-                if r then return end
+                if GEN ~= env.EspGen or not item.Parent then return end
+                if buildItem(item) then return end
                 task.wait(0.25)
             end
         end)
     end
 
-    local function hook(folder)
-        for _, it in ipairs(folder:GetChildren()) do track(it) end
-        conns[#conns + 1] = folder.ChildAdded:Connect(track)
-        conns[#conns + 1] = folder.ChildRemoved:Connect(destroyGui)
+    local function setItemEnabled(v)
+        ITEM.Enabled = v and true or false
+        for _, g in pairs(itemGuis) do g.Enabled = ITEM.Enabled end
+    end
+    if EspTab then
+        ITEM.Enabled = false
+        EspTab:Toggle({
+            Title = "Item ESP (Dropped)",
+            Flag = "DroppedItemEsp",
+            Value = false,
+            Callback = setItemEnabled,
+        })
     end
 
     task.spawn(function()
         local folder = workspace:WaitForChild("DroppedItems", 30)
-        if folder and active then hook(folder) end
+        if not folder or GEN ~= env.EspGen then return end
+        for _, it in ipairs(folder:GetChildren()) do trackItem(it) end
+        listen(folder.ChildAdded, trackItem)
+        listen(folder.ChildRemoved, destroyItemGui)
     end)
 
-    ---------------------------------------------------------------- เปิด/ปิด
-    local function setEnabled(v)
-        CFG.Enabled = v and true or false
-        for _, g in pairs(guis) do g.Enabled = CFG.Enabled end
+    ---------------------------------------------------------------- ผู้เล่น
+    local FEAT = (UITab == EspTab) -- มี UI = เริ่มปิด รอเปิดทีละอัน / ไม่มี UI = เปิดหมด
+    local CFG = {
+        Name = FEAT, Health = FEAT, Distance = FEAT, Skeleton = FEAT, Profile = FEAT, Items = FEAT,
+        NameSize = 7, DistSize = 6, HpTextSize = 6,
+        BarW = 42, BarH = 4, HpDrain = 4, HpRise = 8,
+        MaxItems = 3, CardW = 14, CardH = 14, CardGap = 3,
+        AvatarSize = 22, SkelThick = 1.5,
+        TopOffset = 2.8,      -- เหนือ HumanoidRootPart กี่ studs (ยึดตัวรากแทนหัว ป้ายจะไม่แกว่งตามท่าเดิน)
+        BottomOffset = 3.2,   -- ใต้ HumanoidRootPart กี่ studs (ตำแหน่งตีน)
+        ItemRefresh = 0.25,   -- เช็คไอเทมที่ถือ กี่วินาทีครั้ง (ไม่เช็คทุกเฟรม)
+        SkelRefresh = 2,      -- สร้างรายการข้อต่อกระดูกใหม่ กี่วินาทีครั้ง
+    }
+
+  local gui = new("ScreenGui", host, {
+        Name = "EspGui", ResetOnSpawn = false, IgnoreGuiInset = true, DisplayOrder = 900,
+    })
+    env.EspGui = gui
+
+    local WHITE = Color3.new(1, 1, 1)
+    local NAME_RED = Color3.fromRGB(255, 45, 45)
+    local EXCL_GREEN = Color3.fromRGB(80, 255, 120)
+    local SKEL_RED = Color3.fromRGB(255, 50, 50)
+    local AVATAR_RED = Color3.fromRGB(255, 50, 50)
+
+    -- รูปไอเทมที่ถืออยู่ (ข้อมูลจากไอเทมของเกม + ICONS ของคุณเป็นตัวสำรอง)
+    local WeaponDB, ImageOK, ImageReq = {}, {}, {}
+    local function preload(id)
+        if type(id) ~= "string" or id == "" or ImageReq[id] then return end
+        ImageReq[id] = true
+        task.spawn(function()
+            local okP = pcall(function()
+                ContentProvider:PreloadAsync({ id }, function(_, status)
+                    ImageOK[id] = (status == Enum.AssetFetchStatus.Success)
+                end)
+            end)
+            if not okP and ImageOK[id] == nil then ImageOK[id] = false end
+        end)
     end
 
-    if CheaterTab then
-        CFG.Enabled = false
-        CheaterTab:Toggle({
-            Title = "Item ESP (Dropped)",
-            Flag = "DroppedItemEsp",
-            Value = false,
-            Callback = setEnabled,
+    local function generateUniqueKey(tool)
+        local itemId = tool:GetAttribute("ItemId") or tool:GetAttribute("Id")
+            or tool:GetAttribute("WeaponId") or tool:GetAttribute("GunId")
+        if itemId and itemId ~= "" then return "ITEMID_" .. tostring(itemId) end
+        local partsData = {}
+        for _, part in ipairs(tool:GetDescendants()) do
+            if part:IsA("SpecialMesh") and part.MeshId and part.MeshId ~= "" then
+                table.insert(partsData, "MESH_" .. part.MeshId .. "|TEX_" .. (part.TextureId or "NOTEX"))
+            elseif part:IsA("MeshPart") and part.MeshId and part.MeshId ~= "" then
+                local okT, tex = pcall(function() return part.TextureID end)
+                table.insert(partsData, "MESH_" .. part.MeshId .. "|TEX_" .. ((okT and tex) or "NOTEX"))
+            elseif part:IsA("Decal") and part.Texture and part.Texture ~= "" then
+                table.insert(partsData, "DECAL_" .. part.Texture)
+            end
+        end
+        if #partsData > 0 then
+            table.sort(partsData)
+            return "MESHKEY_" .. table.concat(partsData, ";")
+        end
+        local displayName = tool:GetAttribute("DisplayName") or tool.Name
+        local rarity = tool:GetAttribute("RarityName") or tool:GetAttribute("Rarity") or "Common"
+        local imageId = tool:GetAttribute("ImageId") or "NOIMAGE"
+        return "NAME_" .. displayName .. "_" .. tool.Name .. "_" .. rarity .. "_" .. imageId
+    end
+
+    local keyCache = setmetatable({}, { __mode = "k" })
+    local function cachedKey(tool)
+        local k = keyCache[tool]
+        if k == nil then
+            k = generateUniqueKey(tool) or false
+            keyCache[tool] = k
+        end
+        return k or nil
+    end
+
+    local registered = {}
+    local function registerItems(folder)
+        if not folder or registered[folder] then return end
+        registered[folder] = true
+        for _, tool in ipairs(folder:GetDescendants()) do
+            if tool:IsA("Tool") then
+                local key = generateUniqueKey(tool)
+                if key then
+                    local imageId = tool:GetAttribute("ImageId") or ICONS[tool.Name] or "rbxassetid://7072725737"
+                    WeaponDB[key] = {
+                        Name = tool:GetAttribute("DisplayName") or tool.Name,
+                        Rarity = tool:GetAttribute("RarityName") or tool:GetAttribute("Rarity"), -- อาจเป็น nil
+                        ImageId = imageId,
+                        ToolName = tool.Name,
+                    }
+                    preload(imageId)
+                end
+            end
+        end
+    end
+
+    task.spawn(function()
+        pcall(function()
+            registerItems(RS:WaitForChild("Items", 5))
+            registerItems(RS:FindFirstChild("ConsumableItemsInfo"))
+            for _, obj in ipairs(RS:GetChildren()) do
+                if obj:IsA("Folder") and (obj.Name:find("Weapon") or obj.Name:find("Item") or obj.Name:find("Tool")) then
+                    registerItems(obj)
+                end
+            end
+            registerItems(SP)
+        end)
+    end)
+
+    local function getWeaponInfo(tool)
+        local key = cachedKey(tool)
+        local info = key and WeaponDB[key]
+        if info then return info end
+        local ic = ICONS[tool.Name] -- ไม่เจอในฐานข้อมูลเกม ใช้ ICONS ของคุณแทน
+        if ic then
+            preload(ic)
+            return { Name = tool.Name, ImageId = ic, ToolName = tool.Name }
+        end
+        return nil
+    end
+
+    -- เก็บไอเทมที่ผู้เล่นถือ/มีในกระเป๋า (สูงสุด MaxItems) ลง out คืนจำนวน
+    local function collectItems(char, player, out)
+        local n, seen = 0, {}
+        local function add(tool)
+            if n >= CFG.MaxItems or tool.Name == "Fists" then return end
+            local info = getWeaponInfo(tool)
+            if not info or not info.ImageId or info.ImageId == "" then return end
+            if ImageOK[info.ImageId] ~= true then return end
+            local dk = tostring(info.ImageId) .. "|" .. tostring(info.Name)
+            if seen[dk] then return end
+            seen[dk] = true
+            n = n + 1
+            out[n] = { img = info.ImageId, color = colorFor(tool.Name, info.Rarity, info.Name) }
+        end
+        for _, c in ipairs(char:GetChildren()) do
+            if n >= CFG.MaxItems then break end
+            if c:IsA("Tool") then add(c) end
+        end
+        if n < CFG.MaxItems then
+            local backpack = player:FindFirstChildOfClass("Backpack")
+            if backpack then
+                for _, c in ipairs(backpack:GetChildren()) do
+                    if n >= CFG.MaxItems then break end
+                    if c:IsA("Tool") then add(c) end
+                end
+            end
+        end
+        return n
+    end
+
+    ---------------------------------------------------------------- ออบเจกต์ UI ของผู้เล่นแต่ละคน
+    local function newLabel(size, w, h, stroke)
+        return new("TextLabel", gui, {
+            BackgroundTransparency = 1, Font = Enum.Font.Code, TextSize = size, TextColor3 = WHITE,
+            TextStrokeTransparency = stroke, AnchorPoint = Vector2.new(0.5, 0.5),
+            Size = UDim2.fromOffset(w, h), Visible = false,
         })
     end
 
-    env.ItemEspStop = function()
-        active = false
+    local function newCard()
+        local card = new("Frame", gui, {
+            AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(CFG.CardW, CFG.CardH),
+            BackgroundColor3 = WHITE, BackgroundTransparency = 0.05, BorderSizePixel = 0, Visible = false,
+        })
+        new("UICorner", card, { CornerRadius = UDim.new(1, 0) })
+        local stroke = new("UIStroke", card, { Color = DEFAULT_COLOR, Thickness = 2 })
+        local img = new("ImageLabel", card, {
+            BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+            Size = UDim2.new(1, -4, 1, -4), ScaleType = Enum.ScaleType.Fit, Image = "",
+        })
+        new("UICorner", img, { CornerRadius = UDim.new(1, 0) })
+        return { card = card, img = img, stroke = stroke, lastImg = nil }
+    end
+
+    local objs = {}
+
+    local function newObj(p)
+        local o = {
+            name = newLabel(CFG.NameSize, 160, 16, 0),
+            dist = newLabel(CFG.DistSize, 160, 16, 0.3),
+            hpText = newLabel(CFG.HpTextSize, 90, 10, 0),
+            hpBack = new("Frame", gui, {
+                BorderSizePixel = 0, BackgroundColor3 = Color3.fromRGB(235, 235, 240),
+                BackgroundTransparency = 0.5, ZIndex = 2, Visible = false,
+            }),
+            hpFill = new("Frame", gui, {
+                BorderSizePixel = 0, BackgroundColor3 = Color3.fromRGB(190, 255, 205), ZIndex = 3, Visible = false,
+            }),
+            items = {}, bones = {}, px = {}, py = {}, pz = {},
+            visible = false, itemT = 0, itemSig = "", itemN = 0, scale = 1,
+            jitter = math.random() * 0.1,
+        }
+        o.hpText.TextColor3 = Color3.fromRGB(225, 255, 230)
+        for i = 1, 18 do
+            local f = new("Frame", gui, {
+                AnchorPoint = Vector2.new(0.5, 0.5), BorderSizePixel = 0, BackgroundColor3 = WHITE,
+                ZIndex = 2, Visible = false,
+            })
+            new("UICorner", f, { CornerRadius = UDim.new(1, 0) })
+            new("UIStroke", f, { Color = Color3.new(0, 0, 0), Thickness = 1, Transparency = 0.5 })
+            o.bones[i] = f
+        end
+        o.ring = new("Frame", gui, {
+            AnchorPoint = Vector2.new(0.5, 0.5), BackgroundTransparency = 1, BorderSizePixel = 0,
+            ZIndex = 2, Visible = false,
+        })
+        new("UICorner", o.ring, { CornerRadius = UDim.new(1, 0) })
+        o.ringStroke = new("UIStroke", o.ring, { Color = WHITE, Thickness = 1.5 })
+        o.av = new("ImageLabel", gui, {
+            AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(CFG.AvatarSize, CFG.AvatarSize),
+            BackgroundColor3 = Color3.fromRGB(30, 30, 34), BackgroundTransparency = 0.2, BorderSizePixel = 0,
+            ScaleType = Enum.ScaleType.Crop, Visible = false,
+            Image = ("rbxthumb://type=AvatarHeadShot&id=%d&w=150&h=150"):format(p.UserId),
+        })
+        new("UICorner", o.av, { CornerRadius = UDim.new(1, 0) })
+        o.avStroke = new("UIStroke", o.av, { Color = WHITE, Thickness = 2 })
+        for i = 1, CFG.MaxItems do o.items[i] = newCard() end
+        return o
+    end
+
+    local function destroyObj(p)
+        local o = objs[p]
+        if not o then return end
+        objs[p] = nil
+        for _, k in ipairs({ "name", "dist", "hpText", "hpBack", "hpFill", "av", "ring" }) do
+            pcall(function() o[k]:Destroy() end)
+        end
+        for _, f in ipairs(o.bones) do pcall(function() f:Destroy() end) end
+        for _, it in ipairs(o.items) do pcall(function() it.card:Destroy() end) end
+    end
+
+    ---------------------------------------------------------------- โครงกระดูก (แคชข้อต่อไว้ ไม่สร้างตารางใหม่ทุกเฟรม)
+    local function partOf(char, n)
+        local x = char:FindFirstChild(n)
+        return (x and x:IsA("BasePart")) and x or nil
+    end
+    local function attOf(part, name)
+        if not part then return nil end
+        local a = part:FindFirstChild(name)
+        if a and a:IsA("Attachment") then
+            return function() return a.WorldPosition end
+        end
+        return function() return part.Position end
+    end
+    local function partPos(part)
+        if not part then return nil end
+        return function() return part.Position end
+    end
+
+    local function buildSkeleton(char)
+        local pts, segs = {}, {}
+        local function P(fn)
+            if not fn then return nil end
+            pts[#pts + 1] = fn
+            return #pts
+        end
+        local function S(a, b)
+            if a and b then
+                segs[#segs + 1] = a
+                segs[#segs + 1] = b
+            end
+        end
+        local head = partOf(char, "Head")
+        local iHead = head and P(function()
+            return head.Position - head.CFrame.UpVector * (head.Size.Y * 0.5)
+        end) or nil
+        local ut = partOf(char, "UpperTorso")
+        if ut then
+            local lt = partOf(char, "LowerTorso")
+            local iNeck = P(attOf(ut, "NeckRigAttachment"))
+            local iWaist = P(attOf(ut, "WaistRigAttachment"))
+            S(iHead, iNeck)
+            S(iNeck, iWaist)
+            for _, s in ipairs({ "Left", "Right" }) do
+                local iSh = P(attOf(ut, s .. "ShoulderRigAttachment"))
+                local iEl = P(attOf(partOf(char, s .. "UpperArm"), s .. "ElbowRigAttachment"))
+                local iWr = P(attOf(partOf(char, s .. "LowerArm"), s .. "WristRigAttachment"))
+                local iHand = P(partPos(partOf(char, s .. "Hand")))
+                S(iNeck, iSh) S(iSh, iEl) S(iEl, iWr) S(iWr, iHand)
+                local iHip = P(attOf(lt, s .. "HipRigAttachment"))
+                local iKn = P(attOf(partOf(char, s .. "UpperLeg"), s .. "KneeRigAttachment"))
+                local iAn = P(attOf(partOf(char, s .. "LowerLeg"), s .. "AnkleRigAttachment"))
+                local iFoot = P(partPos(partOf(char, s .. "Foot")))
+                S(iWaist, iHip) S(iHip, iKn) S(iKn, iAn) S(iAn, iFoot)
+            end
+        else
+            local torso = partOf(char, "Torso")
+            if torso then
+                local iNeck = P(function() return torso.Position + torso.CFrame.UpVector * (torso.Size.Y / 2) end)
+                local iPelvis = P(function() return torso.Position - torso.CFrame.UpVector * (torso.Size.Y / 2) end)
+                S(iHead, iNeck)
+                S(iNeck, iPelvis)
+                for _, s in ipairs({ "Left", "Right" }) do
+                    local arm, leg = partOf(char, s .. " Arm"), partOf(char, s .. " Leg")
+                    if arm then
+                        local a1 = P(function() return arm.Position + arm.CFrame.UpVector * (arm.Size.Y / 2) end)
+                        local a2 = P(function() return arm.Position - arm.CFrame.UpVector * (arm.Size.Y / 2) end)
+                        S(iNeck, a1) S(a1, a2)
+                    end
+                    if leg then
+                        local l1 = P(function() return leg.Position + leg.CFrame.UpVector * (leg.Size.Y / 2) end)
+                        local l2 = P(function() return leg.Position - leg.CFrame.UpVector * (leg.Size.Y / 2) end)
+                        S(iPelvis, l1) S(l1, l2)
+                    end
+                end
+            end
+        end
+        return { pts = pts, segs = segs, char = char, built = os.clock() }
+    end
+
+    local function hideBones(o)
+        if o.bonesOn then
+            o.bonesOn = false
+            for _, f in ipairs(o.bones) do f.Visible = false end
+            o.ring.Visible = false
+        end
+    end
+
+    local function drawSkeleton(o, char, head, cam, color, dist, now)
+        local sk = o.skel
+        if not sk or sk.char ~= char or now - sk.built > CFG.SkelRefresh then
+            sk = buildSkeleton(char)
+            o.skel = sk
+        end
+        if o.boneColor ~= color then
+            o.boneColor = color
+            for _, f in ipairs(o.bones) do f.BackgroundColor3 = color end
+            o.ringStroke.Color = color
+        end
+        o.bonesOn = true
+        local px, py, pz, pts = o.px, o.py, o.pz, sk.pts
+        for i = 1, #pts do
+            local v = cam:WorldToViewportPoint(pts[i]())
+            px[i], py[i], pz[i] = v.X, v.Y, v.Z
+        end
+        local thick = CFG.SkelThick * math.clamp(45 / math.max(dist, 1), 1, 2)
+        local segs, bones = sk.segs, o.bones
+        for i = 1, #bones do
+            local f = bones[i]
+            local a, b = segs[i * 2 - 1], segs[i * 2]
+            local drawn = false
+            if a and b and pz[a] > 0 and pz[b] > 0 then
+                local dx, dy = px[b] - px[a], py[b] - py[a]
+                f.Size = UDim2.fromOffset(math.sqrt(dx * dx + dy * dy) + thick, thick)
+                f.Position = UDim2.fromOffset((px[a] + px[b]) / 2, (py[a] + py[b]) / 2)
+                f.Rotation = math.deg(math.atan2(dy, dx))
+                drawn = true
+            end
+            f.Visible = drawn
+        end
+        local ringOn = false
+        local hc = cam:WorldToViewportPoint(head.Position)
+        if hc.Z > 0 then
+            local topP = cam:WorldToViewportPoint(head.Position + head.CFrame.UpVector * (head.Size.Y * 0.5))
+            local d = math.clamp(math.abs(topP.Y - hc.Y) * 2, 4, 120)
+            o.ring.Size = UDim2.fromOffset(d, d)
+            o.ring.Position = UDim2.fromOffset(hc.X, hc.Y)
+            o.ringStroke.Thickness = math.clamp(thick, 1, 3)
+            ringOn = true
+        end
+        o.ring.Visible = ringOn
+    end
+
+    ---------------------------------------------------------------- วาดผู้เล่น
+    local function hide(o)
+        if not o.visible then return end
+        o.visible = false
+        o.name.Visible, o.dist.Visible, o.hpText.Visible = false, false, false
+        o.hpBack.Visible, o.hpFill.Visible = false, false
+        o.av.Visible = false
+        hideBones(o)
+        o.shown = nil
+        for _, it in ipairs(o.items) do it.card.Visible = false end
+    end
+
+    local function drawPlayer(p, o, cam, dt, now, lockedChar, excluded)
+        local char = p.Character
+        if o.char ~= char then
+            o.char, o.hum, o.root, o.head = char, nil, nil, nil
+            o.shown, o.skel, o.itemT, o.lastPct = nil, nil, 0, nil
+            local sc = 1
+            if char then
+                local okS, v = pcall(char.GetScale, char)
+                if okS and type(v) == "number" and v > 0 then sc = v end
+            end
+            o.scale = sc
+        end
+        if not char then hide(o) return end
+
+        local hum, root, head = o.hum, o.root, o.head
+        if not (hum and hum.Parent and root and root.Parent and head and head.Parent) then
+            hum = char:FindFirstChildOfClass("Humanoid")
+            root = char:FindFirstChild("HumanoidRootPart")
+            head = char:FindFirstChild("Head")
+            o.hum, o.root, o.head = hum, root, head
+        end
+        if not (hum and root and head) or hum.Health <= 0 then hide(o) return end
+
+        local rpos = root.Position
+        local rsp, on = cam:WorldToViewportPoint(rpos)
+        if not on then hide(o) return end
+
+        local sc = o.scale
+        local dist = (rpos - cam.CFrame.Position).Magnitude
+        local top = cam:WorldToViewportPoint(rpos + Vector3.new(0, CFG.TopOffset * sc, 0))
+        local bot = cam:WorldToViewportPoint(rpos - Vector3.new(0, CFG.BottomOffset * sc, 0))
+        local cx = R(rsp.X)
+        local isLocked = (lockedChar == char)
+        local isExcluded = excluded ~= nil and excluded[p.Name] == true
+        o.visible = true
+
+        local y = R(top.Y) - 3
+
+        -- ระยะ
+        o.dist.Visible = CFG.Distance
+        if CFG.Distance then
+            local d = math.floor(dist)
+            if o.lastDist ~= d then
+                o.lastDist = d
+                o.dist.Text = d .. " studs"
+            end
+            o.dist.Position = UDim2.fromOffset(cx, y - 3)
+            y = y - 7
+        end
+
+        -- เลือด (ไหลลงนุ่มๆ)
+        local showHp = CFG.Health
+        o.hpBack.Visible, o.hpFill.Visible, o.hpText.Visible = showHp, showHp, showHp
+        if showHp then
+            local maxH = hum.MaxHealth
+            local target
+            if maxH ~= maxH or maxH == math.huge or maxH <= 0 then
+                target = o.shown or 1
+            else
+                target = math.clamp(hum.Health / maxH, 0, 1)
+            end
+            if o.shown == nil then o.shown = target end
+            local step = math.min(dt or 0.016, 0.1)
+            local speed = target < o.shown and CFG.HpDrain or CFG.HpRise
+            o.shown = o.shown + (target - o.shown) * (1 - math.exp(-speed * step))
+            if math.abs(target - o.shown) < 0.002 then o.shown = target end
+            local ratio = o.shown
+            local pct = math.floor(ratio * 100 + 0.5)
+            if pct ~= o.lastPct then
+                o.lastPct = pct
+                o.hpText.Text = (pct >= 100 and "FULL " or "") .. "(" .. pct .. "/100)"
+                o.hpFill.BackgroundColor3 = Color3.fromHSV(ratio * 0.33, 0.5, 1)
+            end
+            o.hpText.Position = UDim2.fromOffset(cx, y - 3)
+            y = y - 6
+            local x0 = R(cx - CFG.BarW / 2)
+            o.hpBack.Position = UDim2.fromOffset(x0, y - CFG.BarH)
+            o.hpBack.Size = UDim2.fromOffset(CFG.BarW, CFG.BarH)
+            o.hpFill.Position = UDim2.fromOffset(x0, y - CFG.BarH)
+            o.hpFill.Size = UDim2.fromOffset(CFG.BarW * ratio, CFG.BarH)
+            y = y - CFG.BarH - 2
+        end
+
+        -- ชื่อ
+        o.name.Visible = CFG.Name
+        if CFG.Name then
+            if o.lastName ~= p.DisplayName then
+                o.lastName = p.DisplayName
+                o.name.Text = p.DisplayName
+            end
+            local nameCol = isLocked and NAME_RED or (isExcluded and EXCL_GREEN or WHITE)
+            if o.nameCol ~= nameCol then
+                o.nameCol = nameCol
+                o.name.TextColor3 = nameCol
+            end
+            o.name.Position = UDim2.fromOffset(cx, y - 4)
+        end
+
+        -- รูปโปรไฟล์
+        if CFG.Profile then
+            local ay = (CFG.Name and (y - 10) or (y - 1)) - CFG.AvatarSize / 2
+            o.av.Position = UDim2.fromOffset(cx, R(ay))
+            local avCol = isLocked and AVATAR_RED or WHITE
+            if o.avCol ~= avCol then
+                o.avCol = avCol
+                o.avStroke.Color = avCol
+            end
+            o.av.Visible = true
+        else
+            o.av.Visible = false
+        end
+
+        -- โครงกระดูก (ไม่จำกัดระยะ)
+        if CFG.Skeleton then
+            drawSkeleton(o, char, head, cam, isLocked and SKEL_RED or (isExcluded and EXCL_GREEN or WHITE), dist, now)
+        else
+            hideBones(o)
+        end
+
+        -- ไอเทมที่ถือ: เช็คแค่ ItemRefresh วินาทีครั้ง แล้วอัปเดตรูป/สีเฉพาะตอนเปลี่ยน
+        if CFG.Items then
+            if now >= o.itemT then
+                o.itemT = now + CFG.ItemRefresh + o.jitter
+                local list = {}
+                local okI, n = pcall(collectItems, char, p, list)
+                if not okI then n = 0 end
+                local parts = {}
+                for i = 1, n do parts[i] = list[i].img .. tostring(list[i].color) end
+                local sigT = table.concat(parts, ";")
+                if sigT ~= o.itemSig then
+                    o.itemSig = sigT
+                    o.itemN = n
+                    for i = 1, CFG.MaxItems do
+                        local it, data = o.items[i], list[i]
+                        if data then
+                            if it.lastImg ~= data.img then
+                                it.img.Image = data.img
+                                it.lastImg = data.img
+                            end
+                            it.stroke.Color = data.color
+                        end
+                    end
+                end
+            end
+            local n = o.itemN
+            local itemsY = R(bot.Y) + CFG.CardH / 2 + 2
+            local totalW = n * CFG.CardW + (n - 1) * CFG.CardGap
+            for i = 1, CFG.MaxItems do
+                local it = o.items[i]
+                if i <= n then
+                    local x = cx - totalW / 2 + CFG.CardW / 2 + (i - 1) * (CFG.CardW + CFG.CardGap)
+                    it.card.Position = UDim2.fromOffset(R(x), itemsY)
+                    it.card.Visible = true
+                else
+                    it.card.Visible = false
+                end
+            end
+        else
+            for _, it in ipairs(o.items) do it.card.Visible = false end
+        end
+    end
+
+    local warned = false
+    local function update(dt)
+        if GEN ~= env.EspGen then return end
+        local cam = workspace.CurrentCamera
+        if not cam then return end
+        local now = os.clock()
+        local lockedChar, excluded = env.AimLockedChar, env.AimExcluded
+        for p, o in pairs(objs) do
+            local ok, err = pcall(drawPlayer, p, o, cam, dt, now, lockedChar, excluded)
+            if not ok then
+                hide(o)
+                if not warned then
+                    warned = true
+                    warn("[ESP] error: " .. tostring(err))
+                end
+            end
+        end
+    end
+
+    local function addPlayer(p)
+        if p ~= LP and not objs[p] then objs[p] = newObj(p) end
+    end
+    for _, p in ipairs(Players:GetPlayers()) do addPlayer(p) end
+    listen(Players.PlayerAdded, addPlayer)
+    listen(Players.PlayerRemoving, destroyObj)
+
+    _G.EspConfig = CFG
+    if UITab then
+        UITab:Section({ Title = "ESP :" })
+        UITab:Toggle({
+            Title = "ESP Name",
+            Desc = "แสดงชื่อที่แสดงของผู้เล่นไว้เหนือหัว (แดงเมื่อถูกล็อก เขียวเมื่ออยู่ในรายชื่อที่ไม่ล็อก)",
+            Flag = "EspName",
+            Value = CFG.Name,
+            Callback = function(v) CFG.Name = v end,
+        })
+        UITab:Toggle({
+            Title = "ESP Health",
+            Desc = "หลอดเลือดเส้นเดียวโทนอ่อน ใต้ชื่อ (ไม่มีเส้นดำแบ่งช่อง) พร้อมตัวเลขเปอร์เซ็นต์ใต้หลอด ไหลลงนุ่มๆ ไม่กระชาก",
+            Flag = "EspHealth",
+            Value = CFG.Health,
+            Callback = function(v) CFG.Health = v end,
+        })
+        UITab:Toggle({
+            Title = "ESP Distance",
+            Desc = "แสดงระยะห่างจากเราเป็น studs ไว้ใต้ตัวเลขเลือด เหนือหัว",
+            Flag = "EspDistance",
+            Value = CFG.Distance,
+            Callback = function(v) CFG.Distance = v end,
+        })
+        UITab:Toggle({
+            Title = "ESP Skeleton",
+            Desc = "โครงกระดูกเป็นเส้นต่อกันทุกส่วนของตัว มองทะลุกำแพง สีขาว (แดงเมื่อถูกล็อกเป้า เขียวเมื่ออยู่ในรายชื่อที่ไม่ล็อก)",
+            Flag = "EspSkeleton",
+            Value = CFG.Skeleton,
+            Callback = function(v) CFG.Skeleton = v end,
+        })
+        UITab:Toggle({
+            Title = "ESP Profile",
+            Desc = "รูปโปรไฟล์ผู้เล่นเหนือชื่อ ขอบขาว (แดงเมื่อถูกล็อกเป้า)",
+            Flag = "EspProfile",
+            Value = CFG.Profile,
+            Callback = function(v) CFG.Profile = v end,
+        })
+        UITab:Toggle({
+            Title = "ESP Items",
+            Desc = "แสดงไอเทมหรืออาวุธที่ผู้เล่นมี (สูงสุด 3 ชิ้น) เป็นวงกลมไว้ใต้ตีน ขอบสีตามความหายาก",
+            Flag = "EspItems",
+            Value = CFG.Items,
+            Callback = function(v) CFG.Items = v end,
+        })
+    end
+
+    -- วาดหลังกล้องอัปเดตเสร็จ (Camera + 1) ไม่งั้นป้ายจะช้ากว่ากล้อง 1 เฟรมแล้วดูสั่น
+    RunService:BindToRenderStep("EspUpdate", Enum.RenderPriority.Camera.Value + 1, update)
+
+    env.EspStop = function()
+        env.EspGen = (env.EspGen or 0) + 1
+        pcall(function() RunService:UnbindFromRenderStep("EspUpdate") end)
         for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
         table.clear(conns)
-        table.clear(guis)
-        root:Destroy()
-        env.ItemEspStop = nil
+        for _, c in pairs(itemConns) do pcall(function() c:Disconnect() end) end
+        table.clear(itemConns)
+        for p in pairs(objs) do destroyObj(p) end
+        pcall(function() gui:Destroy() end)
+        pcall(function() itemRoot:Destroy() end)
+        env.EspGui = nil
+        env.EspStop = nil
     end
-end
 
+    if not UITab then print("[ESP] เปิดแล้ว (หยุดด้วย getgenv().EspStop())") end
+end
 
 local okFC, errFC = pcall(function()
     local Players = game:GetService("Players")
