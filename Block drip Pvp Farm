@@ -1649,6 +1649,213 @@ end
 
 do
     local Players = game:GetService("Players")
+    local RS = game:GetService("ReplicatedStorage")
+    local RunService = game:GetService("RunService")
+    local LP = Players.LocalPlayer
+
+    local env = (typeof(getgenv) == "function" and getgenv()) or _G
+    if env.PickupStop then pcall(env.PickupStop) end
+    env.PickupGen = (env.PickupGen or 0) + 1
+    local GEN = env.PickupGen
+    local function alive() return env.PickupGen == GEN end
+
+    local CFG = {
+        Enabled = false,
+        Range = 15,
+        ScanEvery = 0.15,
+        ItemCooldown = 0.6,
+        MaxPerScan = 3,
+        MaxInFlight = 4,
+        FailLimit = 5,
+        Backoff = 3,
+        LogState = true,
+    }
+
+    local conns = {}
+    local counter = nil
+    local remote = nil
+    local folder = nil
+    local lastFolderCheck = 0
+    local lastScan = 0
+    local lastFind = 0
+    local findBusy = false
+    local inFlight = 0
+    local fails = 0
+    local pausedUntil = 0
+    local warnedGc = false
+    local tried = setmetatable({}, { __mode = "k" })
+
+    local function findCounter()
+        if typeof(getgc) ~= "function" then
+            if not warnedGc then
+                warnedGc = true
+                warn("[Pickup] executor ไม่มี getgc")
+            end
+            return nil
+        end
+        local ok, list = pcall(getgc, true)
+        if not ok or type(list) ~= "table" then return nil end
+        for i = 1, #list do
+            local obj = list[i]
+            if type(obj) == "table" then
+                local okRaw, ev, fn = pcall(function()
+                    return rawget(obj, "event"), rawget(obj, "func")
+                end)
+                if okRaw and ev ~= nil and type(fn) == "number" then
+                    return obj
+                end
+            end
+        end
+        return nil
+    end
+
+    local function ensureCounter()
+        if counter then return true end
+        if findBusy then return false end
+        if os.clock() - lastFind < 2 then return false end
+        findBusy = true
+        lastFind = os.clock()
+        task.spawn(function()
+            local c = findCounter()
+            if c and alive() then
+                counter = c
+                if CFG.LogState then print("[Pickup] เจอตัวนับแล้ว") end
+            end
+            findBusy = false
+        end)
+        return false
+    end
+
+    local function getRemote()
+        if remote and remote.Parent then return remote end
+        local dir = RS:FindFirstChild("Remotes")
+        local r = dir and dir:FindFirstChild("Get")
+        if r and r:IsA("RemoteFunction") then remote = r end
+        return remote
+    end
+
+    local function netGet(...)
+        local c = counter
+        local r = getRemote()
+        if not c or not r then return "skip" end
+        local cur = rawget(c, "func")
+        if type(cur) ~= "number" then
+            counter = nil
+            return "skip"
+        end
+        local n = cur + 1
+        c.func = n
+        local args = table.pack(...)
+        local ok, res = pcall(function()
+            return r:InvokeServer(n, table.unpack(args, 1, args.n))
+        end)
+        if ok then return "ok", res end
+        return "err", res
+    end
+
+    local function getFolder()
+        if folder and folder.Parent then return folder end
+        local now = os.clock()
+        if now - lastFolderCheck < 1 then return nil end
+        lastFolderCheck = now
+        folder = workspace:FindFirstChild("DroppedItems") or workspace:FindFirstChild("DroppedItem")
+        return folder
+    end
+
+    local function itemPos(item)
+        if item:IsA("Model") then
+            local ok, cf = pcall(item.GetPivot, item)
+            if ok and cf then return cf.Position end
+            return nil
+        elseif item:IsA("BasePart") then
+            return item.Position
+        end
+        return nil
+    end
+
+    local function onResult(status, res)
+        if not alive() then return end
+        if status == "ok" then
+            fails = 0
+        elseif status == "err" then
+            fails = fails + 1
+            if fails >= CFG.FailLimit then
+                fails = 0
+                counter = nil
+                remote = nil
+                lastFind = 0
+                pausedUntil = os.clock() + CFG.Backoff
+                if CFG.LogState then
+                    warn("[Pickup] พังติดกัน รีเซ็ตแล้วพัก " .. CFG.Backoff .. " วิ: " .. tostring(res))
+                end
+            end
+        end
+    end
+
+    conns[#conns + 1] = RunService.Heartbeat:Connect(function()
+        if not alive() or not CFG.Enabled then return end
+        local now = os.clock()
+        if now - lastScan < CFG.ScanEvery then return end
+        lastScan = now
+        if now < pausedUntil then return end
+        if not ensureCounter() then return end
+
+        local char = LP.Character
+        local root = char and char:FindFirstChild("HumanoidRootPart")
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        if not root or not root.Parent or not hum or hum.Health <= 0 then return end
+
+        local dir = getFolder()
+        if not dir then return end
+
+        local origin = root.Position
+        local sent = 0
+        for _, item in ipairs(dir:GetChildren()) do
+            if sent >= CFG.MaxPerScan or inFlight >= CFG.MaxInFlight then break end
+            local last = tried[item]
+            if item.Parent and (last == nil or now - last >= CFG.ItemCooldown) then
+                local pos = itemPos(item)
+                if pos and (origin - pos).Magnitude <= CFG.Range then
+                    tried[item] = now
+                    sent = sent + 1
+                    inFlight = inFlight + 1
+                    task.spawn(function()
+                        local status, res = netGet("pickup_dropped_item", item)
+                        inFlight = math.max(inFlight - 1, 0)
+                        onResult(status, res)
+                    end)
+                end
+            end
+        end
+    end)
+
+    CheaterTab:Toggle({
+        Title = "Pickup Items",
+        Flag = "PickupEnabled",
+        Value = false,
+        Callback = function(state)
+            CFG.Enabled = state and true or false
+            if CFG.Enabled then
+                fails = 0
+                pausedUntil = 0
+                lastFind = 0
+                ensureCounter()
+            end
+            print("🧲 Auto Pickup Items:", CFG.Enabled and "ON" or "OFF")
+        end,
+    })
+
+    env.PickupStop = function()
+        CFG.Enabled = false
+        env.PickupGen = (env.PickupGen or 0) + 1
+        for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
+        table.clear(conns)
+        env.PickupStop = nil
+    end
+end
+
+do
+    local Players = game:GetService("Players")
     local RunService = game:GetService("RunService")
     local UserInputService = game:GetService("UserInputService")
     local LP = Players.LocalPlayer
