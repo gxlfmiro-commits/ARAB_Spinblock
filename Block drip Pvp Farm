@@ -1619,6 +1619,177 @@ do
 end
 
 do
+    local RS = game:GetService("ReplicatedStorage")
+    local env = (typeof(getgenv) == "function" and getgenv()) or _G
+    env.RespawnGen = (env.RespawnGen or 0) + 1
+    local gen, enabled = env.RespawnGen, false
+    task.spawn(function()
+        while env.RespawnGen == gen do
+            task.wait(0.3)
+            local ch = LocalPlayer.Character
+            if enabled and ch and ch:GetAttribute("FullyDead") == true then
+                local at = ch:GetAttribute("RespawnAt")
+                local remote = RS:FindFirstChild("DeathRespawn")
+                if remote and (not at or workspace:GetServerTimeNow() >= at) then
+                    remote:FireServer()
+                    task.wait(2)
+                end
+            end
+        end
+    end)
+    CheaterTab:Toggle({
+        Title = "เกิดใหม่อัตโนมัติ",
+        Flag = "AutoRespawn",
+        Value = false,
+        Callback = function(value)
+            enabled = value
+        end,
+    })
+end
+
+local function Underground(Tab)
+    local Players = game:GetService("Players")
+    local RunService = game:GetService("RunService")
+    local UserInputService = game:GetService("UserInputService")
+    local LP = Players.LocalPlayer
+
+    local env = (typeof(getgenv) == "function" and getgenv()) or _G
+    if env.UndergroundStop then pcall(env.UndergroundStop) end
+    env.UndergroundGen = (env.UndergroundGen or 0) + 1
+    local GEN = env.UndergroundGen
+    local function alive() return env.UndergroundGen == GEN end
+
+    local CFG = {
+        Enabled = false,
+        Depth = 7,
+        Direction = "Down",
+        Smooth = 0.35,
+    }
+
+    local conns = {}
+    local baseY = nil
+    local toggle
+
+    local function offset()
+        return CFG.Direction == "Down" and -CFG.Depth or CFG.Depth
+    end
+
+    local function surface()
+        local char = LP.Character
+        local root = char and char:FindFirstChild("HumanoidRootPart")
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        if not (root and hum) then
+            baseY = nil
+            return
+        end
+        local p = root.Position
+        local startY = (baseY or p.Y) + 4
+        local params = RaycastParams.new()
+        params.FilterType = Enum.RaycastFilterType.Exclude
+        params.FilterDescendantsInstances = { char }
+        params.IgnoreWater = true
+        local hit = workspace:Raycast(Vector3.new(p.X, startY, p.Z), Vector3.new(0, -300, 0), params)
+        local y = hit and (hit.Position.Y + hum.HipHeight + root.Size.Y / 2 + 0.5) or (startY + 2)
+        root.CFrame = CFrame.new(p.X, y, p.Z) * root.CFrame.Rotation
+        root.AssemblyLinearVelocity = Vector3.zero
+        root.CanCollide = true
+        for _, n in ipairs({ "Head", "UpperTorso", "LowerTorso", "Torso" }) do
+            local part = char:FindFirstChild(n)
+            if part then part.CanCollide = true end
+        end
+        baseY = nil
+    end
+
+    local function setEnabled(v)
+        v = v and true or false
+        if CFG.Enabled == v then return end
+        CFG.Enabled = v
+        if v then
+            baseY = nil
+        else
+            surface()
+        end
+        if toggle and toggle.Set then
+            pcall(function() toggle:Set(v) end)
+        end
+    end
+
+    conns[#conns + 1] = RunService.Stepped:Connect(function()
+        if not alive() or not CFG.Enabled then return end
+        local char = LP.Character
+        if not char then return end
+        for _, p in ipairs(char:GetDescendants()) do
+            if p:IsA("BasePart") then p.CanCollide = false end
+        end
+    end)
+
+    conns[#conns + 1] = RunService.Heartbeat:Connect(function()
+        if not alive() or not CFG.Enabled then return end
+        local char = LP.Character
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        local root = char and char:FindFirstChild("HumanoidRootPart")
+        if not (hum and root) or hum.Health <= 0 then return end
+        local pos = root.Position
+        if not baseY then baseY = pos.Y end
+        local targetY = baseY + offset()
+        local y = pos.Y + (targetY - pos.Y) * CFG.Smooth
+        local move = hum.MoveDirection
+        local speed = hum.WalkSpeed
+        root.AssemblyLinearVelocity = Vector3.new(move.X * speed, 0, move.Z * speed)
+        root.CFrame = CFrame.new(pos.X, y, pos.Z) * root.CFrame.Rotation
+    end)
+
+    conns[#conns + 1] = LP.CharacterAdded:Connect(function()
+        baseY = nil
+    end)
+
+    conns[#conns + 1] = UserInputService.InputBegan:Connect(function(input, gpe)
+        if gpe or not alive() then return end
+        if input.KeyCode == Enum.KeyCode.X then
+            setEnabled(not CFG.Enabled)
+        end
+    end)
+
+    CheaterTab:Divider()
+    CheaterTab:Section({ Title = "Underground key [ X ]" })
+
+    toggle = CheaterTab:Toggle({
+        Title = "Underground",
+        Flag = "SnapEnabled",
+        Value = false,
+        Callback = function(v) setEnabled(v) end,
+    })
+
+    CheaterTab:Slider({
+        Title = "Snap Depth",
+        Flag = "SnapHeightOffset",
+        Step = 1,
+        Value = { Min = 1, Max = 50, Default = CFG.Depth },
+        Callback = function(v) CFG.Depth = v end,
+    })
+
+    CheaterTab:Dropdown({
+        Title = "Snap Direction",
+        Flag = "SnapDirection",
+        Values = { "Down", "Up" },
+        Value = CFG.Direction,
+        Callback = function(opt) CFG.Direction = opt end,
+    })
+
+    env.UndergroundStop = function()
+        local was = CFG.Enabled
+        CFG.Enabled = false
+        if was then pcall(surface) end
+        env.UndergroundGen = (env.UndergroundGen or 0) + 1
+        for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
+        table.clear(conns)
+        env.UndergroundStop = nil
+    end
+
+    return CFG
+end
+
+do
     local Players = game:GetService("Players")
     local RunService = game:GetService("RunService")
     local CoreGui = game:GetService("CoreGui")
@@ -4558,34 +4729,7 @@ env.PizzaStop = function()
     idle:Disconnect()
 end
 end
-do
-    local RS = game:GetService("ReplicatedStorage")
-    local env = (typeof(getgenv) == "function" and getgenv()) or _G
-    env.RespawnGen = (env.RespawnGen or 0) + 1
-    local gen, enabled = env.RespawnGen, false
-    task.spawn(function()
-        while env.RespawnGen == gen do
-            task.wait(0.3)
-            local ch = LocalPlayer.Character
-            if enabled and ch and ch:GetAttribute("FullyDead") == true then
-                local at = ch:GetAttribute("RespawnAt")
-                local remote = RS:FindFirstChild("DeathRespawn")
-                if remote and (not at or workspace:GetServerTimeNow() >= at) then
-                    remote:FireServer()
-                    task.wait(2)
-                end
-            end
-        end
-    end)
-    CheaterTab:Toggle({
-        Title = "เกิดใหม่อัตโนมัติ",
-        Flag = "AutoRespawn",
-        Value = false,
-        Callback = function(value)
-            enabled = value
-        end,
-    })
-end
+
 do
     local Players = game:GetService("Players")
     local RunService = game:GetService("RunService")
