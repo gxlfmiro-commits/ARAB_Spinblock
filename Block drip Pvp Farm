@@ -2715,6 +2715,387 @@ EspTab:Space()
     end
 end
 
+do
+    local Players = game:GetService("Players")
+    local CoreGui = game:GetService("CoreGui")
+    local RS = game:GetService("ReplicatedStorage")
+    local SP = game:GetService("StarterPack")
+    local TextService = game:GetService("TextService")
+    local LP = Players.LocalPlayer
+
+    local env = (typeof(getgenv) == "function" and getgenv()) or _G
+    if env.ItemEspStop then pcall(env.ItemEspStop) end
+
+    local CFG = {
+        Enabled = true,          -- ถ้ามี CheaterTab จะเริ่มปิดแล้วใช้สวิตช์แทน
+        MaxDistance = 600,
+        DefaultColor = Color3.fromRGB(200, 200, 200), -- สีขอบเมื่อไม่รู้สีของไอเทมนั้น
+        SkipCash = true,         -- ข้ามของที่มี attribute CashValue (เงิน)
+        IconSize = 26,
+    }
+
+    -- ความหายากจริงของเกมหาไม่เจอ จึงแบ่งสีตามหมวด (แก้ได้) และสีตามชื่อระดับในชื่อไอเทม
+    local C = Color3.fromRGB
+    local GROUPS = {
+        { C(255, 70, 70), { -- ปืน
+            "AK47", "AUG", "AWP", "Anaconda", "C9", "Crossbow", "Double Barrel", "Draco", "G3", "Glock",
+            "Hunting Rifle", "M16", "M24", "M249", "MP5", "Marlin", "P226", "RPG", "Remington", "Sawnoff",
+            "Skorpion", "Uzi", "Firework Launcher", "Pumpkin Launcher", "Snowball RPG", "Taser",
+        } },
+        { C(255, 150, 40), { -- ของระเบิด/ของขว้าง
+            "Grenade", "Molotov", "Fire Cracker", "Pumpkin Bomb", "Snowball", "Jerry Can",
+        } },
+        { C(180, 110, 255), { -- อาวุธประชิด
+            "AxeForWork", "Barbed Baseball Bat", "Baseball Bat", "baseball_bat", "Metal Baseball Bat", "Bottle",
+            "Bowling Pin", "Brick", "Butcher Knife", "Chair Leg", "Cinder Block", "Combat Axe", "Crowbar",
+            "Dumbbell Plate", "Frying Pan", "Hammer", "Machette", "Metal Pipe", "Nailed Wooden Board",
+            "Pool Cue", "Rock", "Rolling Pin", "Rusty Shovel", "Shank", "Shovel", "Sledge Hammer",
+            "Switchblade", "Tactical Axe", "Tactical Knife", "Wooden Board", "Wrench", "Glass",
+            "Mop", "Bronze Mop", "Silver Mop", "Gold Mop", "Diamond Mop",
+        } },
+        { C(80, 230, 120), { -- รักษา
+            "Bandage", "Blood Bag", "Emergency Care Kit", "First Aid Kit", "Pain Relief",
+        } },
+        { C(80, 220, 230), { -- กิน/ดื่ม
+            "Bull Energy", "Energy Bar Max", "Energy Shot", "Monster X", "Milkshake", "Pre Workout", "Soda Can",
+            "Steak", "BronzeSteak", "SilverSteak", "GoldenSteak", "PlatinumSteak", "DiamondSteak",
+        } },
+        { C(70, 140, 255), { -- ปลา/คันเบ็ด
+            "Anglerfish", "Bass", "Coelacanth", "Dolphinfish", "Northern Pike", "Oarfish", "Perch", "Pufferfish",
+            "Sailfish", "Salmon", "Shark", "Tuna",
+            "FishingRodRegular", "FishingRodAdvanced", "FishingRodPro", "FishingRodUltimate",
+        } },
+        { C(150, 220, 60), { -- ฟาร์ม
+            "CornSeeds", "PumpkinSeeds", "SunflowerSeeds", "TomatoSeeds", "GoldenPumpkinSeeds", "GoldenTomatoSeeds",
+            "OrganicFertilizer", "RegularFertilizer", "RegularPot", "GoldenPot", "DiamondPot", "RegularSoil",
+            "PremiumSoil", "WateringCan", "corn", "pumpkin", "tomato", "sunflower", "golden_pumpkin", "golden_tomato",
+        } },
+    }
+
+    -- ชื่อที่มีคำเหล่านี้จะใช้สีระดับ (ทับสีหมวด)
+    local TIERS = {
+        { "bronze", C(205, 127, 50) },
+        { "silver", C(200, 200, 210) },
+        { "gold", C(255, 210, 40) },
+        { "platinum", C(160, 225, 235) },
+        { "diamond", C(110, 235, 255) },
+    }
+
+    -- รูปที่ item_collect เจอ (ถ้ารูปไหนไม่ขึ้น แปลว่าเป็นไอดีแบบ Decal ให้ลบบรรทัดนั้นทิ้ง)
+    local ICONS = {
+        AK47 = "rbxassetid://124555430577178",
+        AxeForWork = "rbxassetid://101111222312507",
+        ["Baseball Bat"] = "rbxassetid://70390201507839",
+        baseball_bat = "rbxassetid://110134574830272",
+        ["Metal Baseball Bat"] = "rbxassetid://70685459891353",
+        Bottle = "rbxassetid://94246149678829",
+        ["Bowling Pin"] = "rbxassetid://113227782711081",
+        Brick = "rbxassetid://91356488055288",
+        ["Bronze Mop"] = "rbxassetid://82833205175515",
+        BronzeSteak = "rbxassetid://73134560256016",
+        ["Bull Energy"] = "rbxassetid://92120615566345",
+        ["Butcher Knife"] = "rbxassetid://85388477314759",
+        C9 = "rbxassetid://79659079988022",
+        ["Chair Leg"] = "rbxassetid://114469903068875",
+        ["Cinder Block"] = "rbxassetid://78175722250105",
+        ["Combat Axe"] = "rbxassetid://88977576372031",
+        Crowbar = "rbxassetid://90424115101219",
+        ["Diamond Mop"] = "rbxassetid://116898350978149",
+        DiamondSteak = "rbxassetid://78287367434025",
+        Draco = "rbxassetid://120937616266903",
+        ["Dumbbell Plate"] = "rbxassetid://111826224581895",
+        ["Fire Cracker"] = "rbxassetid://128001874506461",
+        G3 = "rbxassetid://133411291398002",
+        Glass = "rbxassetid://122029753893958",
+        Glock = "rbxassetid://97846154366870",
+        ["Gold Mop"] = "rbxassetid://126972994127039",
+        GoldenSteak = "rbxassetid://129264619893382",
+        Grenade = "rbxassetid://91702588622611",
+        ["Jerry Can"] = "rbxassetid://99574878039842",
+        Machette = "rbxassetid://137560461839499",
+        ["Metal Pipe"] = "rbxassetid://88009218092973",
+        Molotov = "rbxassetid://109158861273815",
+        ["Monster X"] = "rbxassetid://129744319386702",
+        Mop = "rbxassetid://71489031926594",
+        P226 = "rbxassetid://92521100297776",
+        PlatinumSteak = "rbxassetid://129264619893382",
+        ["Pool Cue"] = "rbxassetid://114421588409525",
+        ["Pumpkin Bomb"] = "rbxassetid://114705247671595",
+        Rock = "rbxassetid://128247515942106",
+        ["Rusty Shovel"] = "rbxassetid://92733711956764",
+        ["Silver Mop"] = "rbxassetid://80263199623205",
+        SilverSteak = "rbxassetid://129264619893382",
+        Shank = "rbxassetid://73963170829473",
+        ["Sledge Hammer"] = "rbxassetid://93546683073527",
+        Snowball = "rbxassetid://79271231731577",
+        Steak = "rbxassetid://129264619893382",
+        Switchblade = "rbxassetid://93060515735865",
+        ["Tactical Axe"] = "rbxassetid://128521472487967",
+        ["Tactical Knife"] = "rbxassetid://138188463918911",
+        Wrench = "rbxassetid://78671837243529",
+        corn = "rbxassetid://96688476475221",
+        golden_pumpkin = "rbxassetid://103117195556423",
+        golden_tomato = "rbxassetid://97279929383417",
+        pumpkin = "rbxassetid://111362246268932",
+        sunflower = "rbxassetid://85562122567742",
+        tomato = "rbxassetid://97279929383417",
+    }
+
+    local colorOf = {}
+    for _, g in ipairs(GROUPS) do
+        for _, n in ipairs(g[2]) do colorOf[n] = g[1] end
+    end
+
+    local function tierColor(name)
+        local l = string.lower(name)
+        for _, t in ipairs(TIERS) do
+            if string.find(l, t[1], 1, true) then return t[2] end
+        end
+        return nil
+    end
+
+    -- ใส่ทับเป็นรายชิ้นได้ เช่น ["M16"] = { color = Color3.fromRGB(255, 170, 0), icon = "rbxassetid://123" }
+    local ITEMS = {}
+
+    -- สีความหายากจริงของเกม
+    local RARITY_COLORS = {
+        ["Common"] = Color3.fromRGB(230, 224, 224),
+        ["Uncommon"] = Color3.fromRGB(200, 230, 200),
+        ["Rare"] = Color3.fromRGB(160, 200, 255),
+        ["Epic"] = Color3.fromRGB(200, 160, 255),
+        ["Legendary"] = Color3.fromRGB(255, 200, 120),
+        ["Omega"] = Color3.fromRGB(255, 120, 120),
+    }
+
+    -- ชื่อไอเทม -> ความหายาก (ใส่เองได้ เช่น ["M16"] = "Rare")
+    -- ถ้ารัน rarity_find.lua ก่อน มันจะเซ็ต env.ItemRarityMap ให้ ESP ใช้ต่อทันที
+    local RARITY = {}
+
+    local function rarityColor(name)
+        local map = env.ItemRarityMap
+        local r = (map and map[name]) or RARITY[name]
+        return r and RARITY_COLORS[r] or nil
+    end
+
+    local active = true
+    local conns = {}
+    local guis = {}
+    local cache = {}
+
+    local function container()
+        if typeof(gethui) == "function" then
+            local ok, h = pcall(gethui)
+            if ok and h then return h end
+        end
+        local ok = pcall(function() return CoreGui.Name end)
+        if ok then return CoreGui end
+        return LP:WaitForChild("PlayerGui")
+    end
+
+    local root = Instance.new("Folder")
+    root.Name = "ItemEsp"
+    root.Parent = container()
+
+    ---------------------------------------------------------------- หาสี/รูปของไอเทม
+    local function findTool(name)
+        local places = { LP:FindFirstChild("Backpack"), SP, RS }
+        for i = 1, 3 do
+            local p = places[i]
+            if p then
+                local t = p:FindFirstChild(name, true)
+                if t and t:IsA("Tool") then return t end
+            end
+        end
+        return nil
+    end
+
+    local seenMap
+    local function info(name)
+        if env.ItemRarityMap ~= seenMap then
+            seenMap = env.ItemRarityMap
+            table.clear(cache)
+        end
+        local c = cache[name]
+        if c then return c end
+        local conf = ITEMS[name]
+        c = {
+            color = (conf and conf.color) or rarityColor(name) or tierColor(name) or colorOf[name],
+            icon = (conf and conf.icon) or ICONS[name],
+        }
+        if not c.icon then
+            local tool = findTool(name)
+            if tool and tool.TextureId ~= "" then c.icon = tool.TextureId end
+        end
+        c.color = c.color or CFG.DefaultColor
+        cache[name] = c
+        return c
+    end
+
+    ---------------------------------------------------------------- สร้างป้าย
+    local function round(inst)
+        local c = Instance.new("UICorner")
+        c.CornerRadius = UDim.new(1, 0)
+        c.Parent = inst
+    end
+
+    local function destroyGui(item)
+        local g = guis[item]
+        if g then
+            guis[item] = nil
+            g:Destroy()
+        end
+    end
+
+    -- คืน true = สร้างแล้ว, "skip" = ไม่ต้องสร้าง, false = ข้อมูลยังไม่พร้อม
+    local function build(item)
+        if guis[item] then return true end
+        if not item.Parent then return "skip" end
+        if CFG.SkipCash and item:GetAttribute("CashValue") ~= nil then return "skip" end
+        local name = item:GetAttribute("ItemName")
+        if type(name) ~= "string" or name == "" then return false end
+        local adornee = item:FindFirstChild("Handle") or item:FindFirstChildWhichIsA("BasePart", true)
+        if not adornee then return false end
+
+        local data = info(name)
+        local okT, ts = pcall(function()
+            return TextService:GetTextSize(name, 14, Enum.Font.GothamBold, Vector2.new(1000, 100))
+        end)
+        local textW = okT and ts.X or (#name * 8)
+        local pillW = math.clamp(math.floor(textW) + 56, 100, 280)
+
+        local gui = Instance.new("BillboardGui")
+        gui.Name = "Esp"
+        gui.Adornee = adornee
+        gui.AlwaysOnTop = true
+        gui.LightInfluence = 0
+        gui.MaxDistance = CFG.MaxDistance
+        gui.ResetOnSpawn = false
+        gui.Size = UDim2.fromOffset(pillW + 8, 120)
+        gui.Enabled = CFG.Enabled
+
+        -- วงกลมขาวตรงตำแหน่งไอเทม (กึ่งกลางป้าย)
+        local dot = Instance.new("Frame")
+        dot.AnchorPoint = Vector2.new(0.5, 0.5)
+        dot.Position = UDim2.fromScale(0.5, 0.5)
+        dot.Size = UDim2.fromOffset(12, 12)
+        dot.BackgroundColor3 = Color3.new(1, 1, 1)
+        dot.BorderSizePixel = 0
+        dot.Parent = gui
+        round(dot)
+        local ds = Instance.new("UIStroke")
+        ds.Color = Color3.new(0, 0, 0)
+        ds.Transparency = 0.3
+        ds.Thickness = 1
+        ds.Parent = dot
+
+        -- กรอบด้านบน ปลายสองข้างโค้งเป็นวงกลม ขอบเป็นสีไอเทม
+        local pill = Instance.new("Frame")
+        pill.AnchorPoint = Vector2.new(0.5, 1)
+        pill.Position = UDim2.new(0.5, 0, 0.5, -14)
+        pill.Size = UDim2.fromOffset(pillW, 34)
+        pill.BackgroundColor3 = Color3.fromRGB(20, 20, 24)
+        pill.BackgroundTransparency = 0.15
+        pill.BorderSizePixel = 0
+        pill.Parent = gui
+        round(pill)
+        local ps = Instance.new("UIStroke")
+        ps.Color = data.color
+        ps.Thickness = 2
+        ps.Parent = pill
+
+        -- ซ้าย: วงกลมรูปไอเทม
+        local icon = Instance.new("ImageLabel")
+        icon.AnchorPoint = Vector2.new(0, 0.5)
+        icon.Position = UDim2.new(0, 4, 0.5, 0)
+        icon.Size = UDim2.fromOffset(CFG.IconSize, CFG.IconSize)
+        icon.BackgroundColor3 = data.color
+        icon.BackgroundTransparency = data.icon and 0.6 or 0.25
+        icon.BorderSizePixel = 0
+        icon.Image = data.icon or ""
+        icon.ScaleType = Enum.ScaleType.Fit
+        icon.Parent = pill
+        round(icon)
+        if not data.icon then
+            local letter = Instance.new("TextLabel")
+            letter.BackgroundTransparency = 1
+            letter.Size = UDim2.fromScale(1, 1)
+            letter.Text = string.upper(string.sub(name, 1, 1))
+            letter.TextColor3 = Color3.new(1, 1, 1)
+            letter.Font = Enum.Font.GothamBold
+            letter.TextSize = 14
+            letter.Parent = icon
+        end
+
+        -- ขวา: ชื่อไอเทม
+        local label = Instance.new("TextLabel")
+        label.BackgroundTransparency = 1
+        label.Position = UDim2.new(0, 36, 0, 0)
+        label.Size = UDim2.new(1, -44, 1, 0)
+        label.Text = name
+        label.TextColor3 = Color3.new(1, 1, 1)
+        label.Font = Enum.Font.GothamBold
+        label.TextSize = 14
+        label.TextXAlignment = Enum.TextXAlignment.Left
+        label.TextTruncate = Enum.TextTruncate.AtEnd
+        label.Parent = pill
+
+        gui.Parent = root
+        guis[item] = gui
+        return true
+    end
+
+    ---------------------------------------------------------------- ติดตามของที่ตกพื้น
+    local function track(item)
+        conns[#conns + 1] = item.AncestryChanged:Connect(function(_, parent)
+            if not parent then destroyGui(item) end
+        end)
+        task.spawn(function()
+            for _ = 1, 20 do
+                if not active or not item.Parent then return end
+                local r = build(item)
+                if r then return end
+                task.wait(0.25)
+            end
+        end)
+    end
+
+    local function hook(folder)
+        for _, it in ipairs(folder:GetChildren()) do track(it) end
+        conns[#conns + 1] = folder.ChildAdded:Connect(track)
+        conns[#conns + 1] = folder.ChildRemoved:Connect(destroyGui)
+    end
+
+    task.spawn(function()
+        local folder = workspace:WaitForChild("DroppedItems", 30)
+        if folder and active then hook(folder) end
+    end)
+
+    ---------------------------------------------------------------- เปิด/ปิด
+    local function setEnabled(v)
+        CFG.Enabled = v and true or false
+        for _, g in pairs(guis) do g.Enabled = CFG.Enabled end
+    end
+
+    if EspTab then
+        CFG.Enabled = false
+        EspTab:Toggle({
+            Title = "Item ESP (Dropped)",
+            Flag = "DroppedItemEsp",
+            Value = false,
+            Callback = setEnabled,
+        })
+    end
+
+    env.ItemEspStop = function()
+        active = false
+        for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
+        table.clear(conns)
+        table.clear(guis)
+        root:Destroy()
+        env.ItemEspStop = nil
+    end
+end
+
 
 local okFC, errFC = pcall(function()
     local Players = game:GetService("Players")
