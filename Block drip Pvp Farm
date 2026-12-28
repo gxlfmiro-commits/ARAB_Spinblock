@@ -1662,13 +1662,19 @@ do
     local CFG = {
         Enabled = false,
         Range = 15,
+        PromptRangeCap = true,   -- true = ไม่เกิน MaxActivationDistance ของ prompt; ลอง false ถ้าอยากทดสอบว่าเซิร์ฟเวอร์เช็คระยะไหม
         ScanEvery = 0.15,
         ItemCooldown = 0.6,
         MaxPerScan = 3,
         MaxInFlight = 4,
         FailLimit = 5,
         Backoff = 3,
+        UsePrompt = true,        -- ทางหลัก: fireproximityprompt
+        UseRemote = true,        -- ทางสำรอง: เรียก remote ตรง (ใช้เมื่อทางหลักไม่ได้ส่งอะไรเลย)
+        PickText = "pick",       -- ActionText ของ prompt ที่ถือว่าเป็นการเก็บของ (ตัวพิมพ์เล็ก)
         LogState = true,
+        Debug = true,
+        DebugEvery = 3,
     }
 
     local conns = {}
@@ -1678,13 +1684,18 @@ do
     local lastFolderCheck = 0
     local lastScan = 0
     local lastFind = 0
+    local lastDbg = 0
     local findBusy = false
     local inFlight = 0
     local fails = 0
     local pausedUntil = 0
     local warnedGc = false
+    local warnedFire = false
     local tried = setmetatable({}, { __mode = "k" })
+    local prompts = setmetatable({}, { __mode = "k" })
+    local origHold = setmetatable({}, { __mode = "k" })
 
+    ---------------------------------------------------------------- remote route (เดิม)
     local function findCounter()
         if typeof(getgc) ~= "function" then
             if not warnedGc then
@@ -1792,23 +1803,7 @@ do
         end
     end
 
-    conns[#conns + 1] = RunService.Heartbeat:Connect(function()
-        if not alive() or not CFG.Enabled then return end
-        local now = os.clock()
-        if now - lastScan < CFG.ScanEvery then return end
-        lastScan = now
-        if now < pausedUntil then return end
-        if not ensureCounter() then return end
-
-        local char = LP.Character
-        local root = char and char:FindFirstChild("HumanoidRootPart")
-        local hum = char and char:FindFirstChildOfClass("Humanoid")
-        if not root or not root.Parent or not hum or hum.Health <= 0 then return end
-
-        local dir = getFolder()
-        if not dir then return end
-
-        local origin = root.Position
+    local function scanRemote(dir, origin, now)
         local sent = 0
         for _, item in ipairs(dir:GetChildren()) do
             if sent >= CFG.MaxPerScan or inFlight >= CFG.MaxInFlight then break end
@@ -1827,8 +1822,136 @@ do
                 end
             end
         end
+        return sent
+    end
+
+    ---------------------------------------------------------------- prompt route (ใหม่)
+    local function promptPos(p)
+        local par = p.Parent
+        if not par then return nil end
+        if par:IsA("Attachment") then return par.WorldPosition end
+        return itemPos(par)
+    end
+
+    local function isPlayerPart(inst)
+        for _, pl in ipairs(Players:GetPlayers()) do
+            local ch = pl.Character
+            if ch and inst:IsDescendantOf(ch) then return true end
+        end
+        return false
+    end
+
+    -- prompt ใต้โฟลเดอร์ของที่ดรอป = เอาเลย
+    -- นอกนั้นต้องมี ActionText ตรงกับ PickText และต้องไม่ใช่ prompt ที่ติดตัวผู้เล่น (CarryPickupPrompt)
+    local function wanted(p, dir)
+        if dir and p:IsDescendantOf(dir) then return true end
+        local act = string.lower(p.ActionText or "")
+        if not string.find(act, CFG.PickText, 1, true) then return false end
+        return not isPlayerPart(p)
+    end
+
+    local function restoreHolds()
+        for p, h in pairs(origHold) do
+            pcall(function() p.HoldDuration = h end)
+        end
+        table.clear(origHold)
+    end
+
+    local function scanPrompts(origin, now, dir)
+        if typeof(fireproximityprompt) ~= "function" then
+            if not warnedFire then
+                warnedFire = true
+                warn("[Pickup] executor ไม่มี fireproximityprompt")
+            end
+            return 0, 0, 0
+        end
+        local sent, total, near = 0, 0, 0
+        for p in pairs(prompts) do
+            if not p.Parent then
+                prompts[p] = nil
+            else
+                total = total + 1
+                if p.Enabled then
+                    local pos = promptPos(p)
+                    if pos then
+                        local lim = CFG.Range
+                        if CFG.PromptRangeCap then
+                            lim = math.min(lim, p.MaxActivationDistance)
+                        end
+                        if (origin - pos).Magnitude <= lim and wanted(p, dir) then
+                            near = near + 1
+                            local last = tried[p]
+                            if sent < CFG.MaxPerScan and (last == nil or now - last >= CFG.ItemCooldown) then
+                                tried[p] = now
+                                sent = sent + 1
+                                if p.HoldDuration > 0 then
+                                    origHold[p] = origHold[p] or p.HoldDuration
+                                    pcall(function() p.HoldDuration = 0 end)
+                                end
+                                pcall(fireproximityprompt, p)
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        return sent, total, near
+    end
+
+    conns[#conns + 1] = workspace.DescendantAdded:Connect(function(d)
+        if d:IsA("ProximityPrompt") then prompts[d] = true end
     end)
 
+    task.spawn(function()
+        local n = 0
+        for _, d in ipairs(workspace:GetDescendants()) do
+            if not alive() then return end
+            if d:IsA("ProximityPrompt") then prompts[d] = true end
+            n = n + 1
+            if n % 3000 == 0 then task.wait() end
+        end
+    end)
+
+    ---------------------------------------------------------------- main loop
+    conns[#conns + 1] = RunService.Heartbeat:Connect(function()
+        if not alive() or not CFG.Enabled then return end
+        local now = os.clock()
+        if now - lastScan < CFG.ScanEvery then return end
+        lastScan = now
+
+        local char = LP.Character
+        local root = char and char:FindFirstChild("HumanoidRootPart")
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        if not root or not root.Parent or not hum or hum.Health <= 0 then return end
+
+        local origin = root.Position
+        local dir = getFolder()
+
+        local sentP, total, near = 0, 0, 0
+        if CFG.UsePrompt then
+            sentP, total, near = scanPrompts(origin, now, dir)
+        end
+
+        local sentR = 0
+        if sentP == 0 and CFG.UseRemote and dir and now >= pausedUntil then
+            if ensureCounter() then
+                sentR = scanRemote(dir, origin, now)
+            end
+        end
+
+        if CFG.Debug and now - lastDbg >= CFG.DebugEvery then
+            lastDbg = now
+            print(string.format(
+                "[Pickup] prompt ทั้งหมด=%d ใกล้ที่เก็บได้=%d ส่ง(prompt)=%d ส่ง(remote)=%d | folder=%s ของในโฟลเดอร์=%d | counter=%s remote=%s",
+                total, near, sentP, sentR,
+                dir and dir.Name or "ไม่เจอ",
+                dir and #dir:GetChildren() or 0,
+                tostring(counter ~= nil), tostring(remote ~= nil)
+            ))
+        end
+    end)
+
+    ---------------------------------------------------------------- UI
     CheaterTab:Toggle({
         Title = "Pickup Items",
         Flag = "PickupEnabled",
@@ -1840,6 +1963,8 @@ do
                 pausedUntil = 0
                 lastFind = 0
                 ensureCounter()
+            else
+                restoreHolds()
             end
             print("🧲 Auto Pickup Items:", CFG.Enabled and "ON" or "OFF")
         end,
@@ -1850,9 +1975,12 @@ do
         env.PickupGen = (env.PickupGen or 0) + 1
         for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
         table.clear(conns)
+        restoreHolds()
+        table.clear(prompts)
         env.PickupStop = nil
     end
 end
+
 
 do
     local Players = game:GetService("Players")
