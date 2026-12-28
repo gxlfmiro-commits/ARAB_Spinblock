@@ -221,7 +221,7 @@ infoTab:Button({
         EdgeTolerance = 0.5,
         TeamCheck = true,
         SkipCrew = true,
-        SkipDowned = true,
+        SkipDowned = false,       -- false = ล็อกคนที่ล้ม (Downed) ด้วย ยิงซ้ำได้
         SkipSafeZone = true,
         Lead = 0,                 -- วินาที (0 = ปิด) ผูกกับ toggle Attack Anti lock
         LeadTime = 0.12,          -- ค่าที่ใช้ตอนเปิด toggle (ประมาณเอง ไม่ได้ยืนยันกับเซิร์ฟเวอร์)
@@ -357,12 +357,12 @@ infoTab:Button({
         end
         return list
     end
-
     local function usable(plr)
         if plr == LP or Excluded[plr.Name] then return nil end
         local char = plr.Character
         local hum = char and char:FindFirstChildOfClass("Humanoid")
         if not hum or hum.Health <= 0 or hum.Health <= CFG.MinHealthSkip then return nil end
+        if char:GetAttribute("FullyDead") == true then return nil end -- ตายสนิทแล้ว (ต่างจากล้ม)
         if CFG.TeamCheck and plr.Team ~= nil and plr.Team == LP.Team then return nil end
         if CFG.SkipDowned and char:GetAttribute("Downed") then return nil end
         if CFG.SkipSafeZone and (plr:GetAttribute("IsSafeZoneProtected") or LP:GetAttribute("IsSafeZoneProtected")
@@ -709,7 +709,6 @@ infoTab:Button({
         end
         print("[SilentAim] FixVisual: เบี่ยง castBullet แล้ว")
     end
-
     local function tryModule(m)
         local ok, t = pcall(require, m)
         if ok and type(t) == "table" then hookTable(t) end
@@ -1062,7 +1061,6 @@ infoTab:Button({
 CombatTab:Divider()
 CombatTab:Section({ Title = "Aim Silent :" })
 CombatTab:Space()
-
     CombatTab:Toggle({
         Title = "Aim Silent",
         Flag = "AimOn",
@@ -1121,6 +1119,13 @@ CombatTab:Space()
         Flag = "AimWallCheck",
         Value = not CFG.WallCheck,
         Callback = function(s) CFG.WallCheck = not s end,
+    })
+    CombatTab:Toggle({
+        Title = "Skip Downed Players",
+        Desc = "ปิด = ล็อกคนที่ล้มด้วย (ยิงซ้ำได้) | เปิด = ข้ามคนที่ล้ม",
+        Flag = "AimSkipDowned",
+        Value = CFG.SkipDowned,
+        Callback = function(s) CFG.SkipDowned = s end,
     })
 
     CombatTab:Slider({
@@ -1406,7 +1411,6 @@ do
         if not char then return end
         conns[#conns + 1] = char.DescendantAdded:Connect(onAdded)
     end
-
     local pg = LP:FindFirstChildOfClass("PlayerGui")
     if pg then conns[#conns + 1] = pg.DescendantAdded:Connect(onAdded) end
     conns[#conns + 1] = workspace.DescendantAdded:Connect(onAdded)
@@ -2048,12 +2052,12 @@ local okFC, errFC = pcall(function()
     local lp = Players.LocalPlayer
 
     local CFG = {
-        FOLDER = "Vehicles",
-        OWNER_FIELD = "OwnerUserId",
+        FOLDER = "PlayerCars",   -- แมพนี้: Workspace.PlayerCars.<ชื่อรถ> (ยืนยันจาก CarSpy)
+        OWNER_FIELD = "owner",   -- attribute "owner" บนตัวรถ = UserId เจ้าของ
         OWN_ONLY = true,
         Speed = 100,
         Height = 0,          -- 0 = ความสูงปกติของเกม (HEIGHT_BASE)
-        HEIGHT_BASE = 253,   -- ความสูง Y ปกติของเกม
+        HEIGHT_BASE = 833,   -- ค่าเริ่มต้นเท่านั้น: ตอนนั่งรถที่อยู่บนพื้น จะอ่านความสูงจริงมาแทนอัตโนมัติ (ดู attach)
         Depth = 10,          -- Y Offset (1-40)
         Underground = false, -- = Snap Down
         NoClip = false,
@@ -2074,6 +2078,7 @@ local okFC, errFC = pcall(function()
         BRING_LIFT = 3,      -- ดึงรถ: ยกสูงจากตัวละคร
         BRING_FRONT = 12,    -- ดึงรถ: ระยะห่างหน้าตัวละคร
         DEBUG = true,
+        DISABLE_CONSTRAINTS = true, -- ตอนบิน ปิด LinearVelocity/AlignOrientation ของรถชั่วคราว กันสู้กับฟิสิกส์เดิม (คืนค่าตอนลง/ปิด)
     }
     local DEPTH_MAX = 40
 
@@ -2097,7 +2102,7 @@ local okFC, errFC = pcall(function()
     local TRACK = Color3.fromRGB(222, 222, 226)
     local INK = Color3.fromRGB(58, 58, 60)
 
-    local enabled, joy, active, joyStart = false, Vector2.zero, nil, Vector2.zero
+    local enabled, joy, active, joyStart = true, Vector2.zero, nil, Vector2.zero -- เปิดไว้เลย นั่งรถตัวเองแล้วขึ้นทันที
     local curSeat, curCar
     local ctl, rot, vel = nil, CFrame.identity, Vector3.zero
     local needClip = false
@@ -2108,7 +2113,6 @@ local okFC, errFC = pcall(function()
         print("[FreeCar] " .. text)
         pcall(function() WindUI:Notify({ Title = "Free Car", Content = text, Duration = 3 }) end)
     end
-
     -- GUI อยู่นอก PlayerGui: เกมนี้แปะสกินหิมะ/กรอบทองทับทุกอย่างใน PlayerGui ทำให้ปุ่มเพี้ยน
     local pg = lp:FindFirstChildOfClass("PlayerGui") or lp:WaitForChild("PlayerGui", 5)
     if not pg then error("ไม่เจอ PlayerGui") end
@@ -2459,7 +2463,6 @@ local okFC, errFC = pcall(function()
             end)
         end
     end
-
         ---------------------------------------------------------------- รถ
     local function matchesMe(v)
         if v == lp or v == lp.UserId or v == lp.Name then return true end
@@ -2501,7 +2504,15 @@ local okFC, errFC = pcall(function()
         end
     end
 
+    local disabledCons = setmetatable({}, { __mode = "k" })
+    local function restoreCons()
+        for c in pairs(disabledCons) do
+            if c.Parent then pcall(function() c.Enabled = true end) end
+        end
+        table.clear(disabledCons)
+    end
     local function detach()
+        restoreCons()
         if ctl then
             local c = ctl
             ctl = nil
@@ -2517,11 +2528,33 @@ local okFC, errFC = pcall(function()
     end
     local function attach(root, seat, car)
         detach()
+        -- อ่านความสูงพื้นจริงของแมพนี้: ถ้ารถอยู่ใกล้พื้น (ยิงเส้นลง 10 studs เจอ) ให้ความสูงตอนนี้เป็น Height 0
+        if not CFG.Underground then
+            pcall(function()
+                local P0 = car:GetPivot()
+                local rp = RaycastParams.new()
+                rp.FilterType = Enum.RaycastFilterType.Exclude
+                local ex = { car }
+                if lp.Character then ex[#ex + 1] = lp.Character end
+                rp.FilterDescendantsInstances = ex
+                if workspace:Raycast(P0.Position, Vector3.new(0, -10, 0), rp) then
+                    CFG.HEIGHT_BASE = P0.Position.Y
+                end
+            end)
+        end
         ctl = { root = root, car = car, noseLocal = root.CFrame:VectorToObjectSpace(seat.CFrame.LookVector) }
         rot = root.CFrame.Rotation
         vel = Vector3.zero
         vyCur = 0
         refreshParts(car, true)
+        if CFG.DISABLE_CONSTRAINTS then
+            for _, d in ipairs(car:GetDescendants()) do
+                if (d:IsA("LinearVelocity") or d:IsA("AlignOrientation")) and d.Enabled then
+                    disabledCons[d] = true
+                    pcall(function() d.Enabled = false end)
+                end
+            end
+        end
         if CFG.DEBUG then
             local list = {}
             for k, v in pairs(car:GetAttributes()) do list[#list + 1] = k .. "=" .. tostring(v) end
@@ -2792,7 +2825,6 @@ local okFC, errFC = pcall(function()
         notify(enabled and "เปิดรถอิสระ: ขึ้นรถของตัวเองแล้วลากจอย (คอม: WASD) เลื่อน Y Offset ปรับความลึก เปิด Snap Down (คอม: Z) เพื่อวาร์ปลงทันที" or "ปิดรถอิสระ")
     end
     _G.FlyCar = setEnabled
-
     ---------------------------------------------------------------- ระบบคอม: สลับอัตโนมัติตามอินพุตล่าสุด
     -- แตะจอ = โหมดมือถือ (แสดงจอย) | เมาส์/คีย์บอร์ด = โหมดคอม (ซ่อนจอย, WASD เดิน, Z = Snap Down)
     local UIT = Enum.UserInputType
@@ -2937,8 +2969,8 @@ local okFC, errFC = pcall(function()
             CarTab:Toggle({
                 Title = "🚗 Free Car (รถบิน)",
                 Desc = "ขึ้นรถของตัวเองแล้วลากจอย (คอม: WASD) | Y Offset = ความลึก | Snap Down (คอม: Z) = วาร์ปลง/ขึ้นทันที | ลากแผงเพื่อย้าย",
-                Flag = "FlyCar",
-                Value = false,
+                Flag = "FlyCarAuto",
+                Value = true,
                 Callback = setEnabled,
             })
             CarTab:Slider({
@@ -2950,7 +2982,7 @@ local okFC, errFC = pcall(function()
             })
             CarTab:Slider({
                 Title = "Height (ความสูง)",
-                Desc = "0 = 253 (ความสูงปกติของเกม) มากขึ้น = ลอยสูงขึ้น",
+                Desc = "0 = ความสูงตอนขึ้นรถ (อ่านจากพื้นอัตโนมัติ) มากขึ้น = ลอยสูงขึ้น",
                 Flag = "FlyCarHeight",
                 Value = { Min = 0, Max = 400, Default = CFG.Height },
                 Callback = function(v) CFG.Height = v end,
@@ -2964,6 +2996,13 @@ local okFC, errFC = pcall(function()
                     CFG.NoClip = s
                     if not s then restoreClip() end
                 end,
+            })
+            CarTab:Toggle({
+                Title = "🚗 ปิดแรงขับเดิมตอนบิน",
+                Desc = "ปิด LinearVelocity/AlignOrientation ของรถชั่วคราวตอนใช้รถบิน (คืนค่าตอนลงรถ) ถ้ารถบินแล้วสั่น/ไม่ไป ลองสลับสวิตช์นี้",
+                Flag = "FlyCarOverride",
+                Value = CFG.DISABLE_CONSTRAINTS,
+                Callback = function(s) CFG.DISABLE_CONSTRAINTS = s end,
             })
             CarTab:Button({
                 Title = "🚗 Bring Car (ดึงรถ)",
@@ -2999,7 +3038,7 @@ local CFG = {
     ATM_OFFSET = Vector3.new(4, 0, 0),
     ATM_CAR_OFFSET = Vector3.new(14, 0, 0),
     PARK_POS = Vector3.new(-934, 833, -76),
-    REPAIR_AT = 0.6,
+    REPAIR_AT = 1,        -- ซ่อมทันทีที่เลือดต่ำกว่าเต็มแม้นิดเดียว (บอทฟาร์มใช้ค่านี้ด้วย)
     GROUND_Y = 829.5,
     CAR_FAR = 100,
     SHOP_RADIUS = 60,
@@ -4194,8 +4233,67 @@ local function number(text)
     local n = tonumber((tostring(text):gsub("[,%s$]", "")))
     return n and n > 0 and math.floor(n) or nil
 end
-farmingTab:Toggle({
-    Title = "ซ่อมรถอัตโนมัติ (HP ต่ำกว่า 60%)",
+-- ซ่อมรถทันทีที่เลือดลด (ทำงานได้แม้ไม่ได้เปิดบอทฟาร์ม) | ชื่อ attribute/remote อ้างจากโค้ดซ่อมรถของบอทฟาร์มด้านบน
+do
+    local busy, last = false, {}
+    local function fireRepair(name)
+        local action = remote("CarAction")
+        if not action then return end
+        local cost = lp:GetAttribute("CarRepairCost_" .. name) or 0
+        if cost <= 0 or stat("Money") < cost then return end -- ยังไม่มีราคาซ่อม หรือเงินไม่พอ: รอรอบหน้า
+        local hp = lp:GetAttribute("CarHP_" .. name)
+        local mark = last[name]
+        if mark and mark.hp == hp and os.clock() - mark.t < 2.5 then return end -- นัดก่อนยังรอผล
+        if mark and os.clock() - mark.t < 0.3 then return end
+        last[name] = { hp = hp, t = os.clock() }
+        action:FireServer("repair", name)
+    end
+    local function wreck(name)
+        busy = true
+        pcall(function()
+            local action = remote("CarAction")
+            if not action then return end
+            if lp:GetAttribute("CarSpawned_" .. name) then
+                action:FireServer("despawn", name)
+                local t0 = os.clock()
+                while alive and os.clock() - t0 < 6 and lp:GetAttribute("CarSpawned_" .. name) do task.wait(0.1) end
+            end
+            local t0 = os.clock()
+            while alive and os.clock() - t0 < 5 and (lp:GetAttribute("CarRepairCost_" .. name) or 0) <= 0 do task.wait(0.1) end
+            local cost = lp:GetAttribute("CarRepairCost_" .. name) or 0
+            if cost > 0 and stat("Money") >= cost then
+                action:FireServer("repair", name)
+                task.wait(1.5)
+            end
+        end)
+        busy = false
+    end
+    task.spawn(function()
+        while alive do
+            task.wait(0.15)
+            if CFG.AUTO_REPAIR and not busy then
+                for key, max in pairs(lp:GetAttributes()) do
+                    local name = string.match(key, "^CarMax_(.+)$")
+                    if name and type(max) == "number" and max > 0 and lp:GetAttribute("CarSpawned_" .. name) then
+                        local hp = lp:GetAttribute("CarHP_" .. name)
+                        if type(hp) == "number" and hp < max then
+                            if hp > 0 then
+                                fireRepair(name)
+                            elseif not running then -- ซากรถ: ต้องเก็บก่อนซ่อม (ตอนบอทฟาร์มทำงาน ให้บอทจัดการเอง)
+                                task.spawn(wreck, name)
+                                break
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end)
+end
+CarTab:Toggle({
+    Title = "🔧 ซ่อมรถอัตโนมัติ (เลือดลดนิดเดียวก็ซ่อม)",
+    Desc = "ซ่อมทันทีที่เลือดรถต่ำกว่าเต็ม (ต้องมีเงินพอจ่ายค่าซ่อม)",
+    Flag = "AutoRepairCar2",
     Value = CFG.AUTO_REPAIR,
     Callback = function(value)
         CFG.AUTO_REPAIR = value
@@ -4310,7 +4408,7 @@ do
             end
         end
     end)
-    farmingTab:Toggle({
+    CheaterTab:Toggle({
         Title = "เกิดใหม่อัตโนมัติ",
         Flag = "AutoRespawn",
         Value = false,
@@ -4947,3 +5045,10 @@ do
         end)
     end
 end
+
+
+
+
+
+
+
