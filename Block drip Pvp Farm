@@ -1321,7 +1321,15 @@ do
         end
     end)
 
-    CheaterTab:Toggle({
+    CheaterTab:Slider({
+        Title = "Float Speed",
+        Flag = "InfJumpSpeed",
+        Step = 1,
+        Value = { Min = 10, Max = 100, Default = CFG.FloatSpeed },
+        Callback = function(v) CFG.FloatSpeed = v end,
+    })
+
+   CheaterTab:Toggle({
         Title = "Infinite Jump (Hold to Float)",
         Flag = "InfJump",
         Value = false,
@@ -1329,14 +1337,6 @@ do
             CFG.Enabled = v
             heldTime = 0
         end,
-    })
-
-    CheaterTab:Slider({
-        Title = "Float Speed",
-        Flag = "InfJumpSpeed",
-        Step = 1,
-        Value = { Min = 10, Max = 100, Default = CFG.FloatSpeed },
-        Callback = function(v) CFG.FloatSpeed = v end,
     })
 
     env.InfJumpStop = function()
@@ -1646,341 +1646,6 @@ do
         end,
     })
 end
-
-do
-    local Players = game:GetService("Players")
-    local RS = game:GetService("ReplicatedStorage")
-    local RunService = game:GetService("RunService")
-    local LP = Players.LocalPlayer
-
-    local env = (typeof(getgenv) == "function" and getgenv()) or _G
-    if env.PickupStop then pcall(env.PickupStop) end
-    env.PickupGen = (env.PickupGen or 0) + 1
-    local GEN = env.PickupGen
-    local function alive() return env.PickupGen == GEN end
-
-    local CFG = {
-        Enabled = false,
-        Range = 15,
-        PromptRangeCap = true,   -- true = ไม่เกิน MaxActivationDistance ของ prompt; ลอง false ถ้าอยากทดสอบว่าเซิร์ฟเวอร์เช็คระยะไหม
-        ScanEvery = 0.15,
-        ItemCooldown = 0.6,
-        MaxPerScan = 3,
-        MaxInFlight = 4,
-        FailLimit = 5,
-        Backoff = 3,
-        UsePrompt = true,        -- ทางหลัก: fireproximityprompt
-        UseRemote = true,        -- ทางสำรอง: เรียก remote ตรง (ใช้เมื่อทางหลักไม่ได้ส่งอะไรเลย)
-        PickText = "pick",       -- ActionText ของ prompt ที่ถือว่าเป็นการเก็บของ (ตัวพิมพ์เล็ก)
-        LogState = true,
-        Debug = true,
-        DebugEvery = 3,
-    }
-
-    local conns = {}
-    local counter = nil
-    local remote = nil
-    local folder = nil
-    local lastFolderCheck = 0
-    local lastScan = 0
-    local lastFind = 0
-    local lastDbg = 0
-    local findBusy = false
-    local inFlight = 0
-    local fails = 0
-    local pausedUntil = 0
-    local warnedGc = false
-    local warnedFire = false
-    local tried = setmetatable({}, { __mode = "k" })
-    local prompts = setmetatable({}, { __mode = "k" })
-    local origHold = setmetatable({}, { __mode = "k" })
-
-    ---------------------------------------------------------------- remote route (เดิม)
-    local function findCounter()
-        if typeof(getgc) ~= "function" then
-            if not warnedGc then
-                warnedGc = true
-                warn("[Pickup] executor ไม่มี getgc")
-            end
-            return nil
-        end
-        local ok, list = pcall(getgc, true)
-        if not ok or type(list) ~= "table" then return nil end
-        for i = 1, #list do
-            local obj = list[i]
-            if type(obj) == "table" then
-                local okRaw, ev, fn = pcall(function()
-                    return rawget(obj, "event"), rawget(obj, "func")
-                end)
-                if okRaw and ev ~= nil and type(fn) == "number" then
-                    return obj
-                end
-            end
-        end
-        return nil
-    end
-
-    local function ensureCounter()
-        if counter then return true end
-        if findBusy then return false end
-        if os.clock() - lastFind < 2 then return false end
-        findBusy = true
-        lastFind = os.clock()
-        task.spawn(function()
-            local c = findCounter()
-            if c and alive() then
-                counter = c
-                if CFG.LogState then print("[Pickup] เจอตัวนับแล้ว") end
-            end
-            findBusy = false
-        end)
-        return false
-    end
-
-    local function getRemote()
-        if remote and remote.Parent then return remote end
-        local dir = RS:FindFirstChild("Remotes")
-        local r = dir and dir:FindFirstChild("Get")
-        if r and r:IsA("RemoteFunction") then remote = r end
-        return remote
-    end
-
-    local function netGet(...)
-        local c = counter
-        local r = getRemote()
-        if not c or not r then return "skip" end
-        local cur = rawget(c, "func")
-        if type(cur) ~= "number" then
-            counter = nil
-            return "skip"
-        end
-        local n = cur + 1
-        c.func = n
-        local args = table.pack(...)
-        local ok, res = pcall(function()
-            return r:InvokeServer(n, table.unpack(args, 1, args.n))
-        end)
-        if ok then return "ok", res end
-        return "err", res
-    end
-
-    local function getFolder()
-        if folder and folder.Parent then return folder end
-        local now = os.clock()
-        if now - lastFolderCheck < 1 then return nil end
-        lastFolderCheck = now
-        folder = workspace:FindFirstChild("DroppedItems") or workspace:FindFirstChild("DroppedItem")
-        return folder
-    end
-
-    local function itemPos(item)
-        if item:IsA("Model") then
-            local ok, cf = pcall(item.GetPivot, item)
-            if ok and cf then return cf.Position end
-            return nil
-        elseif item:IsA("BasePart") then
-            return item.Position
-        end
-        return nil
-    end
-
-    local function onResult(status, res)
-        if not alive() then return end
-        if status == "ok" then
-            fails = 0
-        elseif status == "err" then
-            fails = fails + 1
-            if fails >= CFG.FailLimit then
-                fails = 0
-                counter = nil
-                remote = nil
-                lastFind = 0
-                pausedUntil = os.clock() + CFG.Backoff
-                if CFG.LogState then
-                    warn("[Pickup] พังติดกัน รีเซ็ตแล้วพัก " .. CFG.Backoff .. " วิ: " .. tostring(res))
-                end
-            end
-        end
-    end
-
-    local function scanRemote(dir, origin, now)
-        local sent = 0
-        for _, item in ipairs(dir:GetChildren()) do
-            if sent >= CFG.MaxPerScan or inFlight >= CFG.MaxInFlight then break end
-            local last = tried[item]
-            if item.Parent and (last == nil or now - last >= CFG.ItemCooldown) then
-                local pos = itemPos(item)
-                if pos and (origin - pos).Magnitude <= CFG.Range then
-                    tried[item] = now
-                    sent = sent + 1
-                    inFlight = inFlight + 1
-                    task.spawn(function()
-                        local status, res = netGet("pickup_dropped_item", item)
-                        inFlight = math.max(inFlight - 1, 0)
-                        onResult(status, res)
-                    end)
-                end
-            end
-        end
-        return sent
-    end
-
-    ---------------------------------------------------------------- prompt route (ใหม่)
-    local function promptPos(p)
-        local par = p.Parent
-        if not par then return nil end
-        if par:IsA("Attachment") then return par.WorldPosition end
-        return itemPos(par)
-    end
-
-    local function isPlayerPart(inst)
-        for _, pl in ipairs(Players:GetPlayers()) do
-            local ch = pl.Character
-            if ch and inst:IsDescendantOf(ch) then return true end
-        end
-        return false
-    end
-
-    -- prompt ใต้โฟลเดอร์ของที่ดรอป = เอาเลย
-    -- นอกนั้นต้องมี ActionText ตรงกับ PickText และต้องไม่ใช่ prompt ที่ติดตัวผู้เล่น (CarryPickupPrompt)
-    local function wanted(p, dir)
-        if dir and p:IsDescendantOf(dir) then return true end
-        local act = string.lower(p.ActionText or "")
-        if not string.find(act, CFG.PickText, 1, true) then return false end
-        return not isPlayerPart(p)
-    end
-
-    local function restoreHolds()
-        for p, h in pairs(origHold) do
-            pcall(function() p.HoldDuration = h end)
-        end
-        table.clear(origHold)
-    end
-
-    local function scanPrompts(origin, now, dir)
-        if typeof(fireproximityprompt) ~= "function" then
-            if not warnedFire then
-                warnedFire = true
-                warn("[Pickup] executor ไม่มี fireproximityprompt")
-            end
-            return 0, 0, 0
-        end
-        local sent, total, near = 0, 0, 0
-        for p in pairs(prompts) do
-            if not p.Parent then
-                prompts[p] = nil
-            else
-                total = total + 1
-                if p.Enabled then
-                    local pos = promptPos(p)
-                    if pos then
-                        local lim = CFG.Range
-                        if CFG.PromptRangeCap then
-                            lim = math.min(lim, p.MaxActivationDistance)
-                        end
-                        if (origin - pos).Magnitude <= lim and wanted(p, dir) then
-                            near = near + 1
-                            local last = tried[p]
-                            if sent < CFG.MaxPerScan and (last == nil or now - last >= CFG.ItemCooldown) then
-                                tried[p] = now
-                                sent = sent + 1
-                                if p.HoldDuration > 0 then
-                                    origHold[p] = origHold[p] or p.HoldDuration
-                                    pcall(function() p.HoldDuration = 0 end)
-                                end
-                                pcall(fireproximityprompt, p)
-                            end
-                        end
-                    end
-                end
-            end
-        end
-        return sent, total, near
-    end
-
-    conns[#conns + 1] = workspace.DescendantAdded:Connect(function(d)
-        if d:IsA("ProximityPrompt") then prompts[d] = true end
-    end)
-
-    task.spawn(function()
-        local n = 0
-        for _, d in ipairs(workspace:GetDescendants()) do
-            if not alive() then return end
-            if d:IsA("ProximityPrompt") then prompts[d] = true end
-            n = n + 1
-            if n % 3000 == 0 then task.wait() end
-        end
-    end)
-
-    ---------------------------------------------------------------- main loop
-    conns[#conns + 1] = RunService.Heartbeat:Connect(function()
-        if not alive() or not CFG.Enabled then return end
-        local now = os.clock()
-        if now - lastScan < CFG.ScanEvery then return end
-        lastScan = now
-
-        local char = LP.Character
-        local root = char and char:FindFirstChild("HumanoidRootPart")
-        local hum = char and char:FindFirstChildOfClass("Humanoid")
-        if not root or not root.Parent or not hum or hum.Health <= 0 then return end
-
-        local origin = root.Position
-        local dir = getFolder()
-
-        local sentP, total, near = 0, 0, 0
-        if CFG.UsePrompt then
-            sentP, total, near = scanPrompts(origin, now, dir)
-        end
-
-        local sentR = 0
-        if sentP == 0 and CFG.UseRemote and dir and now >= pausedUntil then
-            if ensureCounter() then
-                sentR = scanRemote(dir, origin, now)
-            end
-        end
-
-        if CFG.Debug and now - lastDbg >= CFG.DebugEvery then
-            lastDbg = now
-            print(string.format(
-                "[Pickup] prompt ทั้งหมด=%d ใกล้ที่เก็บได้=%d ส่ง(prompt)=%d ส่ง(remote)=%d | folder=%s ของในโฟลเดอร์=%d | counter=%s remote=%s",
-                total, near, sentP, sentR,
-                dir and dir.Name or "ไม่เจอ",
-                dir and #dir:GetChildren() or 0,
-                tostring(counter ~= nil), tostring(remote ~= nil)
-            ))
-        end
-    end)
-
-    ---------------------------------------------------------------- UI
-    CheaterTab:Toggle({
-        Title = "Pickup Items",
-        Flag = "PickupEnabled",
-        Value = false,
-        Callback = function(state)
-            CFG.Enabled = state and true or false
-            if CFG.Enabled then
-                fails = 0
-                pausedUntil = 0
-                lastFind = 0
-                ensureCounter()
-            else
-                restoreHolds()
-            end
-            print("🧲 Auto Pickup Items:", CFG.Enabled and "ON" or "OFF")
-        end,
-    })
-
-    env.PickupStop = function()
-        CFG.Enabled = false
-        env.PickupGen = (env.PickupGen or 0) + 1
-        for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
-        table.clear(conns)
-        restoreHolds()
-        table.clear(prompts)
-        env.PickupStop = nil
-    end
-end
-
 
 do
     local Players = game:GetService("Players")
@@ -2732,6 +2397,9 @@ do
         DefaultColor = Color3.fromRGB(200, 200, 200), -- สีขอบเมื่อไม่รู้สีของไอเทมนั้น
         SkipCash = true,         -- ข้ามของที่มี attribute CashValue (เงิน)
         IconSize = 26,
+        IconCorner = 6,          -- ความโค้งมุมของรูปสี่เหลี่ยม (พิกเซล)
+        RingSize = 36,           -- ขนาดวงแหวนที่ครอบของ (พิกเซล)
+        RingSoftness = 0.55,     -- 0 = สีไอเทมเต็ม, 1 = ขาว (ยิ่งมากยิ่งอ่อน)
     }
 
     -- ความหายากจริงของเกมหาไม่เจอ จึงแบ่งสีตามหมวด (แก้ได้) และสีตามชื่อระดับในชื่อไอเทม
@@ -2783,62 +2451,147 @@ do
 
     -- รูปที่ item_collect เจอ (ถ้ารูปไหนไม่ขึ้น แปลว่าเป็นไอดีแบบ Decal ให้ลบบรรทัดนั้นทิ้ง)
     local ICONS = {
+        -- ปืน
         AK47 = "rbxassetid://124555430577178",
+        AUG = "rbxassetid://83729841153733",
+        AWP = "rbxassetid://126356167274927",
+        Anaconda = "rbxassetid://132781174839844",
+        C9 = "rbxassetid://79659079988022",
+        Crossbow = "rbxassetid://89240642376715",
+        ["Double Barrel"] = "rbxassetid://83625765638039",
+        Draco = "rbxassetid://120937616266903",
+        G3 = "rbxassetid://133411291398002",
+        Glock = "rbxassetid://97846154366870",
+        ["Hunting Rifle"] = "rbxassetid://81547704965153",
+        M16 = "rbxassetid://74321352408872",
+        M24 = "rbxassetid://73387965982603",
+        M249 = "rbxassetid://80044343904275",
+        MP5 = "rbxassetid://80501079489777",
+        Marlin = "rbxassetid://80584296389897",
+        P226 = "rbxassetid://92521100297776",
+        RPG = "rbxassetid://138426000142807",
+        Remington = "rbxassetid://101271375930409",
+        Sawnoff = "rbxassetid://90588305892707",
+        Skorpion = "rbxassetid://105318377951686",
+        Uzi = "rbxassetid://109290695652338",
+        ["Firework Launcher"] = "rbxassetid://88284317820274",
+        ["Pumpkin Launcher"] = "rbxassetid://72785597058908",
+        ["Snowball RPG"] = "rbxassetid://135566855708059",
+        Taser = "rbxassetid://125681892349691",
+        -- ของระเบิด/ของขว้าง
+        Grenade = "rbxassetid://91702588622611",
+        Molotov = "rbxassetid://109158861273815",
+        ["Fire Cracker"] = "rbxassetid://128001874506461",
+        ["Pumpkin Bomb"] = "rbxassetid://114705247671595",
+        Snowball = "rbxassetid://79271231731577",
+        ["Jerry Can"] = "rbxassetid://99574878039842",
+        -- อาวุธประชิด
         AxeForWork = "rbxassetid://101111222312507",
+        ["Barbed Baseball Bat"] = "rbxassetid://124187547787390",
         ["Baseball Bat"] = "rbxassetid://70390201507839",
         baseball_bat = "rbxassetid://110134574830272",
         ["Metal Baseball Bat"] = "rbxassetid://70685459891353",
         Bottle = "rbxassetid://94246149678829",
         ["Bowling Pin"] = "rbxassetid://113227782711081",
         Brick = "rbxassetid://91356488055288",
-        ["Bronze Mop"] = "rbxassetid://82833205175515",
-        BronzeSteak = "rbxassetid://73134560256016",
-        ["Bull Energy"] = "rbxassetid://92120615566345",
         ["Butcher Knife"] = "rbxassetid://85388477314759",
-        C9 = "rbxassetid://79659079988022",
         ["Chair Leg"] = "rbxassetid://114469903068875",
         ["Cinder Block"] = "rbxassetid://78175722250105",
         ["Combat Axe"] = "rbxassetid://88977576372031",
         Crowbar = "rbxassetid://90424115101219",
-        ["Diamond Mop"] = "rbxassetid://116898350978149",
-        DiamondSteak = "rbxassetid://78287367434025",
-        Draco = "rbxassetid://120937616266903",
         ["Dumbbell Plate"] = "rbxassetid://111826224581895",
-        ["Fire Cracker"] = "rbxassetid://128001874506461",
-        G3 = "rbxassetid://133411291398002",
-        Glass = "rbxassetid://122029753893958",
-        Glock = "rbxassetid://97846154366870",
-        ["Gold Mop"] = "rbxassetid://126972994127039",
-        GoldenSteak = "rbxassetid://129264619893382",
-        Grenade = "rbxassetid://91702588622611",
-        ["Jerry Can"] = "rbxassetid://99574878039842",
+        ["Frying Pan"] = "rbxassetid://89200286532524",
+        Hammer = "rbxassetid://78007467805546",
         Machette = "rbxassetid://137560461839499",
         ["Metal Pipe"] = "rbxassetid://88009218092973",
-        Molotov = "rbxassetid://109158861273815",
-        ["Monster X"] = "rbxassetid://129744319386702",
-        Mop = "rbxassetid://71489031926594",
-        P226 = "rbxassetid://92521100297776",
-        PlatinumSteak = "rbxassetid://129264619893382",
+        ["Nailed Wooden Board"] = "rbxassetid://133582084670866",
         ["Pool Cue"] = "rbxassetid://114421588409525",
-        ["Pumpkin Bomb"] = "rbxassetid://114705247671595",
         Rock = "rbxassetid://128247515942106",
+        ["Rolling Pin"] = "rbxassetid://102775377780090",
         ["Rusty Shovel"] = "rbxassetid://92733711956764",
-        ["Silver Mop"] = "rbxassetid://80263199623205",
-        SilverSteak = "rbxassetid://129264619893382",
         Shank = "rbxassetid://73963170829473",
+        Shovel = "rbxassetid://73431400264733",
         ["Sledge Hammer"] = "rbxassetid://93546683073527",
-        Snowball = "rbxassetid://79271231731577",
-        Steak = "rbxassetid://129264619893382",
         Switchblade = "rbxassetid://93060515735865",
         ["Tactical Axe"] = "rbxassetid://128521472487967",
         ["Tactical Knife"] = "rbxassetid://138188463918911",
+        ["Wooden Board"] = "rbxassetid://73302633976873",
         Wrench = "rbxassetid://78671837243529",
+        Glass = "rbxassetid://122029753893958",
+        Mop = "rbxassetid://71489031926594",
+        ["Bronze Mop"] = "rbxassetid://82833205175515",
+        ["Silver Mop"] = "rbxassetid://80263199623205",
+        ["Gold Mop"] = "rbxassetid://126972994127039",
+        ["Diamond Mop"] = "rbxassetid://116898350978149",
+        -- รักษา
+        Bandage = "rbxassetid://135140124942347",
+        ["Blood Bag"] = "rbxassetid://111611935967999",
+        ["Emergency Care Kit"] = "rbxassetid://78849150347629",
+        ["First Aid Kit"] = "rbxassetid://128659636079830",
+        ["Pain Relief"] = "rbxassetid://107457114125762",
+        -- กิน/ดื่ม
+        ["Bull Energy"] = "rbxassetid://92120615566345",
+        ["Energy Bar Max"] = "rbxassetid://82121865653957",
+        ["Energy Shot"] = "rbxassetid://82182210950828",
+        ["Monster X"] = "rbxassetid://129744319386702",
+        Milkshake = "rbxassetid://128458184181845",
+        ["Pre Workout"] = "rbxassetid://88897865376026",
+        ["Soda Can"] = "rbxassetid://117584200477883",
+        Steak = "rbxassetid://95786995291233",
+        BronzeSteak = "rbxassetid://73134560256016",
+        SilverSteak = "rbxassetid://138714572747766",
+        GoldenSteak = "rbxassetid://129264619893382",
+        PlatinumSteak = "rbxassetid://129264619893382",
+        DiamondSteak = "rbxassetid://78287367434025",
+        -- ปลา/คันเบ็ด
+        Anglerfish = "rbxassetid://77399331266451",
+        Bass = "rbxassetid://114561222896728",
+        Coelacanth = "rbxassetid://88729813434410",
+        Dolphinfish = "rbxassetid://108908875093688",
+        ["Northern Pike"] = "rbxassetid://110648280997512",
+        Oarfish = "rbxassetid://92559455671838",
+        Perch = "rbxassetid://104338399262764",
+        Pufferfish = "rbxassetid://100081831325441",
+        Sailfish = "rbxassetid://102394127485648",
+        Salmon = "rbxassetid://87917323524226",
+        Shark = "rbxassetid://91773842249460",
+        Tuna = "rbxassetid://71452026736657",
+        FishingRodRegular = "rbxassetid://120270558984957",
+        FishingRodAdvanced = "rbxassetid://94427395074184",
+        FishingRodPro = "rbxassetid://106570831786716",
+        FishingRodUltimate = "rbxassetid://75257833138570",
+        -- ฟาร์ม
+        CornSeeds = "rbxassetid://99549647180678",
+        PumpkinSeeds = "rbxassetid://111362246268932",
+        SunflowerSeeds = "rbxassetid://118660731306618",
+        TomatoSeeds = "rbxassetid://80442497229024",
+        GoldenPumpkinSeeds = "rbxassetid://103117195556423",
+        GoldenTomatoSeeds = "rbxassetid://122690846515397",
+        OrganicFertilizer = "rbxassetid://95082122023519",
+        RegularFertilizer = "rbxassetid://113138762786432",
+        RegularPot = "rbxassetid://106359480402687",
+        GoldenPot = "rbxassetid://123770892561188",
+        DiamondPot = "rbxassetid://122526796647541",
+        RegularSoil = "rbxassetid://122514227919196",
+        PremiumSoil = "rbxassetid://73811326167326",
+        WateringCan = "rbxassetid://77319738963842",
         corn = "rbxassetid://96688476475221",
+        pumpkin = "rbxassetid://111362246268932",
+        tomato = "rbxassetid://97279929383417",
+        sunflower = "rbxassetid://85562122567742",
         golden_pumpkin = "rbxassetid://103117195556423",
         golden_tomato = "rbxassetid://97279929383417",
-        pumpkin = "rbxassetid://111362246268932",
-        sunflower = "rbxassetid://85562122567742",
-        tomato = "rbxassetid://97279929383417",
+        -- อื่นๆ / อุปกรณ์เสริมปืน
+        Lockpick = "rbxassetid://108640513128521",
+        Dice = "rbxassetid://120816794952624",
+        Jar = "rbxassetid://72827174779777",
+        Mug = "rbxassetid://107172522182735",
+        ["Spray Can"] = "rbxassetid://102803848703617",
+        Barrel = "rbxassetid://126836346446393",
+        Scope = "rbxassetid://106675514581226",
+        Grip = "rbxassetid://108418063549509",
+        Mag = "rbxassetid://105053488839125",
+        Underbarrel = "rbxassetid://101780465653786",
     }
 
     local colorOf = {}
@@ -2857,19 +2610,51 @@ do
     -- ใส่ทับเป็นรายชิ้นได้ เช่น ["M16"] = { color = Color3.fromRGB(255, 170, 0), icon = "rbxassetid://123" }
     local ITEMS = {}
 
-    -- สีความหายากจริงของเกม
+    -- สีของแต่ละระดับ (ชื่อระดับ -> สี) เพิ่ม/แก้สีได้
     local RARITY_COLORS = {
-        ["Common"] = Color3.fromRGB(230, 224, 224),
-        ["Uncommon"] = Color3.fromRGB(200, 230, 200),
-        ["Rare"] = Color3.fromRGB(160, 200, 255),
-        ["Epic"] = Color3.fromRGB(200, 160, 255),
-        ["Legendary"] = Color3.fromRGB(255, 200, 120),
-        ["Omega"] = Color3.fromRGB(255, 120, 120),
+        ["Omega"] = Color3.fromRGB(255, 60, 60),        -- แดง
+        ["Legendary"] = Color3.fromRGB(255, 200, 40),   -- ทอง
+        ["Epic"] = Color3.fromRGB(170, 80, 255),        -- ม่วง
+        ["Rare"] = Color3.fromRGB(70, 150, 255),        -- ฟ้า
+        ["Uncommon"] = Color3.fromRGB(90, 220, 110),    -- เขียว
+        ["Common"] = Color3.fromRGB(225, 225, 225),     -- ขาว
+        -- ระดับของกระสุน (สีเดาไว้ก่อน แก้เองได้)
+        ["Basic"] = Color3.fromRGB(190, 190, 190),
+        ["Advanced"] = Color3.fromRGB(90, 210, 120),
+        ["Superior"] = Color3.fromRGB(90, 150, 255),
+        ["Elite"] = Color3.fromRGB(210, 100, 255),
     }
 
-    -- ชื่อไอเทม -> ความหายาก (ใส่เองได้ เช่น ["M16"] = "Rare")
-    -- ถ้ารัน rarity_find.lua ก่อน มันจะเซ็ต env.ItemRarityMap ให้ ESP ใช้ต่อทันที
+    -- ใส่ชื่อไอเทมลงในระดับที่ต้องการ เช่น Omega = { "AK47", "RPG" },
+    -- ไอเทมที่ไม่ได้ใส่ในกลุ่มไหนจะใช้สีตามหมวดเหมือนเดิม
+    -- ชื่อต้องตรงตัวอักษรเป๊ะ (ดูรายการอ้างอิงด้านล่าง)
+    local RARITY_LIST = {
+        Omega = { "AWP", "Anaconda", "M249", "Snowball RPG"
+        },
+        Legendary = { "AK47", "AUG", "Crossbow", "M16", "MP5", "RPG", "Remington", "Pumpkin Launcher", "Tactical Axe", "Tactical Knife",
+        },
+        Epic = { "Double Barrel", "Draco", "Skorpion", "Firework Launcher", "Grenade", "Molotov", "Pumpkin Bomb", "Machette", "Shovel", "First Aid Kit", "Energy Shot",
+        },
+        Rare = { "Glock", "Hunting Rifle", "M24", "P226", "Sawnoff", "Uzi", "Barbed Baseball Bat", "Metal Baseball Bat", "Butcher Knife", "Cinder Block", "Combat Axe", "Frying Pan", "Switchblade", "Wrench",
+        "Switchblade", "Diamond Mop", "Blood Bag", "Emergency Care Kit",
+        },
+        Uncommon = { "C9", "G3", "Fire Cracker", "Baseball Bat", "Brick", "Crowbar", "Dumbbell Plate", "Hammer", "Metal Pipe", "Nailed Wooden Board", "Rusty Shovel", "Silver Mop", "Gold Mop", "Bull Energy",
+        },
+        Common = {  "Taser", "Snowball", "Jerry Can", "Bottle", "Bowling Pin", "Chair Leg", "Pool Cue", "Rock", "Rolling Pin", "Shank", "Wooden Board", "Glass", "Mop", "Bronze Mop", "Bandage", "Pain Relief",
+        },
+        -- ระดับกระสุน (รู้จากข้อมูลที่เก็บมา)
+        Basic = { "Rifle Ammo" },
+        Advanced = { "Pistol Ammo" },
+        Superior = { "Shotgun Ammo", "Snowball Rockets" },
+        Elite = { "Rocket Ammo" },
+    }
+
+    -- ชื่อไอเทม -> ความหายาก (สร้างจาก RARITY_LIST อัตโนมัติ ไม่ต้องแก้)
+    -- ถ้ารัน rarity_find.lua ก่อน มันจะเซ็ต env.ItemRarityMap ให้ ESP ใช้ทับทันที
     local RARITY = {}
+    for rarity, names in pairs(RARITY_LIST) do
+        for _, n in ipairs(names) do RARITY[n] = rarity end
+    end
 
     local function rarityColor(name)
         local map = env.ItemRarityMap
@@ -2970,51 +2755,66 @@ do
         gui.LightInfluence = 0
         gui.MaxDistance = CFG.MaxDistance
         gui.ResetOnSpawn = false
-        gui.Size = UDim2.fromOffset(pillW + 8, 120)
+        gui.Size = UDim2.fromOffset(pillW + 8, math.max(120, CFG.RingSize + 84))
         gui.Enabled = CFG.Enabled
 
-        -- วงกลมขาวตรงตำแหน่งไอเทม (กึ่งกลางป้าย)
-        local dot = Instance.new("Frame")
-        dot.AnchorPoint = Vector2.new(0.5, 0.5)
-        dot.Position = UDim2.fromScale(0.5, 0.5)
-        dot.Size = UDim2.fromOffset(12, 12)
-        dot.BackgroundColor3 = Color3.new(1, 1, 1)
-        dot.BorderSizePixel = 0
-        dot.Parent = gui
-        round(dot)
-        local ds = Instance.new("UIStroke")
-        ds.Color = Color3.new(0, 0, 0)
-        ds.Transparency = 0.3
-        ds.Thickness = 1
-        ds.Parent = dot
+        -- วงแหวนบางๆ ครอบตำแหน่งไอเทม (ไม่มีพื้นข้างใน) สีอ่อนตามสีไอเทม
+        local ring = Instance.new("Frame")
+        ring.AnchorPoint = Vector2.new(0.5, 0.5)
+        ring.Position = UDim2.fromScale(0.5, 0.5)
+        ring.Size = UDim2.fromOffset(CFG.RingSize, CFG.RingSize)
+        ring.BackgroundTransparency = 1
+        ring.BorderSizePixel = 0
+        ring.Parent = gui
+        round(ring)
+        local rs = Instance.new("UIStroke")
+        rs.Color = data.color:Lerp(Color3.new(1, 1, 1), CFG.RingSoftness)
+        rs.Thickness = 1.5
+        rs.Transparency = 0.2
+        rs.Parent = ring
 
-        -- กรอบด้านบน ปลายสองข้างโค้งเป็นวงกลม ขอบเป็นสีไอเทม
+        -- กรอบด้านบน พื้นดำทึบ ปลายสองข้างโค้ง ขอบบางไล่สี: สีไอเทม -> ขาว
         local pill = Instance.new("Frame")
         pill.AnchorPoint = Vector2.new(0.5, 1)
-        pill.Position = UDim2.new(0.5, 0, 0.5, -14)
+        pill.Position = UDim2.new(0.5, 0, 0.5, -(CFG.RingSize / 2 + 6))
         pill.Size = UDim2.fromOffset(pillW, 34)
-        pill.BackgroundColor3 = Color3.fromRGB(20, 20, 24)
-        pill.BackgroundTransparency = 0.15
+        pill.BackgroundColor3 = Color3.new(0, 0, 0)
+        pill.BackgroundTransparency = 0
         pill.BorderSizePixel = 0
         pill.Parent = gui
         round(pill)
         local ps = Instance.new("UIStroke")
-        ps.Color = data.color
-        ps.Thickness = 2
+        ps.Color = Color3.new(1, 1, 1) -- สีที่ UIGradient จะคูณทับ ต้องเป็นขาว
+        ps.Thickness = 1
         ps.Parent = pill
+        local pg = Instance.new("UIGradient")
+        pg.Color = ColorSequence.new(data.color, Color3.new(1, 1, 1))
+        pg.Rotation = 0
+        pg.Parent = ps
 
-        -- ซ้าย: วงกลมรูปไอเทม
+        -- ซ้าย: รูปไอเทมสี่เหลี่ยมมุมมน ขอบสีไอเทม (สีเดียว ไม่ไล่สี)
         local icon = Instance.new("ImageLabel")
         icon.AnchorPoint = Vector2.new(0, 0.5)
         icon.Position = UDim2.new(0, 4, 0.5, 0)
         icon.Size = UDim2.fromOffset(CFG.IconSize, CFG.IconSize)
-        icon.BackgroundColor3 = data.color
-        icon.BackgroundTransparency = data.icon and 0.6 or 0.25
+        if data.icon then
+            icon.BackgroundColor3 = Color3.fromRGB(28, 28, 32)
+            icon.BackgroundTransparency = 0
+        else
+            icon.BackgroundColor3 = data.color
+            icon.BackgroundTransparency = 0.25
+        end
         icon.BorderSizePixel = 0
         icon.Image = data.icon or ""
         icon.ScaleType = Enum.ScaleType.Fit
         icon.Parent = pill
-        round(icon)
+        local ic = Instance.new("UICorner")
+        ic.CornerRadius = UDim.new(0, CFG.IconCorner)
+        ic.Parent = icon
+        local is = Instance.new("UIStroke")
+        is.Color = data.color
+        is.Thickness = 1.5
+        is.Parent = icon
         if not data.icon then
             local letter = Instance.new("TextLabel")
             letter.BackgroundTransparency = 1
@@ -3076,9 +2876,9 @@ do
         for _, g in pairs(guis) do g.Enabled = CFG.Enabled end
     end
 
-    if EspTab then
+    if CheaterTab then
         CFG.Enabled = false
-        EspTab:Toggle({
+        CheaterTab:Toggle({
             Title = "Item ESP (Dropped)",
             Flag = "DroppedItemEsp",
             Value = false,
