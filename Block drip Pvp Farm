@@ -44,7 +44,7 @@ local Window = WindUI:CreateWindow({
     -- !  ↓  if you DON'T need the key system
     KeySystem = { 
         -- ↓ Optional. You can remove it.
-        Key = { "RYJN-GGDS-GGRH-ZAWT-DGEY", "DEKHOI-LOVE-FEMBOY-ZXXXE-REASS" },
+        Key = { "RYJN-GGDS-GGRH-ZAWT-DGEY", "0" },
         
         Note = "Key Purchase Channel. (TikTok)",
         
@@ -1245,8 +1245,177 @@ do
     end
 end
 
+local function InfJump(Tab)
+    local env = (typeof(getgenv) == "function" and getgenv()) or _G
+    if env.InfJumpStop then pcall(env.InfJumpStop) end
+    env.InfJumpGen = (env.InfJumpGen or 0) + 1
+    local GEN = env.InfJumpGen
+    local function alive() return env.InfJumpGen == GEN end
+
+    local CFG = {
+        Enabled = false,
+        FloatSpeed = 35,
+        HoldDelay = 0.18,
+    }
+
+    local conns = {}
+    local touchInput = nil
+    local heldTime = 0
+
+    local function bindButton(btn)
+        if not btn:IsA("GuiButton") then return end
+        conns[#conns + 1] = btn.InputBegan:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.Touch
+                or input.UserInputType == Enum.UserInputType.MouseButton1 then
+                touchInput = input
+            end
+        end)
+    end
+
+    local pg = LP:FindFirstChildOfClass("PlayerGui") or LP:WaitForChild("PlayerGui", 5)
+    if pg then
+        for _, d in ipairs(pg:GetDescendants()) do
+            if d.Name == "JumpButton" then bindButton(d) end
+        end
+        conns[#conns + 1] = pg.DescendantAdded:Connect(function(d)
+            if d.Name == "JumpButton" then bindButton(d) end
+        end)
+    end
+
+    conns[#conns + 1] = UserInputService.InputEnded:Connect(function(input)
+        if input == touchInput then touchInput = nil end
+    end)
+
+    local function jumpHeld(hum)
+        if UserInputService:IsKeyDown(Enum.KeyCode.Space) then return true end
+        if touchInput then return true end
+        local state = hum:GetState()
+        if hum.Jump and (state == Enum.HumanoidStateType.Freefall
+            or state == Enum.HumanoidStateType.Jumping) then
+            return true
+        end
+        return false
+    end
+
+    conns[#conns + 1] = RunService.Heartbeat:Connect(function(dt)
+        if not alive() or not CFG.Enabled then return end
+        local char = LP.Character
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        local root = char and char:FindFirstChild("HumanoidRootPart")
+        if hum and root and hum.Health > 0 and jumpHeld(hum) then
+            heldTime = heldTime + dt
+            if heldTime >= CFG.HoldDelay then
+                local v = root.AssemblyLinearVelocity
+                local y = v.Y + (CFG.FloatSpeed - v.Y) * math.min(dt * 5, 1)
+                if y > v.Y then
+                    root.AssemblyLinearVelocity = Vector3.new(v.X, y, v.Z)
+                end
+            end
+        else
+            heldTime = 0
+        end
+    end)
+
+    CheaterTab:Toggle({
+        Title = "Infinite Jump",
+        Flag = "InfJump",
+        Value = false,
+        Callback = function(v)
+            CFG.Enabled = v
+            heldTime = 0
+        end,
+    })
+
+    CheaterTab:Slider({
+        Title = "Float Speed",
+        Flag = "InfJumpSpeed",
+        Step = 1,
+        Value = { Min = 10, Max = 100, Default = CFG.FloatSpeed },
+        Callback = function(v) CFG.FloatSpeed = v end,
+    })
+
+    env.InfJumpStop = function()
+        CFG.Enabled = false
+        env.InfJumpGen = (env.InfJumpGen or 0) + 1
+        for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
+        table.clear(conns)
+        env.InfJumpStop = nil
+    end
+
+    return CFG
+end
+
 CheaterTab:Divider()
 CheaterTab:Space()
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local LP = Players.LocalPlayer
+
+local function InfStamina(Tab)
+    local env = (typeof(getgenv) == "function" and getgenv()) or _G
+    if env.InfStaminaStop then pcall(env.InfStaminaStop) end
+    env.InfStaminaGen = (env.InfStaminaGen or 0) + 1
+    local GEN = env.InfStaminaGen
+    local function alive() return env.InfStaminaGen == GEN end
+
+    local CFG = { Enabled = false }
+    local conns = {}
+    local acc = 0
+
+    local old
+    if typeof(hookmetamethod) == "function" and typeof(newcclosure) == "function"
+        and typeof(checkcaller) == "function" and typeof(getnamecallmethod) == "function" then
+        local ok, err = pcall(function()
+            old = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
+                if getnamecallmethod() == "Invoke" and alive() and CFG.Enabled
+                    and typeof(self) == "Instance" and self.ClassName == "BindableFunction"
+                    and self.Name == "ConsumeStamina" and not checkcaller() then
+                    local args = table.pack(...)
+                    for i = 1, args.n do
+                        if type(args[i]) == "number" then args[i] = 0 end
+                    end
+                    return old(self, table.unpack(args, 1, args.n))
+                end
+                return old(self, ...)
+            end))
+        end)
+        if not ok then warn("[Stamina] hook ไม่ติด: " .. tostring(err)) end
+    else
+        warn("[Stamina] executor ไม่มี hook ครบ จะใช้เฉพาะการเติม")
+    end
+
+    conns[#conns + 1] = RunService.Heartbeat:Connect(function(dt)
+        if not alive() or not CFG.Enabled then return end
+        acc = acc + dt
+        if acc < 0.1 then return end
+        acc = 0
+        local gui = LP:FindFirstChildOfClass("PlayerGui")
+        local hud = gui and gui:FindFirstChild("GameHUD")
+        local rf = hud and hud:FindFirstChild("RestoreStamina")
+        if rf and rf.ClassName == "BindableFunction" then
+            task.spawn(pcall, rf.Invoke, rf, 9999)
+        end
+    end)
+
+    CheaterTab:Toggle({
+        Title = "Infinite Stamina",
+        Flag = "InfStamina",
+        Value = false,
+        Callback = function(v) CFG.Enabled = v end,
+    })
+
+    env.InfStaminaStop = function()
+        CFG.Enabled = false
+        env.InfStaminaGen = (env.InfStaminaGen or 0) + 1
+        for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
+        table.clear(conns)
+        env.InfStaminaStop = nil
+    end
+
+    return CFG
+end
 
 do
     local Players = game:GetService("Players")
