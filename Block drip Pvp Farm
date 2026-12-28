@@ -1245,7 +1245,12 @@ do
     end
 end
 
-local function InfJump(CheaterTab)
+do
+    local Players = game:GetService("Players")
+    local RunService = game:GetService("RunService")
+    local UserInputService = game:GetService("UserInputService")
+    local LP = Players.LocalPlayer
+
     local env = (typeof(getgenv) == "function" and getgenv()) or _G
     if env.InfJumpStop then pcall(env.InfJumpStop) end
     env.InfJumpGen = (env.InfJumpGen or 0) + 1
@@ -1316,8 +1321,8 @@ local function InfJump(CheaterTab)
         end
     end)
 
-    Tab:Toggle({
-        Title = "Infinite Jump",
+    CheaterTab:Toggle({
+        Title = "Infinite Jump (Hold to Float)",
         Flag = "InfJump",
         Value = false,
         Callback = function(v)
@@ -1326,7 +1331,7 @@ local function InfJump(CheaterTab)
         end,
     })
 
-    Tab:Slider({
+    CheaterTab:Slider({
         Title = "Float Speed",
         Flag = "InfJumpSpeed",
         Step = 1,
@@ -1341,19 +1346,16 @@ local function InfJump(CheaterTab)
         table.clear(conns)
         env.InfJumpStop = nil
     end
-
-    return CFG
 end
 
 CheaterTab:Divider()
 CheaterTab:Space()
 
-local Players = game:GetService("Players")
-local RunService = game:GetService("RunService")
-local UserInputService = game:GetService("UserInputService")
-local LP = Players.LocalPlayer
+do
+    local Players = game:GetService("Players")
+    local RunService = game:GetService("RunService")
+    local LP = Players.LocalPlayer
 
-local function InfStamina(CheaterTab)
     local env = (typeof(getgenv) == "function" and getgenv()) or _G
     if env.InfStaminaStop then pcall(env.InfStaminaStop) end
     env.InfStaminaGen = (env.InfStaminaGen or 0) + 1
@@ -1399,7 +1401,7 @@ local function InfStamina(CheaterTab)
         end
     end)
 
-    Tab:Toggle({
+    CheaterTab:Toggle({
         Title = "Infinite Stamina",
         Flag = "InfStamina",
         Value = false,
@@ -1413,8 +1415,6 @@ local function InfStamina(CheaterTab)
         table.clear(conns)
         env.InfStaminaStop = nil
     end
-
-    return CFG
 end
 
 do
@@ -1647,7 +1647,7 @@ do
     })
 end
 
-local function Underground(CheaterTab)
+do
     local Players = game:GetService("Players")
     local RunService = game:GetService("RunService")
     local UserInputService = game:GetService("UserInputService")
@@ -1753,14 +1753,14 @@ local function Underground(CheaterTab)
     CheaterTab:Divider()
     CheaterTab:Section({ Title = "Underground key [ X ]" })
 
-    toggle = Tab:Toggle({
+    toggle = CheaterTab:Toggle({
         Title = "Underground",
         Flag = "SnapEnabled",
         Value = false,
         Callback = function(v) setEnabled(v) end,
     })
 
-    Tab:Slider({
+    CheaterTab:Slider({
         Title = "Snap Depth",
         Flag = "SnapHeightOffset",
         Step = 1,
@@ -1768,7 +1768,7 @@ local function Underground(CheaterTab)
         Callback = function(v) CFG.Depth = v end,
     })
 
-    Tab:Dropdown({
+    CheaterTab:Dropdown({
         Title = "Snap Direction",
         Flag = "SnapDirection",
         Values = { "Down", "Up" },
@@ -1785,8 +1785,6 @@ local function Underground(CheaterTab)
         table.clear(conns)
         env.UndergroundStop = nil
     end
-
-    return CFG
 end
 
 do
