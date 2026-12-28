@@ -1245,7 +1245,7 @@ do
     end
 end
 
-local function InfJump(Tab)
+local function InfJump(CheaterTab)
     local env = (typeof(getgenv) == "function" and getgenv()) or _G
     if env.InfJumpStop then pcall(env.InfJumpStop) end
     env.InfJumpGen = (env.InfJumpGen or 0) + 1
@@ -1316,7 +1316,7 @@ local function InfJump(Tab)
         end
     end)
 
-    CheaterTab:Toggle({
+    Tab:Toggle({
         Title = "Infinite Jump",
         Flag = "InfJump",
         Value = false,
@@ -1326,7 +1326,7 @@ local function InfJump(Tab)
         end,
     })
 
-    CheaterTab:Slider({
+    Tab:Slider({
         Title = "Float Speed",
         Flag = "InfJumpSpeed",
         Step = 1,
@@ -1353,7 +1353,7 @@ local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local LP = Players.LocalPlayer
 
-local function InfStamina(Tab)
+local function InfStamina(CheaterTab)
     local env = (typeof(getgenv) == "function" and getgenv()) or _G
     if env.InfStaminaStop then pcall(env.InfStaminaStop) end
     env.InfStaminaGen = (env.InfStaminaGen or 0) + 1
@@ -1399,7 +1399,7 @@ local function InfStamina(Tab)
         end
     end)
 
-    CheaterTab:Toggle({
+    Tab:Toggle({
         Title = "Infinite Stamina",
         Flag = "InfStamina",
         Value = false,
@@ -1647,7 +1647,7 @@ do
     })
 end
 
-local function Underground(Tab)
+local function Underground(CheaterTab)
     local Players = game:GetService("Players")
     local RunService = game:GetService("RunService")
     local UserInputService = game:GetService("UserInputService")
@@ -1753,14 +1753,14 @@ local function Underground(Tab)
     CheaterTab:Divider()
     CheaterTab:Section({ Title = "Underground key [ X ]" })
 
-    toggle = CheaterTab:Toggle({
+    toggle = Tab:Toggle({
         Title = "Underground",
         Flag = "SnapEnabled",
         Value = false,
         Callback = function(v) setEnabled(v) end,
     })
 
-    CheaterTab:Slider({
+    Tab:Slider({
         Title = "Snap Depth",
         Flag = "SnapHeightOffset",
         Step = 1,
@@ -1768,7 +1768,7 @@ local function Underground(Tab)
         Callback = function(v) CFG.Depth = v end,
     })
 
-    CheaterTab:Dropdown({
+    Tab:Dropdown({
         Title = "Snap Direction",
         Flag = "SnapDirection",
         Values = { "Down", "Up" },
@@ -5267,7 +5267,7 @@ ConfigTab:Space()
 ConfigTab:Section({ Title = "Config Manager" })
 local ConfigManager = Window.ConfigManager
 local Loaded = false
-local AutoSaveName = "MyAutoConfig"
+local AutoSaveName = "MyKONsave"
 _G.LastConfigName = _G.LastConfigName or AutoSaveName
 local function SendNotify(title, content, icon)
     if WindUI and WindUI.Notify then
