@@ -1,3 +1,4 @@
+-- CCMenu script part 1/2  (paste parts in order into ONE script)
 --[[
 	KUOL HUB  -  your script  (uses the CCMenu library, WindUI style)
 
@@ -5,6 +6,7 @@
 	   OR save CCMenuLib.lua into your executor workspace and leave LIB_URL empty.
 	2) Build the menu below, then write your own functions in the
 	   "YOUR FUNCTIONS" section at the bottom of this file.
+	   (Gun Mods page = Combat > Gun Mods, its logic is the first block in YOUR FUNCTIONS.)
 ]]
 
 local LIB_URL = "https://raw.githubusercontent.com/gxlfmiro-commits/ARAB_Spinblock/refs/heads/main/CCMenu.testUi" -- e.g. "https://raw.githubusercontent.com/<you>/<repo>/main/CCMenuLib.lua"
@@ -42,7 +44,7 @@ local CCMenu = loadLib()
 ------------------------------------------------------------------
 ------------------------------------------------------------------
 local Window = CCMenu.CreateWindow({
-	Title = "Kuol Hub",
+	Title = "AITRNBU Hub",
 	SubTitle = "By KONPOK8",
 	User = { Name = LocalPlayer.DisplayName, Sub = "Days left: 15", Badge = "Paid" },
 	ToggleKey = Enum.KeyCode.RightShift,
@@ -132,6 +134,112 @@ local tgCard = tgTab:AddCard({
 tgCard:AddToggle({ Name = "Ignore Dead Targets", Default = true, Flag = "ignoreDead" })
 tgCard:AddDropdown({ Name = "Sort By", Options = { "Distance", "Screen Center", "Health" }, Default = "Distance", Flag = "sortBy" })
 
+-- Gun Mods ---------------------------------------------------------
+local gunPage = combat:AddPage("Gun Mods", "gear")
+local gunTab = gunPage:AddTab("Gun", "gear")
+local tuneTab = gunPage:AddTab("Tuning", "limits")
+
+local GunUI, GunActions = {}, {}
+local DIM = Color3.fromRGB(120, 120, 130)
+
+local function lbl(parent, props)
+	local t = Instance.new("TextLabel")
+	t.BackgroundTransparency = 1
+	t.Font = Enum.Font.GothamMedium
+	t.TextSize = 11
+	t.TextColor3 = Color3.fromRGB(240, 240, 244)
+	t.TextXAlignment = Enum.TextXAlignment.Left
+	for k, v in pairs(props) do
+		t[k] = v
+	end
+	t.Parent = parent
+	return t
+end
+
+-- Gun tab: held gun (name, ID, status) + apply buttons
+local heldCard = gunTab:AddCard({
+	Title = "Held Gun", Subtitle = "Equipped tool, its ID and mod status", Column = "Left",
+})
+local heldRow = heldCard:AddCustom(52)
+lbl(heldRow, { Size = UDim2.new(1, 0, 0, 10), Text = "GUN", TextSize = 9, TextColor3 = DIM })
+GunUI.name = lbl(heldRow, {
+	Position = UDim2.fromOffset(0, 11), Size = UDim2.new(1, -92, 0, 20), Text = "No gun equipped",
+	Font = Enum.Font.GothamBold, TextSize = 15, TextTruncate = Enum.TextTruncate.AtEnd,
+})
+GunUI.id = lbl(heldRow, {
+	Position = UDim2.fromOffset(0, 34), Size = UDim2.new(1, -92, 0, 14), Text = "ID  -",
+	TextSize = 10, TextColor3 = DIM, TextTruncate = Enum.TextTruncate.AtEnd,
+})
+GunUI.chip = Instance.new("Frame")
+GunUI.chip.AnchorPoint = Vector2.new(1, 0.5)
+GunUI.chip.Position = UDim2.new(1, 0, 0.5, 0)
+GunUI.chip.Size = UDim2.fromOffset(84, 22)
+GunUI.chip.BackgroundColor3 = Color3.fromRGB(120, 120, 130)
+GunUI.chip.BackgroundTransparency = 0.75
+GunUI.chip.BorderSizePixel = 0
+GunUI.chip.Parent = heldRow
+Instance.new("UICorner", GunUI.chip).CornerRadius = UDim.new(0, 11)
+GunUI.chipStroke = Instance.new("UIStroke", GunUI.chip)
+GunUI.chipStroke.Color = Color3.fromRGB(120, 120, 130)
+GunUI.chipStroke.Transparency = 0.4
+GunUI.chipText = lbl(GunUI.chip, {
+	Size = UDim2.fromScale(1, 1), Text = "No gun", Font = Enum.Font.GothamBold,
+	TextSize = 10, TextXAlignment = Enum.TextXAlignment.Center,
+})
+heldCard:AddButtons({
+	{ Name = "Apply Held Gun", Callback = function() GunActions.applyHeld() end },
+	{ Name = "Apply All Guns", Callback = function() GunActions.applyAll() end },
+})
+GunUI.msg = heldCard:AddLabel({ Text = "Ready" })
+
+local invCard = gunTab:AddCard({
+	Title = "Inventory", Subtitle = "Guns in your backpack and hands", Column = "Right",
+})
+GunUI.inv = invCard:AddLabel({ Text = "Guns found: 0  |  Modded: 0" })
+GunUI.exec = invCard:AddLabel({ Text = "Executor: checking..." })
+invCard:AddToggle({ Name = "Auto Apply New Guns", Default = false, Flag = "gmAuto" })
+invCard:AddLabel({ Text = "Changed a value? Press Apply again." })
+
+-- Tuning tab: every value has a slider, every mod has its own switch
+local rangeCard = tuneTab:AddCard({
+	Title = "Range", Subtitle = "Longer effective range",
+	Toggle = true, Default = true, Flag = "gmRangeOn", Column = "Left",
+})
+rangeCard:AddSlider({ Name = "Range Mult", Min = 1, Max = 5, Step = 0.05, Default = 1.5, Suffix = "x", Flag = "gmRangeMult" })
+rangeCard:AddSlider({ Name = "Range Max", Min = 50, Max = 1000, Step = 10, Default = 300, Flag = "gmRangeMax" })
+
+local rateCard = tuneTab:AddCard({
+	Title = "Fire Rate", Subtitle = "Faster shot interval",
+	Toggle = true, Default = true, Flag = "gmRateOn", Column = "Left",
+})
+rateCard:AddSlider({ Name = "Fire Rate Mult", Min = 1, Max = 3, Step = 0.05, Default = 1.25, Suffix = "x", Flag = "gmRateMult" })
+rateCard:AddSlider({ Name = "Fire Rate Max", Min = 100, Max = 2000, Step = 10, Default = 800, Suffix = " rpm", Flag = "gmRateMax" })
+
+local aimCard = tuneTab:AddCard({
+	Title = "Recoil and Aim", Subtitle = "Kick and scope behaviour", Column = "Left",
+})
+aimCard:AddToggle({ Name = "Zero Recoil", Default = true, Flag = "gmZeroKick" })
+aimCard:AddToggle({ Name = "Hipfire (no scope needed)", Default = true, Flag = "gmHipfire" })
+
+local burstCard = tuneTab:AddCard({
+	Title = "Burst Delay", Subtitle = "Time between bursts",
+	Toggle = true, Default = true, Flag = "gmBurstOn", Column = "Right",
+})
+burstCard:AddSlider({ Name = "Delay Mult", Min = 0.1, Max = 1, Step = 0.05, Default = 0.7, Suffix = "x", Flag = "gmBurstMult" })
+burstCard:AddSlider({ Name = "Delay Min", Min = 0.01, Max = 0.5, Step = 0.01, Default = 0.12, Suffix = " s", Flag = "gmBurstMin" })
+
+local holdCard = tuneTab:AddCard({
+	Title = "Hold Burst Delay", Subtitle = "Delay while the trigger is held",
+	Toggle = true, Default = true, Flag = "gmHoldOn", Column = "Right",
+})
+holdCard:AddSlider({ Name = "Delay Mult", Min = 0.1, Max = 1, Step = 0.05, Default = 0.7, Suffix = "x", Flag = "gmHoldMult" })
+holdCard:AddSlider({ Name = "Delay Min", Min = 0.01, Max = 0.5, Step = 0.01, Default = 0.15, Suffix = " s", Flag = "gmHoldMin" })
+
+local advCard = tuneTab:AddCard({
+	Title = "Advanced", Subtitle = "Closure search", Column = "Right",
+})
+advCard:AddSlider({ Name = "Search Retries", Min = 1, Max = 15, Step = 1, Default = 6, Flag = "gmRetries" })
+
 -- Other categories ---------------------------------------------------
 local visuals = Window:AddCategory("Visuals", "visuals")
 local vPage = visuals:AddPage("Overview", "visuals")
@@ -188,6 +296,463 @@ end
 -- Three ways to use them:
 ------------------------------------------------------------------
 local F = Window.Flags
+
+------------------------------------------------------------------
+-- GUN MODS  (logic for Combat > Gun Mods; values come from the sliders)
+------------------------------------------------------------------
+local plr = LocalPlayer
+local hasExec = type(getgc) == "function"
+	and type(islclosure) == "function"
+	and type(debug) == "table"
+	and type(debug.getinfo) == "function"
+	and type(debug.getupvalues) == "function"
+	and type(debug.setupvalue) == "function"
+
+-- Upvalue layout taken from the M16Client function dump.
+-- runBurst: 2 = aiming gate (bool), 7 = BurstDelay, 10 = shot interval
+-- holdLoop: 9 = BurstDelay (separate copy, Luau copies immutable upvalues per closure)
+local LAYOUT = {
+	runBurst = { aim = 2, burstDelay = 7, interval = 10 },
+	holdLoop = { burstDelay = 9 },
+}
+local patterns = { "recoil", "spread", "sway", "kick", "shake", "bloom", "scatter", "wobble", "inaccuracy", "deviation" }
+local ID_ATTRS = { "ID", "Id", "id", "GunId", "GunID", "ItemId", "ItemID", "ToolId" }
+
+local weak = { __mode = "k" }
+local modded = setmetatable({}, weak)
+local originals = setmetatable({}, weak)
+local lastApplied = setmetatable({}, weak)
+local closureCache = setmetatable({}, weak)
+local hipfire = setmetatable({}, weak)
+local attrOrig = setmetatable({}, weak)
+local zeroActive = setmetatable({}, weak)
+local watchedAttrs = setmetatable({}, weak)
+local recoilOrig = setmetatable({}, weak)
+local watchedContainers = setmetatable({}, weak)
+local conns = {}
+
+GunUI.exec:Set(hasExec and "Executor: OK (attributes + closures)"
+	or "Executor: attributes only (no getgc / debug)")
+
+local function matches(name)
+	if type(name) ~= "string" then
+		return false
+	end
+	local l = string.lower(name)
+	for _, p in ipairs(patterns) do
+		if string.find(l, p, 1, true) then
+			return true
+		end
+	end
+	return false
+end
+
+local function near(a, b)
+	return type(a) == "number" and type(b) == "number" and math.abs(a - b) < 0.0005
+end
+
+local function isGun(tool)
+	return typeof(tool) == "Instance" and tool:IsA("Tool") and (
+		tool:GetAttribute("fire_rate") ~= nil
+		or tool:GetAttribute("MagSize") ~= nil
+	)
+end
+
+local function toolId(tool)
+	for _, k in ipairs(ID_ATTRS) do
+		local v = tool:GetAttribute(k)
+		if v ~= nil then
+			return tostring(v)
+		end
+	end
+	local ok, dbg = pcall(function()
+		return tool:GetDebugId()
+	end)
+	if ok and dbg then
+		return tostring(dbg)
+	end
+	return "N/A"
+end
+
+local function snapshot(tool)
+	if originals[tool] then
+		return originals[tool]
+	end
+	local o = {
+		fire_rate = tool:GetAttribute("fire_rate") or 650,
+		BurstDelay = tool:GetAttribute("BurstDelay") or 0.3,
+		HoldBurstDelay = tool:GetAttribute("HoldBurstDelay") or 0.4,
+		range = tool:GetAttribute("range") or 120,
+	}
+	originals[tool] = o
+	return o
+end
+
+-- CCMenu script part 2/2  (paste parts in order into ONE script)
+-- everything the sliders / switches say right now
+local function cfgNow()
+	return {
+		RangeOn = F.gmRangeOn == true,
+		RateOn = F.gmRateOn == true,
+		BurstOn = F.gmBurstOn == true,
+		HoldOn = F.gmHoldOn == true,
+		ZeroKick = F.gmZeroKick == true,
+		Hipfire = F.gmHipfire == true,
+		RangeMult = F.gmRangeMult or 1.5,
+		RangeMax = F.gmRangeMax or 300,
+		FireRateMult = F.gmRateMult or 1.25,
+		FireRateMax = F.gmRateMax or 800,
+		BurstDelayMult = F.gmBurstMult or 0.7,
+		BurstDelayMin = F.gmBurstMin or 0.12,
+		HoldBurstDelayMult = F.gmHoldMult or 0.7,
+		HoldBurstDelayMin = F.gmHoldMin or 0.15,
+		Retries = F.gmRetries or 6,
+	}
+end
+
+local function newValues(o, c)
+	local rate = math.min(o.fire_rate * c.FireRateMult, c.FireRateMax)
+	rate = math.max(rate, math.min(o.fire_rate, c.FireRateMax))
+	local burstDelay = math.max(o.BurstDelay * c.BurstDelayMult, math.min(c.BurstDelayMin, o.BurstDelay))
+	local holdDelay = math.max(o.HoldBurstDelay * c.HoldBurstDelayMult, math.min(c.HoldBurstDelayMin, o.HoldBurstDelay))
+	local range = math.min(o.range * c.RangeMult, math.max(c.RangeMax, o.range))
+	return {
+		interval = c.RateOn and (60 / rate) or (60 / o.fire_rate),
+		burstDelay = c.BurstOn and burstDelay or o.BurstDelay,
+		holdDelay = c.HoldOn and holdDelay or o.HoldBurstDelay,
+		range = c.RangeOn and range or o.range,
+	}
+end
+
+-- attributes (RecoilMult is read every frame by the camera recoil step, range at fire time,
+-- HoldBurstDelay every hold-loop iteration)
+local function zeroInstanceAttributes(inst)
+	local count = 0
+	attrOrig[inst] = attrOrig[inst] or {}
+	zeroActive[inst] = true
+	for k, v in pairs(inst:GetAttributes()) do
+		if type(v) == "number" and matches(k) then
+			if v ~= 0 and attrOrig[inst][k] == nil then
+				attrOrig[inst][k] = v
+			end
+			inst:SetAttribute(k, 0)
+			count = count + 1
+			watchedAttrs[inst] = watchedAttrs[inst] or {}
+			if not watchedAttrs[inst][k] then
+				watchedAttrs[inst][k] = true
+				table.insert(conns, inst:GetAttributeChangedSignal(k):Connect(function()
+					if zeroActive[inst] and inst:GetAttribute(k) ~= 0 then
+						inst:SetAttribute(k, 0)
+					end
+				end))
+			end
+		end
+	end
+	return count
+end
+
+local function restoreInstanceAttributes(inst)
+	zeroActive[inst] = false
+	local saved = attrOrig[inst]
+	if saved then
+		for k, v in pairs(saved) do
+			inst:SetAttribute(k, v)
+		end
+	end
+end
+
+local function patchAttributes(tool, o, c)
+	local n = newValues(o, c)
+	if c.RangeOn or tool:GetAttribute("range") ~= nil then
+		tool:SetAttribute("range", n.range)
+	end
+	if c.HoldOn or tool:GetAttribute("HoldBurstDelay") ~= nil then
+		tool:SetAttribute("HoldBurstDelay", n.holdDelay)
+	end
+	local count = 0
+	if c.ZeroKick then
+		if recoilOrig[tool] == nil then
+			recoilOrig[tool] = { v = tool:GetAttribute("RecoilMult") }
+		end
+		tool:SetAttribute("RecoilMult", 0)
+		count = zeroInstanceAttributes(tool)
+		for _, d in ipairs(tool:GetDescendants()) do
+			count = count + zeroInstanceAttributes(d)
+		end
+	else
+		restoreInstanceAttributes(tool)
+		for _, d in ipairs(tool:GetDescendants()) do
+			restoreInstanceAttributes(d)
+		end
+		if recoilOrig[tool] then
+			tool:SetAttribute("RecoilMult", recoilOrig[tool].v)
+		end
+	end
+	return count
+end
+
+-- closure lookup: match by function name AND by holding this exact tool as an upvalue,
+-- so other guns' scripts with the same function names are never touched
+local function findClosures(tool)
+	local found = {}
+	for _, f in ipairs(getgc()) do
+		if typeof(f) == "function" and islclosure(f) then
+			local okI, info = pcall(debug.getinfo, f)
+			local name = okI and info and info.name
+			if name and LAYOUT[name] and not found[name] then
+				local okU, ups = pcall(debug.getupvalues, f)
+				if okU and type(ups) == "table" then
+					for _, v in pairs(ups) do
+						if v == tool then
+							found[name] = f
+							break
+						end
+					end
+				end
+			end
+		end
+	end
+	return found
+end
+
+-- only overwrite an upvalue that still holds the original or our last written value
+local function canWrite(cur, orig, last)
+	return near(cur, orig) or (last ~= nil and near(cur, last))
+end
+
+local function patchClosures(tool, o, fns, c)
+	local n = newValues(o, c)
+	local oldInterval = 60 / o.fire_rate
+	local la = lastApplied[tool] or {}
+	lastApplied[tool] = la
+	local done = {}
+
+	local rb = fns.runBurst
+	if rb then
+		local L = LAYOUT.runBurst
+		local ups = debug.getupvalues(rb)
+		if canWrite(ups[L.burstDelay], o.BurstDelay, la.burstDelay) then
+			debug.setupvalue(rb, L.burstDelay, n.burstDelay)
+			la.burstDelay = n.burstDelay
+			table.insert(done, "rb.burstDelay")
+		end
+		if canWrite(ups[L.interval], oldInterval, la.interval) then
+			debug.setupvalue(rb, L.interval, n.interval)
+			la.interval = n.interval
+			table.insert(done, "rb.interval")
+		end
+		if c.Hipfire and type(ups[L.aim]) == "boolean" then
+			hipfire[tool] = rb
+			table.insert(done, "rb.aim")
+		else
+			hipfire[tool] = nil
+		end
+	end
+
+	local hl = fns.holdLoop
+	if hl then
+		local L = LAYOUT.holdLoop
+		local ups = debug.getupvalues(hl)
+		if canWrite(ups[L.burstDelay], o.BurstDelay, la.holdBurstDelay) then
+			debug.setupvalue(hl, L.burstDelay, n.burstDelay)
+			la.holdBurstDelay = n.burstDelay
+			table.insert(done, "hl.burstDelay")
+		end
+	end
+	return done
+end
+
+local function setMsg(t)
+	GunUI.msg:Set(t)
+end
+
+local function runDeferred(tool, o, attrs, attempt, c)
+	if not hasExec then
+		setMsg("Applied " .. tool.Name .. " (attributes only)")
+		return
+	end
+	local fns = closureCache[tool]
+	if not (fns and fns.runBurst) then
+		local ok, found = pcall(findClosures, tool)
+		if not ok then
+			warn("[gunmods] findClosures failed:", found)
+			return
+		end
+		fns = found
+		if fns.runBurst then
+			closureCache[tool] = fns
+		end
+	end
+	if not fns.runBurst and attempt < c.Retries then
+		task.delay(1, runDeferred, tool, o, attrs, attempt + 1, c)
+		return
+	end
+	local okP, done = pcall(patchClosures, tool, o, fns, c)
+	if not okP then
+		warn("[gunmods] patchClosures failed:", done)
+		done = {}
+	end
+	setMsg(string.format("Applied %s  (attrs %d, closures %d)", tool.Name, attrs, #done))
+end
+
+local function applyTool(tool)
+	if not isGun(tool) then
+		return false
+	end
+	local o = snapshot(tool)
+	local c = cfgNow()
+	local attrs = patchAttributes(tool, o, c)
+	modded[tool] = true
+	task.defer(runDeferred, tool, o, attrs, 1, c)
+	return true
+end
+
+local function heldTool()
+	local ch = plr.Character
+	if not ch then
+		return nil
+	end
+	for _, child in ipairs(ch:GetChildren()) do
+		if child:IsA("Tool") then
+			return child
+		end
+	end
+	return nil
+end
+
+local function listGuns()
+	local out = {}
+	for _, container in ipairs({ plr:FindFirstChild("Backpack"), plr.Character }) do
+		if container then
+			for _, child in ipairs(container:GetChildren()) do
+				if isGun(child) then
+					out[#out + 1] = child
+				end
+			end
+		end
+	end
+	return out
+end
+
+local GREEN, RED, GRAY = Color3.fromRGB(92, 214, 128), Color3.fromRGB(255, 96, 96), Color3.fromRGB(120, 120, 130)
+local function refreshUI()
+	local tool = heldTool()
+	GunUI.name.Text = tool and tool.Name or "No gun equipped"
+	GunUI.id.Text = tool and ("ID  " .. toolId(tool)) or "ID  -"
+	local text, col = "No gun", GRAY
+	if tool then
+		if not isGun(tool) then
+			text = "Not a gun"
+		elseif modded[tool] then
+			text, col = "Modded", GREEN
+		else
+			text, col = "Not modded", RED
+		end
+	end
+	GunUI.chipText.Text = text
+	GunUI.chipText.TextColor3 = col:Lerp(Color3.new(1, 1, 1), 0.35)
+	GunUI.chip.BackgroundColor3 = col
+	GunUI.chipStroke.Color = col
+	local guns = listGuns()
+	local done = 0
+	for _, g in ipairs(guns) do
+		if modded[g] then
+			done = done + 1
+		end
+	end
+	GunUI.inv:Set(string.format("Guns found: %d  |  Modded: %d", #guns, done))
+end
+
+GunActions.applyHeld = function()
+	local tool = heldTool()
+	if tool and applyTool(tool) then
+		setMsg("Applying to " .. tool.Name .. "...")
+	else
+		setMsg("Hold a gun first")
+	end
+	pcall(refreshUI)
+end
+
+GunActions.applyAll = function()
+	local n = 0
+	for _, g in ipairs(listGuns()) do
+		if applyTool(g) then
+			n = n + 1
+		end
+	end
+	setMsg(n > 0 and ("Applying to " .. n .. " gun(s)...") or "No guns found")
+	pcall(refreshUI)
+end
+
+-- hipfire: runBurst refuses to fire unless its aim flag is true. Keep that flag set while the
+-- tool is equipped, unless the player is really aiming (then the game's own handler owns it).
+if type(getgenv) == "function" then
+	local old = getgenv().KuolGunConns
+	if old then
+		for _, cn in ipairs(old) do
+			pcall(function()
+				cn:Disconnect()
+			end)
+		end
+	end
+	getgenv().KuolGunConns = conns
+end
+
+table.insert(conns, RunService.Heartbeat:Connect(function()
+	if F.gmHipfire ~= true then
+		return
+	end
+	for tool, f in pairs(hipfire) do
+		if tool.Parent == plr.Character and tool:GetAttribute("AimWanted") ~= true then
+			pcall(debug.setupvalue, f, LAYOUT.runBurst.aim, true)
+		end
+	end
+end))
+
+local uiAcc = 0
+table.insert(conns, RunService.Heartbeat:Connect(function(dt)
+	uiAcc = uiAcc + dt
+	if uiAcc < 0.25 then
+		return
+	end
+	uiAcc = 0
+	if Window.Visible then
+		pcall(refreshUI)
+	end
+end))
+
+-- auto apply: new tools that show up in the backpack / hands (only when the switch is on)
+local function scan(container)
+	if not container or watchedContainers[container] then
+		return
+	end
+	watchedContainers[container] = true
+	table.insert(conns, container.ChildAdded:Connect(function(child)
+		if F.gmAuto ~= true or modded[child] then
+			return
+		end
+		task.wait(1)
+		applyTool(child)
+	end))
+end
+
+local function initGuns(char)
+	scan(plr:WaitForChild("Backpack"))
+	if char then
+		scan(char)
+	end
+end
+
+task.spawn(initGuns, plr.Character)
+table.insert(conns, plr.CharacterAdded:Connect(function(char)
+	task.wait(1)
+	initGuns(char)
+end))
+
+pcall(refreshUI)
+
+-- more of your own functions can go below this line
+
 
 -- A) poll the flags every frame
 RunService.RenderStepped:Connect(function(dt)
