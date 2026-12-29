@@ -1,4 +1,4 @@
--- CCMenu script part 1/3  (paste parts in order into ONE script)
+-- CCMenu script part 1/4  (paste parts in order into ONE script)
 --[[
 	KUOL HUB  -  your script  (uses the CCMenu library, WindUI style)
 
@@ -225,6 +225,7 @@ heldCard:AddButtons({
 	{ Name = "Apply Held Gun", Callback = function() GunActions.applyHeld() end },
 	{ Name = "Apply All Guns", Callback = function() GunActions.applyAll() end },
 })
+heldCard:AddButton({ Name = "Dump Held Gun (for debugging)", Callback = function() GunActions.dump() end })
 GunUI.msg = heldCard:AddLabel({ Text = "Ready" })
 
 local invCard = gunTab:AddCard({
@@ -383,8 +384,7 @@ local LAYOUT = {
 }
 local patterns = { "recoil", "spread", "sway", "kick", "shake", "bloom", "scatter", "wobble", "inaccuracy", "deviation" }
 local ID_ATTRS = { "ID", "Id", "id", "GunId", "GunID", "ItemId", "ItemID", "ToolId" }
-
--- CCMenu script part 2/3  (paste parts in order into ONE script)
+-- CCMenu script part 2/4  (paste parts in order into ONE script)
 local weak = { __mode = "k" }
 local modded = setmetatable({}, weak)
 local originals = setmetatable({}, weak)
@@ -465,6 +465,12 @@ local function snapshot(tool)
 		BurstDelay = tool:GetAttribute("BurstDelay") or 0.3,
 		HoldBurstDelay = tool:GetAttribute("HoldBurstDelay") or 0.4,
 		range = tool:GetAttribute("range") or 120,
+		has = {
+			fire_rate = tool:GetAttribute("fire_rate") ~= nil,
+			BurstDelay = tool:GetAttribute("BurstDelay") ~= nil,
+			HoldBurstDelay = tool:GetAttribute("HoldBurstDelay") ~= nil,
+			range = tool:GetAttribute("range") ~= nil,
+		},
 	}
 	originals[tool] = o
 	return o
@@ -595,6 +601,10 @@ local function reportAttrs(tool, o, c, count)
 			setRep(tool, key, "off", "OFF")
 		elseif not hasExec then
 			setRep(tool, key, "fail", "needs getgc / debug in the executor")
+		elseif key == "rate" and not o.has.fire_rate then
+			setRep(tool, key, "na", "n/a (gun has no fire_rate attribute)")
+		elseif key == "burst" and not o.has.BurstDelay then
+			setRep(tool, key, "na", "n/a (gun has no BurstDelay attribute)")
 		else
 			setRep(tool, key, "pending", "searching closures...")
 		end
@@ -602,103 +612,147 @@ local function reportAttrs(tool, o, c, count)
 	lastReportTool = tool
 end
 
--- closure lookup: match by function name AND by holding this exact tool as an upvalue,
--- so other guns' scripts with the same function names are never touched
-local function findClosures(tool)
-	local found = {}
+-- every Lua closure that captured this tool as an upvalue (no fixed names, no fixed indexes)
+local function scanClosures(tool)
+	local list = {}
 	for _, f in ipairs(getgc()) do
 		if typeof(f) == "function" and islclosure(f) then
-			local okI, info = pcall(debug.getinfo, f)
-			local name = okI and info and info.name
-			if name and LAYOUT[name] and not found[name] then
-				local okU, ups = pcall(debug.getupvalues, f)
-				if okU and type(ups) == "table" then
-					for _, v in pairs(ups) do
-						if v == tool then
-							found[name] = f
-							break
-						end
+			local okU, ups = pcall(debug.getupvalues, f)
+			if okU and type(ups) == "table" then
+				local holds = false
+				for _, v in pairs(ups) do
+					if v == tool then
+						holds = true
+						break
 					end
+				end
+				if holds then
+					local okI, info = pcall(debug.getinfo, f)
+					list[#list + 1] = { f = f, name = (okI and info and info.name) or "?" }
 				end
 			end
 		end
 	end
-	return found
+	return list
 end
 
--- only overwrite an upvalue that still holds the original or our last written value
-local function canWrite(cur, orig, last)
-	return near(cur, orig) or (last ~= nil and near(cur, last))
-end
-
-local function settle(tool, key, on, found, wrote, okText, failText)
-	if not on then
-		setRep(tool, key, "off", "OFF")
-	elseif not found then
-		setRep(tool, key, "fail", "closure not found")
-	elseif not wrote then
-		setRep(tool, key, "fail", failText)
-	else
-		setRep(tool, key, "ok", okText)
+-- the aim gate is a boolean upvalue of the fire function: M16 layout first,
+-- otherwise accept it only when that function has exactly one boolean
+local function pickGate(name, ups)
+	if name == "runBurst" and type(ups[LAYOUT.runBurst.aim]) == "boolean" then
+		return LAYOUT.runBurst.aim, 1
 	end
+	local only, count = nil, 0
+	for idx, v in pairs(ups) do
+		if type(v) == "boolean" then
+			count = count + 1
+			only = idx
+		end
+	end
+	if count == 1 then
+		return only, 1
+	end
+	return nil, count
 end
 
-local function patchClosures(tool, o, fns, c)
+-- find upvalues by VALUE: shot interval = 60 / fire_rate, burst delay = BurstDelay
+local function patchClosures(tool, o, list, c)
 	local n = newValues(o, c)
 	local oldInterval = 60 / o.fire_rate
 	local la = lastApplied[tool] or {}
 	lastApplied[tool] = la
-	local done = {}
-	local wroteBurst, wroteInterval, wroteHold, wroteAim = false, false, false, false
-
-	local rb = fns.runBurst
-	if rb then
-		local L = LAYOUT.runBurst
-		local ups = debug.getupvalues(rb)
-		if canWrite(ups[L.burstDelay], o.BurstDelay, la.burstDelay) then
-			debug.setupvalue(rb, L.burstDelay, n.burstDelay)
-			la.burstDelay = n.burstDelay
-			wroteBurst = true
-			table.insert(done, "rb.burstDelay")
-		end
-		if canWrite(ups[L.interval], oldInterval, la.interval) then
-			debug.setupvalue(rb, L.interval, n.interval)
-			la.interval = n.interval
-			wroteInterval = true
-			table.insert(done, "rb.interval")
-		end
-		if c.Hipfire and type(ups[L.aim]) == "boolean" then
-			hipfire[tool] = rb
-			wroteAim = true
-			table.insert(done, "rb.aim")
-		else
-			hipfire[tool] = nil
-		end
-	end
-
-	local hl = fns.holdLoop
-	if hl then
-		local L = LAYOUT.holdLoop
-		local ups = debug.getupvalues(hl)
-		if canWrite(ups[L.burstDelay], o.BurstDelay, la.holdBurstDelay) then
-			debug.setupvalue(hl, L.burstDelay, n.burstDelay)
-			la.holdBurstDelay = n.burstDelay
-			wroteHold = true
-			table.insert(done, "hl.burstDelay")
+	local st = { interval = 0, burst = 0, fire = 0, gates = {}, booleans = 0 }
+	for _, e in ipairs(list) do
+		local okU, ups = pcall(debug.getupvalues, e.f)
+		if okU and type(ups) == "table" then
+			local fire = false
+			for idx, v in pairs(ups) do
+				if type(v) == "number" then
+					if o.has.fire_rate and (near(v, oldInterval) or near(v, la.interval)) then
+						if pcall(debug.setupvalue, e.f, idx, n.interval) then
+							st.interval = st.interval + 1
+							fire = true
+						end
+					elseif o.has.BurstDelay and (near(v, o.BurstDelay) or near(v, la.burstDelay)) then
+						if pcall(debug.setupvalue, e.f, idx, n.burstDelay) then
+							st.burst = st.burst + 1
+							fire = true
+						end
+					end
+				end
+			end
+			if fire or e.name == "runBurst" then
+				st.fire = st.fire + 1
+				local gate, count = pickGate(e.name, ups)
+				if gate then
+					st.gates[#st.gates + 1] = { f = e.f, idx = gate }
+				else
+					st.booleans = math.max(st.booleans, count)
+				end
+			end
 		end
 	end
+	if st.interval > 0 then
+		la.interval = n.interval
+	end
+	if st.burst > 0 then
+		la.burstDelay = n.burstDelay
+	end
+	if c.Hipfire and #st.gates > 0 then
+		hipfire[tool] = st.gates
+	else
+		hipfire[tool] = nil
+	end
+	return st
+end
 
-	local mismatch = "upvalue differs (layout mismatch)"
-	settle(tool, "rate", c.RateOn, rb ~= nil, wroteInterval,
-		fmt(o.fire_rate) .. " -> " .. fmt(60 / n.interval) .. " rpm", mismatch)
-	settle(tool, "burst", c.BurstOn, rb ~= nil or hl ~= nil, wroteBurst or wroteHold,
-		fmt(o.BurstDelay) .. " -> " .. fmt(n.burstDelay) .. " s", mismatch)
-	settle(tool, "hipfire", c.Hipfire, rb ~= nil, wroteAim, "active (aim gate forced on)", "aim flag not found")
-	return done
+local function settleReport(tool, o, c, st, found)
+	local n = newValues(o, c)
+	if not c.RateOn then
+		setRep(tool, "rate", "off", "OFF")
+	elseif not o.has.fire_rate then
+		setRep(tool, "rate", "na", "n/a (gun has no fire_rate attribute)")
+	elseif found == 0 then
+		setRep(tool, "rate", "fail", "no closure holds this gun")
+	elseif st.interval == 0 then
+		setRep(tool, "rate", "fail", "interval upvalue not found (layout differs, use Dump)")
+	else
+		setRep(tool, "rate", "ok", fmt(o.fire_rate) .. " -> " .. fmt(60 / n.interval) .. " rpm")
+	end
+	if not c.BurstOn then
+		setRep(tool, "burst", "off", "OFF")
+	elseif not o.has.BurstDelay then
+		setRep(tool, "burst", "na", "n/a (gun has no BurstDelay attribute)")
+	elseif found == 0 then
+		setRep(tool, "burst", "fail", "no closure holds this gun")
+	elseif st.burst == 0 then
+		setRep(tool, "burst", "fail", "burst upvalue not found (layout differs, use Dump)")
+	else
+		setRep(tool, "burst", "ok", fmt(o.BurstDelay) .. " -> " .. fmt(n.burstDelay) .. " s")
+	end
+	if not c.Hipfire then
+		setRep(tool, "hipfire", "off", "OFF")
+	elseif found == 0 then
+		setRep(tool, "hipfire", "fail", "no closure holds this gun")
+	elseif st.fire == 0 then
+		setRep(tool, "hipfire", "fail", "fire function not found (use Dump)")
+	elseif #st.gates == 0 then
+		setRep(tool, "hipfire", "fail", string.format("aim gate unclear (%d booleans), use Dump", st.booleans))
+	else
+		setRep(tool, "hipfire", "ok", "active (aim gate forced on)")
+	end
 end
 
 local function setMsg(t)
 	GunUI.msg:Set(t)
+end
+
+local function markFail(tool, why)
+	for _, key in ipairs({ "rate", "burst", "hipfire" }) do
+		if reports[tool] and reports[tool][key] and reports[tool][key].state == "pending" then
+			setRep(tool, key, "fail", why)
+		end
+	end
 end
 
 local function runDeferred(tool, o, attrs, attempt, c)
@@ -706,35 +760,26 @@ local function runDeferred(tool, o, attrs, attempt, c)
 		setMsg("Applied " .. tool.Name .. " (attributes only)")
 		return
 	end
-	local fns = closureCache[tool]
-	if not (fns and fns.runBurst) then
-		local ok, found = pcall(findClosures, tool)
-		if not ok then
-			warn("[gunmods] findClosures failed:", found)
-			for _, key in ipairs({ "rate", "burst", "hipfire" }) do
-				if reports[tool] and reports[tool][key] and reports[tool][key].state == "pending" then
-					setRep(tool, key, "fail", "closure scan failed")
-				end
-			end
-			return
-		end
-		fns = found
-		if fns.runBurst then
-			closureCache[tool] = fns
-		end
+	local ok, list = pcall(scanClosures, tool)
+	if not ok then
+		warn("[gunmods] scan failed:", list)
+		markFail(tool, "closure scan failed")
+		return
 	end
-	if not fns.runBurst and attempt < c.Retries then
+	local okP, st = pcall(patchClosures, tool, o, list, c)
+	if not okP then
+		warn("[gunmods] patch failed:", st)
+		st = { interval = 0, burst = 0, fire = 0, gates = {}, booleans = 0 }
+	end
+	-- the gun's script may not be running yet: look again a few times
+	if (#list == 0 or st.fire == 0) and attempt < c.Retries then
 		task.delay(1, runDeferred, tool, o, attrs, attempt + 1, c)
 		return
 	end
-	local okP, done = pcall(patchClosures, tool, o, fns, c)
-	if not okP then
-		warn("[gunmods] patchClosures failed:", done)
-		done = {}
-	end
-	setMsg(string.format("Applied %s  (attrs %d, closures %d)", tool.Name, attrs, #done))
+	settleReport(tool, o, c, st, #list)
+	setMsg(string.format("Applied %s  (attrs %d, closures %d, upvalues %d)", tool.Name, attrs, #list, st.interval + st.burst))
 end
-
+-- CCMenu script part 3/4  (paste parts in order into ONE script)
 local function applyTool(tool)
 	if not isGun(tool) then
 		return false
@@ -775,10 +820,13 @@ local function listGuns()
 	return out
 end
 
--- gun picture: the tool's own icon if it has one, else a 3D render of its parts
+-- gun picture: 3D render of the gun's parts (also the model welded to the handle),
+-- then the tool's own icon as a fallback, retried while the model streams in
 local STRIP = { "LuaSourceContainer", "Sound", "ParticleEmitter", "Light", "Trail", "Beam", "JointInstance", "Constraint" }
+local previewState = "none"
+local previewTries = 0
+local previewAt = 0
 
--- CCMenu script part 3/3  (paste parts in order into ONE script)
 local function clearPreview()
 	GunUI.imgLabel.Visible = false
 	GunUI.viewport.Visible = false
@@ -789,38 +837,89 @@ local function clearPreview()
 	GunUI.placeholder.Visible = true
 end
 
-local function buildViewport(tool)
-	local model = Instance.new("Model")
-	local count = 0
+local function collectParts(tool)
+	local parts, seen = {}, {}
+	local function add(d)
+		if d:IsA("BasePart") and not seen[d] and d.Transparency < 0.95 then
+			seen[d] = true
+			parts[#parts + 1] = d
+		end
+	end
 	for _, d in ipairs(tool:GetDescendants()) do
-		if d:IsA("BasePart") and d.Transparency < 0.95 then
-			local okC, clone = pcall(function()
-				return d:Clone()
+		add(d)
+	end
+	if #parts == 0 then
+		-- some guns keep the visible model elsewhere, welded to the handle
+		local handle = tool:FindFirstChild("Handle")
+		if handle and handle:IsA("BasePart") then
+			local okJ, joints = pcall(function()
+				return handle:GetJoints()
 			end)
-			if okC and clone then
-				for _, x in ipairs(clone:GetDescendants()) do
-					for _, cls in ipairs(STRIP) do
-						if x:IsA(cls) then
-							x:Destroy()
-							break
+			if okJ then
+				for _, j in ipairs(joints) do
+					local other = (j.Part0 == handle) and j.Part1 or j.Part0
+					local box = other and other.Parent
+					if box and box ~= tool.Parent and box ~= workspace and not other:IsDescendantOf(tool) then
+						for _, d in ipairs(box:GetDescendants()) do
+							add(d)
 						end
+						add(other)
 					end
 				end
-				clone.Anchored = true
-				clone.Parent = model
-				count = count + 1
 			end
 		end
 	end
-	if count == 0 then
-		model:Destroy()
+	return parts
+end
+
+local function buildViewport(tool)
+	local parts = collectParts(tool)
+	if #parts == 0 then
 		error("no visible parts")
 	end
+	local model = Instance.new("Model")
+	local biggest, biggestVol = nil, -1
+	for _, d in ipairs(parts) do
+		local okC, clone = pcall(function()
+			return d:Clone()
+		end)
+		if okC and clone then
+			for _, x in ipairs(clone:GetDescendants()) do
+				for _, cls in ipairs(STRIP) do
+					if x:IsA(cls) then
+						x:Destroy()
+						break
+					end
+				end
+			end
+			clone.Anchored = true
+			clone.Parent = model
+			local vol = clone.Size.X * clone.Size.Y * clone.Size.Z
+			if vol > biggestVol then
+				biggest, biggestVol = clone, vol
+			end
+		end
+	end
+	if not biggest then
+		model:Destroy()
+		error("nothing could be cloned")
+	end
+	model.PrimaryPart = biggest
 	local cf, size = model:GetBoundingBox()
-	local handle = tool:FindFirstChild("Handle")
-	local side = (handle and handle:IsA("BasePart")) and handle.CFrame.RightVector or Vector3.new(1, 0, 0)
-	local dist = (size.Magnitude / 2) / math.tan(math.rad(GunUI.cam.FieldOfView / 2)) * 1.15
-	GunUI.cam.CFrame = CFrame.lookAt(cf.Position + side * dist + Vector3.new(0, size.Y * 0.1, 0), cf.Position)
+	-- look at the gun from its thinnest side so the long axis runs across the picture
+	local axes = {
+		{ v = cf.RightVector, s = math.max(size.X, 0.05) },
+		{ v = cf.UpVector, s = math.max(size.Y, 0.05) },
+		{ v = cf.LookVector, s = math.max(size.Z, 0.05) },
+	}
+	table.sort(axes, function(a, b)
+		return a.s > b.s
+	end)
+	local box = GunUI.imgBox.AbsoluteSize
+	local aspect = (box.Y > 0) and (box.X / box.Y) or 2.5
+	local t = math.tan(math.rad(GunUI.cam.FieldOfView / 2))
+	local dist = math.max((axes[2].s / 2) / t, (axes[1].s / 2) / (t * aspect)) * 1.12 + axes[3].s / 2
+	GunUI.cam.CFrame = CFrame.lookAt(cf.Position + axes[3].v * dist, cf.Position, axes[2].v)
 	model.Parent = GunUI.viewport
 	GunUI.world = model
 	GunUI.viewport.Visible = true
@@ -828,28 +927,44 @@ local function buildViewport(tool)
 end
 
 local function setPreview(tool)
+	local retry = false
 	if previewTool == tool then
-		return
+		if not (tool and previewState == "empty" and previewTries < 6 and os.clock() - previewAt > 1) then
+			return
+		end
+		retry = true
 	end
 	previewTool = tool
+	if not retry then
+		previewTries = 0
+	end
+	previewTries = previewTries + 1
+	previewAt = os.clock()
 	clearPreview()
 	if not tool then
+		previewState = "none"
 		GunUI.placeholder.Text = "No gun equipped"
+		return
+	end
+	GunUI.placeholder.Text = "Loading preview..."
+	if pcall(buildViewport, tool) then
+		previewState = "viewport"
 		return
 	end
 	if tool.TextureId ~= "" then
 		GunUI.imgLabel.Image = tool.TextureId
 		GunUI.imgLabel.Visible = true
 		GunUI.placeholder.Visible = false
+		previewState = "image"
 		return
 	end
+	previewState = "empty"
 	GunUI.placeholder.Text = "No preview"
-	pcall(buildViewport, tool)
 end
 
 local GREEN, RED, GRAY = Color3.fromRGB(92, 214, 128), Color3.fromRGB(255, 96, 96), Color3.fromRGB(120, 120, 130)
 local AMBER = Color3.fromRGB(255, 196, 92)
-local REP_COLORS = { ok = GREEN, off = GRAY, fail = RED, pending = AMBER }
+local REP_COLORS = { ok = GREEN, off = GRAY, na = GRAY, fail = RED, pending = AMBER }
 local REP_KEYS = { "range", "hold", "rate", "burst", "recoil", "hipfire" }
 
 local function refreshReport(held)
@@ -921,6 +1036,80 @@ GunActions.applyAll = function()
 	pcall(refreshUI)
 end
 
+-- debug dump of the held gun: attributes, parts, and every closure that holds it
+local function dumpTool(tool)
+	local L = {}
+	L[#L + 1] = string.format("TOOL %s  ID %s  class %s", tool.Name, toolId(tool), tool.ClassName)
+	L[#L + 1] = "ATTRIBUTES:"
+	local keys = {}
+	for k in pairs(tool:GetAttributes()) do
+		keys[#keys + 1] = k
+	end
+	table.sort(keys)
+	for _, k in ipairs(keys) do
+		local v = tool:GetAttribute(k)
+		L[#L + 1] = string.format("  %s = %s  (%s)", k, tostring(v), typeof(v))
+	end
+	L[#L + 1] = "CHILDREN:"
+	for i, d in ipairs(tool:GetDescendants()) do
+		if i > 60 then
+			L[#L + 1] = "  ..."
+			break
+		end
+		L[#L + 1] = string.format("  %s  %s", d.ClassName, d.Name)
+	end
+	if hasExec then
+		L[#L + 1] = "CLOSURES HOLDING THIS TOOL:"
+		for _, e in ipairs(scanClosures(tool)) do
+			L[#L + 1] = "  function " .. tostring(e.name)
+			local okU, ups = pcall(debug.getupvalues, e.f)
+			if okU and type(ups) == "table" then
+				local idxs = {}
+				for idx in pairs(ups) do
+					idxs[#idxs + 1] = idx
+				end
+				table.sort(idxs)
+				for _, idx in ipairs(idxs) do
+					local v = ups[idx]
+					local tv = typeof(v)
+					local shown = tv
+					if tv == "number" or tv == "boolean" then
+						shown = tv .. " " .. tostring(v)
+					elseif tv == "string" then
+						shown = "string " .. string.sub(v, 1, 40)
+					elseif tv == "Instance" then
+						shown = "Instance " .. v.ClassName .. " " .. v.Name
+					end
+					L[#L + 1] = string.format("    [%d] %s", idx, shown)
+				end
+			end
+		end
+	else
+		L[#L + 1] = "(executor has no getgc / debug: closures not listed)"
+	end
+	return table.concat(L, "\n")
+end
+
+GunActions.dump = function()
+	local tool = heldTool()
+	if not tool then
+		setMsg("Hold a gun first")
+		return
+	end
+	local okD, text = pcall(dumpTool, tool)
+	if not okD then
+		setMsg("Dump failed: " .. tostring(text))
+		return
+	end
+	print(text)
+	local fn = setclipboard or toclipboard
+	if type(fn) == "function" and pcall(fn, text) then
+		setMsg("Dump copied to clipboard (also in the console)")
+	else
+		setMsg("Dump printed to the console (F9)")
+	end
+end
+
 -- hipfire: runBurst refuses to fire unless its aim flag is true. Keep that flag set while the
 -- tool is equipped, unless the player is really aiming (then the game's own handler owns it).
 if type(getgenv) == "function" then
@@ -939,9 +1128,11 @@ table.insert(conns, RunService.Heartbeat:Connect(function()
 	if F.gmHipfire ~= true then
 		return
 	end
-	for tool, f in pairs(hipfire) do
+	for tool, gates in pairs(hipfire) do
 		if tool.Parent == plr.Character and tool:GetAttribute("AimWanted") ~= true then
-			pcall(debug.setupvalue, f, LAYOUT.runBurst.aim, true)
+			for _, g in ipairs(gates) do
+				pcall(debug.setupvalue, g.f, g.idx, true)
+			end
 		end
 	end
 end))
@@ -988,6 +1179,7 @@ end))
 
 pcall(refreshUI)
 
+-- CCMenu script part 4/4  (paste parts in order into ONE script)
 -- more of your own functions can go below this line
 
 
@@ -1017,3 +1209,5 @@ end)
 
 -- When you unload: Window:Destroy() removes the menu and its own connections.
 -- Disconnect the connections you made above yourself.
+
+
