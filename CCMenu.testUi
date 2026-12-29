@@ -1,4 +1,4 @@
--- CCMenu part 1/8  (paste parts in order into one script)
+-- CCMenuLib part 1/8  (paste parts in order into ONE file named CCMenuLib.lua)
 --[[
 	C.C. MENU  -  glass / monochrome UI for Roblox (Luau)
 
@@ -380,7 +380,7 @@ local function makeIcon(parent, key, size, color, pos)
 	return ic
 end
 
--- CCMenu part 2/8  (paste parts in order into one script)
+-- CCMenuLib part 2/8  (paste parts in order into ONE file named CCMenuLib.lua)
 ------------------------------------------------------------------
 -- MOUNTING
 ------------------------------------------------------------------
@@ -666,7 +666,7 @@ local function CreateWindow(opts)
 	makeIcon(av, "user", 14, Theme.Text)
 	create("TextLabel", {
 		Position = UDim2.fromOffset(44, 7),
-		Size = UDim2.new(1, -84, 0, 16),
+		Size = UDim2.new(1, user.Badge and -123 or -84, 0, 16),
 		Text = user.Name or LocalPlayer.DisplayName,
 		Font = Enum.Font.GothamBold,
 		TextXAlignment = LEFT,
@@ -682,6 +682,27 @@ local function CreateWindow(opts)
 		TextXAlignment = LEFT,
 		Parent = userCard,
 	})
+	if user.Badge then
+		local bc = user.BadgeColor or Color3.fromRGB(52, 199, 108)
+		local cap = create("Frame", {
+			AnchorPoint = Vector2.new(1, 0),
+			Position = UDim2.new(1, -41, 0, 8),
+			Size = UDim2.fromOffset(34, 14),
+			BackgroundColor3 = bc,
+			BackgroundTransparency = 0.72,
+			Parent = userCard,
+		})
+		corner(cap, 7)
+		stroke(cap, bc, 0.35)
+		create("TextLabel", {
+			Size = UDim2.fromScale(1, 1),
+			Text = user.Badge,
+			Font = Enum.Font.GothamBold,
+			TextSize = 9,
+			TextColor3 = bc:Lerp(WHITE, 0.45),
+			Parent = cap,
+		})
+	end
 	local go = create("TextButton", {
 		AnchorPoint = Vector2.new(1, 0.5),
 		Position = UDim2.new(1, -9, 0.5, 0),
@@ -712,7 +733,7 @@ local function CreateWindow(opts)
 		BackgroundTransparency = 1,
 		Parent = main,
 	})
-	local pillHolder = create("Frame", { Size = UDim2.new(1, -80, 1, 0), BackgroundTransparency = 1, Parent = tabBar })
+	local pillHolder = create("Frame", { Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, Parent = tabBar })
 	local sBtn = create("TextButton", {
 		AnchorPoint = Vector2.new(1, 0.5),
 		Position = UDim2.new(1, -38, 0.5, 0),
@@ -736,6 +757,7 @@ local function CreateWindow(opts)
 		end
 	end)
 
+-- CCMenuLib part 3/8  (paste parts in order into ONE file named CCMenuLib.lua)
 	-- hide button
 	local hideBtn = create("TextButton", {
 		AnchorPoint = Vector2.new(1, 0.5),
@@ -775,7 +797,6 @@ local function CreateWindow(opts)
 		tween(tab.Root, 0.4, { Position = UDim2.fromOffset(0, 0), GroupTransparency = 0 })
 	end
 
--- CCMenu part 3/8  (paste parts in order into one script)
 	------------------------------------------------------------------
 	-- CONTROLS
 	------------------------------------------------------------------
@@ -1125,6 +1146,7 @@ local function CreateWindow(opts)
 			s:Set(min + a * (max - min))
 		end
 
+-- CCMenuLib part 4/8  (paste parts in order into ONE file named CCMenuLib.lua)
 		local hit = create("TextButton", {
 			Position = UDim2.fromOffset(16, 0),
 			Size = UDim2.new(1, -32, 1, 0),
@@ -1171,7 +1193,6 @@ local function CreateWindow(opts)
 		})
 		makeIcon(btn, "keyboard", 12, Theme.Dim, UDim2.new(1, -14, 0.5, 0))
 
--- CCMenu part 4/8  (paste parts in order into one script)
 		function kb:Set(key, silent)
 			kb.Value = key
 			kb.Label.Text = key and key.Name or "None"
@@ -1470,7 +1491,7 @@ local function CreateWindow(opts)
 			})
 			create("UIListLayout", {
 				FillDirection = Enum.FillDirection.Horizontal,
-				HorizontalAlignment = Enum.HorizontalAlignment.Center,
+				HorizontalAlignment = (opts.TabAlign == "Left") and Enum.HorizontalAlignment.Left or Enum.HorizontalAlignment.Center,
 				VerticalAlignment = Enum.VerticalAlignment.Center,
 				Padding = UDim.new(0, 8),
 				SortOrder = BY_ORDER,
@@ -1520,6 +1541,7 @@ local function CreateWindow(opts)
 				local tab = { Name = tname }
 				page.Tabs[#page.Tabs + 1] = tab
 
+-- CCMenuLib part 5/8  (paste parts in order into ONE file named CCMenuLib.lua)
 				local pill = create("TextButton", {
 					Size = UDim2.fromOffset(0, 30),
 					AutomaticSize = AUTO_X,
@@ -1559,7 +1581,6 @@ local function CreateWindow(opts)
 					page:SelectTab(tab)
 				end)
 
--- CCMenu part 5/8  (paste parts in order into one script)
 				-- tab content
 				tab.Root = create("CanvasGroup", {
 					Size = UDim2.fromScale(1, 1),
@@ -1916,6 +1937,7 @@ local function CreateWindow(opts)
 		return true
 	end
 
+-- CCMenuLib part 6/8  (paste parts in order into ONE file named CCMenuLib.lua)
 	local function readCfg(name)
 		if diskOK() then
 			if fileExists(cfgPath(name)) then
@@ -1940,7 +1962,6 @@ local function CreateWindow(opts)
 		return true
 	end
 
--- CCMenu part 6/8  (paste parts in order into one script)
 	function W:ListConfigs()
 		local out = {}
 		if diskOK() then
@@ -2315,6 +2336,7 @@ local function CreateWindow(opts)
 		acc:AddLabel({ Text = "PC only. Button hidden = menu opens with the key only." })
 		acc:AddLabel({ Text = "Esc / Backspace on a key box resets the Menu Key." })
 
+-- CCMenuLib part 7/8  (paste parts in order into ONE file named CCMenuLib.lua)
 		-- ================= FINISH =================
 		refresh()
 		W.DefaultData = { Flags = W:Serialize() }
@@ -2339,7 +2361,6 @@ local function CreateWindow(opts)
 		local POINTS = 30
 		local GREEN, RED = Color3.fromRGB(92, 214, 128), Color3.fromRGB(255, 96, 96)
 
--- CCMenu part 7/8  (paste parts in order into one script)
 		local cat = W:AddCategory("Info", "info", true, true)
 		local page = cat:AddPage("Info", "info")
 		local tab = page:AddTab("Overview", "info")
@@ -2715,7 +2736,7 @@ local function CreateWindow(opts)
 		})
 		brandGradient(mono)
 
--- CCMenu part 8/8  (paste parts in order into one script)
+-- CCMenuLib part 8/8  (paste parts in order into ONE file named CCMenuLib.lua)
 		-- brand text: Kuol on top, Hub below
 		local bTop = create("TextLabel", {
 			Position = UDim2.fromOffset(48, 6),
@@ -2809,141 +2830,11 @@ local function CreateWindow(opts)
 end
 
 ------------------------------------------------------------------
--- DEMO  (layout copied from the reference screenshot)
--- Delete everything below this line to use the library on its own.
+-- LIBRARY EXPORT
 ------------------------------------------------------------------
-local Window = CreateWindow({
-	Title = "Kuol Hub",
-	SubTitle = "By KONPOK8",
-	User = { Name = LocalPlayer.DisplayName, Sub = "Days left: 15" },
-	ToggleKey = Enum.KeyCode.RightShift,
-})
+local CCMenu = {
+	Version = "1.0",
+	CreateWindow = CreateWindow,
+}
 
--- Combat ---------------------------------------------------------
-local combat = Window:AddCategory("Combat", "combat", true)
-local aimbot = combat:AddPage("Aimbot", "aimbot")
-local trigger = combat:AddPage("Triggerbot", "triggerbot")
-local targeting = combat:AddPage("Targeting", "targeting")
-
--- Aimbot / Targets
-local targets = aimbot:AddTab("Targets", "targets")
-
-local sel = targets:AddCard({
-	Title = "Target Selection", Subtitle = "Choose which targets assistance follows",
-	Toggle = true, Default = true, Flag = "targetSelection", Column = "Left",
-})
-sel:AddToggle({ Name = "Visible Targets", Default = true, Gear = function() end, Flag = "visibleTargets" })
-sel:AddToggle({ Name = "Skip Teammates", Default = true, Flag = "skipTeammates" })
-sel:AddToggle({ Name = "Prefer Nearest", Default = true, Flag = "preferNearest" })
-sel:AddSlider({ Name = "Detection Radius", Min = 0, Max = 100, Default = 13, Flag = "detectionRadius" })
-sel:AddDropdown({ Name = "Target Priority", Options = { "Automatic", "Nearest", "Center", "Custom" }, Default = "Automatic", Flag = "targetPriority" })
-
-local beh = targets:AddCard({
-	Title = "Aimbot Behavior", Subtitle = "Balance responsiveness and control",
-	Toggle = true, Default = true, Flag = "behavior", Column = "Left",
-})
-beh:AddToggle({ Name = "Adaptive Guidance", Default = false, Gear = function() end, Flag = "adaptiveGuidance" })
-beh:AddToggle({ Name = "Pause On Manual Input", Default = false, Flag = "pauseManual" })
-beh:AddToggle({ Name = "Keep Current Target", Default = false, Flag = "keepTarget" })
-beh:AddDropdown({ Name = "Response Policy", Options = { "Balanced", "Fast", "Smooth", "Custom" }, Default = "Balanced", Flag = "responsePolicy" })
-beh:AddSlider({ Name = "Transition Delay", Min = 0, Max = 750, Default = 100, Flag = "transitionDelay" })
-
-local prof = targets:AddCard({
-	Title = "Aimbot Profile", Subtitle = "Activation and target preferences",
-	Toggle = true, Default = true, Flag = "profile", Column = "Right",
-})
-prof:AddDropdown({ Name = "Profile Mode", Options = { "Default", "Soft", "Hard" }, Default = "Default", Flag = "profileMode" })
-prof:AddKeybind({ Name = "Activation Key", Flag = "activationKey" })
-prof:AddToggle({ Name = "Target Highlight", Default = false, Gear = function() end, Flag = "targetHighlight" })
-prof:AddToggle({ Name = "Show Guidance Radius", Default = false, Flag = "showRadius" })
-prof:AddToggle({ Name = "Keep Target History", Default = false, Flag = "keepHistory" })
-prof:AddToggle({ Name = "Show Response Hint", Default = false, Flag = "showHint" })
-prof:AddToggle({ Name = "Remember Guidance Mode", Default = false, Flag = "rememberMode" })
-prof:AddSlider({ Name = "Profile Strength", Min = 0, Max = 100, Default = 50, Suffix = "%", Flag = "profileStrength" })
-prof:AddDropdown({ Name = "Indicator Detail", Options = { "Minimal", "Normal", "Detailed" }, Default = "Minimal", Flag = "indicatorDetail" })
-prof:AddToggle({ Name = "Use Secondary Profile", Default = false, Flag = "secondaryProfile" })
-prof:AddKeybind({ Name = "Override Key", Flag = "overrideKey" })
-prof:AddSlider({ Name = "Indicator Fade", Min = 0, Max = 1000, Default = 250, Suffix = " ms", Flag = "indicatorFade" })
-
--- Aimbot / Response
-local response = aimbot:AddTab("Response", "response")
-local curve = response:AddCard({
-	Title = "Response Curve", Subtitle = "How movement eases toward a target",
-	Toggle = true, Default = true, Flag = "curve", Column = "Left",
-})
-curve:AddDropdown({ Name = "Curve Type", Options = { "Linear", "Ease Out", "Ease In Out" }, Default = "Ease Out", Flag = "curveType" })
-curve:AddSlider({ Name = "Smoothness", Min = 1, Max = 100, Default = 35, Flag = "smoothness" })
-curve:AddSlider({ Name = "Response Time", Min = 0, Max = 500, Default = 120, Suffix = " ms", Flag = "responseTime" })
-
--- Aimbot / Limits
-local limits = aimbot:AddTab("Limits", "limits")
-local range = limits:AddCard({
-	Title = "Range Limits", Subtitle = "Keep assistance inside these bounds",
-	Toggle = true, Default = true, Flag = "limits", Column = "Left",
-})
-range:AddSlider({ Name = "Max Distance", Min = 10, Max = 1000, Default = 300, Suffix = " st", Flag = "maxDistance" })
-range:AddSlider({ Name = "Field Of View", Min = 1, Max = 180, Default = 60, Suffix = "°", Flag = "fov" })
-
--- Triggerbot
-local trigTab = trigger:AddTab("General", "triggerbot")
-local trigCard = trigTab:AddCard({
-	Title = "Trigger Settings", Subtitle = "Timing and activation",
-	Toggle = true, Default = false, Flag = "trigger", Column = "Left",
-})
-trigCard:AddKeybind({ Name = "Activation Key", Flag = "triggerKey" })
-trigCard:AddSlider({ Name = "Delay", Min = 0, Max = 500, Default = 60, Suffix = " ms", Flag = "triggerDelay" })
-trigCard:AddToggle({ Name = "Skip Teammates", Default = true, Flag = "triggerTeam" })
-
--- Targeting
-local tgTab = targeting:AddTab("General", "targeting")
-local tgCard = tgTab:AddCard({
-	Title = "Targeting Rules", Subtitle = "Filters applied to every module",
-	Toggle = true, Default = true, Flag = "targeting", Column = "Left",
-})
-tgCard:AddToggle({ Name = "Ignore Dead Targets", Default = true, Flag = "ignoreDead" })
-tgCard:AddDropdown({ Name = "Sort By", Options = { "Distance", "Screen Center", "Health" }, Default = "Distance", Flag = "sortBy" })
-
--- Other categories ---------------------------------------------------
-local visuals = Window:AddCategory("Visuals", "visuals")
-local vPage = visuals:AddPage("Overview", "visuals")
-local vTab = vPage:AddTab("General", "visuals")
-local vCard = vTab:AddCard({
-	Title = "Overlay", Subtitle = "On-screen information",
-	Toggle = true, Default = true, Flag = "overlay", Column = "Left",
-})
-vCard:AddToggle({ Name = "Show Names", Default = true, Flag = "showNames" })
-vCard:AddToggle({ Name = "Show Distance", Default = false, Flag = "showDistance" })
-
-local misc = Window:AddCategory("Misc", "misc")
-local mPage = misc:AddPage("General", "misc")
-local mTab = mPage:AddTab("General", "misc")
-local mCard = mTab:AddCard({
-	Title = "Interface", Subtitle = "Menu preferences",
-	Toggle = false, Column = "Left",
-})
-mCard:AddToggle({ Name = "Notifications", Default = true, Flag = "notify" })
-
-local exploits = Window:AddCategory("Exploits", "exploits")
-local ePage = exploits:AddPage("General", "exploits")
-local eTab = ePage:AddTab("General", "exploits")
-eTab:AddCard({
-	Title = "Experimental", Subtitle = "Nothing here yet",
-	Toggle = true, Default = false, Flag = "experimental", Column = "Left",
-})
-
--- Info page: flat item at the top of the sidebar. Fill in your own text / handles.
-Window:BuildInfo({
-	Map = "Your map name here",
-	Purpose = "Short description of what this script is used for.",
-	Updates = "Where to get news and updates (Discord / TikTok).",
-	Contacts = {
-		{ Name = "TikTok", Value = "@your_tiktok" },
-		{ Name = "Discord", Value = "discord.gg/your_invite" },
-		{ Name = "YouTube", Value = "@your_channel" },
-	},
-})
-
--- Settings (configs / theme / secret key) goes last
-Window:BuildSettings()
-
-return Window
+return CCMenu
