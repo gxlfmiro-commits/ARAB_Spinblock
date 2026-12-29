@@ -1,4 +1,4 @@
--- CCMenu part 1/7  (paste parts in order into one script)
+-- CCMenu part 1/8  (paste parts in order into one script)
 --[[
 	C.C. MENU  -  glass / monochrome UI for Roblox (Luau)
 
@@ -10,6 +10,8 @@
 	  - named configs: save / load / delete / autoload  (executor files, memory fallback)
 	  - UI color presets + custom RGB, menu scale
 	  - secret open key for PC + option to hide the floating button
+	Info page (Window:BuildInfo) = flat sidebar item: character, live ping/fps, script info,
+	  contacts (tap = copy), map + Job ID
 	Drag the top area = move window
 	Icons are drawn from Frames, so nothing depends on an asset id.
 	To use your own icons, paste ids into the Icons table below.
@@ -19,6 +21,8 @@ local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 local HttpService = game:GetService("HttpService")
+local RunService = game:GetService("RunService")
+local MarketplaceService = game:GetService("MarketplaceService")
 local LocalPlayer = Players.LocalPlayer
 
 ------------------------------------------------------------------
@@ -70,7 +74,7 @@ local Icons = {
 	combat = "", aimbot = "", triggerbot = "", targeting = "",
 	targets = "", response = "", limits = "",
 	visuals = "", misc = "", exploits = "",
-	gear = "", settings = "", user = "", arrow = "", keyboard = "",
+	gear = "", settings = "", user = "", arrow = "", keyboard = "", info = "",
 	check = "", minus = "", plus = "", chevron = "",
 }
 
@@ -79,7 +83,7 @@ local ShapeFor = {
 	combat = "target", aimbot = "target", targeting = "target", targets = "target",
 	visuals = "rect", misc = "gear", gear = "gear", settings = "gear",
 	exploits = "plusCircle", triggerbot = "chevronR", response = "chevronR",
-	limits = "sliders", user = "user", keyboard = "keyboard", arrow = "arrow",
+	limits = "sliders", user = "user", keyboard = "keyboard", arrow = "arrow", info = "info",
 }
 
 ------------------------------------------------------------------
@@ -335,6 +339,13 @@ function Shapes.arrow(root, S, parts)
 	bar(root, parts, 0.78, 0.4, S * 0.36, th, 90)
 end
 
+function Shapes.info(root, S, parts)
+	local th = math.max(1, S * 0.11)
+	ring(root, parts, 0.5, 0.5, S * 0.9, th)
+	disc(root, parts, 0.5, 0.31, S * 0.13)
+	bar(root, parts, 0.5, 0.58, S * 0.34, th, 90)
+end
+
 local function makeIcon(parent, key, size, color, pos)
 	local ic = { Parts = {} }
 	local asset = Icons[key]
@@ -369,6 +380,7 @@ local function makeIcon(parent, key, size, color, pos)
 	return ic
 end
 
+-- CCMenu part 2/8  (paste parts in order into one script)
 ------------------------------------------------------------------
 -- MOUNTING
 ------------------------------------------------------------------
@@ -392,7 +404,6 @@ local function getHost()
 	return LocalPlayer:WaitForChild("PlayerGui")
 end
 
--- CCMenu part 2/7  (paste parts in order into one script)
 ------------------------------------------------------------------
 -- WINDOW
 ------------------------------------------------------------------
@@ -603,18 +614,19 @@ local function CreateWindow(opts)
 		Size = UDim2.new(1, -6, 0, 34),
 		Text = opts.Title or "NOVA",
 		Font = Enum.Font.GothamBlack,
-		TextSize = 30,
+		TextScaled = true,
 		TextXAlignment = LEFT,
 		TextColor3 = WHITE,
 		Parent = sidebar,
 	})
+	create("UITextSizeConstraint", { MaxTextSize = 28, MinTextSize = 14, Parent = logo })
 	brandGradient(logo)
 	local subLogo = create("TextLabel", {
-		Position = UDim2.fromOffset(8, 32),
-		Size = UDim2.new(1, -8, 0, 18),
+		Position = UDim2.fromOffset(8, 35),
+		Size = UDim2.new(1, -8, 0, 14),
 		Text = opts.SubTitle or "",
-		Font = Enum.Font.GothamBlack,
-		TextSize = 15,
+		Font = Enum.Font.GothamBold,
+		TextSize = 11,
 		TextColor3 = WHITE,
 		TextXAlignment = LEFT,
 		Parent = sidebar,
@@ -763,6 +775,7 @@ local function CreateWindow(opts)
 		tween(tab.Root, 0.4, { Position = UDim2.fromOffset(0, 0), GroupTransparency = 0 })
 	end
 
+-- CCMenu part 3/8  (paste parts in order into one script)
 	------------------------------------------------------------------
 	-- CONTROLS
 	------------------------------------------------------------------
@@ -791,7 +804,7 @@ local function CreateWindow(opts)
 	local function buildToggle(parent, default, onChange, rightOffset)
 		local TW, TH, KS = 38, 20, 16
 		local t = { State = default and true or false }
--- CCMenu part 3/7  (paste parts in order into one script)
+
 		local track = create("TextButton", {
 			AnchorPoint = Vector2.new(1, 0.5),
 			Position = UDim2.new(1, -(rightOffset or 0), 0.5, 0),
@@ -1158,6 +1171,7 @@ local function CreateWindow(opts)
 		})
 		makeIcon(btn, "keyboard", 12, Theme.Dim, UDim2.new(1, -14, 0.5, 0))
 
+-- CCMenu part 4/8  (paste parts in order into one script)
 		function kb:Set(key, silent)
 			kb.Value = key
 			kb.Label.Text = key and key.Name or "None"
@@ -1182,7 +1196,6 @@ local function CreateWindow(opts)
 		return kb
 	end
 
--- CCMenu part 4/7  (paste parts in order into one script)
 	-- text input ------------------------------------------------------------
 	local function buildInput(r, o, fire)
 		local inp = { Value = o.Default or "" }
@@ -1266,6 +1279,15 @@ local function CreateWindow(opts)
 		end
 	end
 
+	-- clipboard (executor function; returns false when unsupported) -----------
+	local function copyText(s)
+		local fn = setclipboard or toclipboard
+		if type(fn) ~= "function" then
+			return false
+		end
+		return (pcall(fn, tostring(s)))
+	end
+
 
 	------------------------------------------------------------------
 	-- GLOBAL INPUT
@@ -1334,8 +1356,8 @@ local function CreateWindow(opts)
 		end
 	end
 
-	function W:AddCategory(name, iconKey, expanded)
-		local cat = { Pages = {}, Expanded = expanded and true or false }
+	function W:AddCategory(name, iconKey, expanded, flat)
+		local cat = { Pages = {}, Expanded = (flat or expanded) and true or false }
 		categories[#categories + 1] = cat
 
 		local frame = create("Frame", {
@@ -1343,35 +1365,41 @@ local function CreateWindow(opts)
 			BackgroundColor3 = Theme.Panel,
 			BackgroundTransparency = 0.5,
 			ClipsDescendants = true,
-			LayoutOrder = #categories,
+			LayoutOrder = flat and 0 or #categories,
 			Parent = catList,
 		})
 		corner(frame, 14)
 		stroke(frame, Theme.Line, 0.93)
 
-		local head = create("TextButton", { Size = UDim2.new(1, 0, 0, HEAD_H), BackgroundTransparency = 1, Parent = frame })
-		local hIcon = makeIcon(head, iconKey, 14, Theme.Text, UDim2.fromOffset(21, HEAD_H / 2))
-		create("TextLabel", {
-			Position = UDim2.fromOffset(40, 0),
-			Size = UDim2.new(1, -72, 1, 0),
-			Text = name,
-			Font = Enum.Font.GothamBold,
-			TextSize = 13,
-			TextXAlignment = LEFT,
-			Parent = head,
-		})
-		local chev = makeIcon(head, "chevron", 10, Theme.Sub, UDim2.new(1, -18, 0.5, 0))
+		local head, chev
+		if not flat then
+			head = create("TextButton", { Size = UDim2.new(1, 0, 0, HEAD_H), BackgroundTransparency = 1, Parent = frame })
+			local hIcon = makeIcon(head, iconKey, 14, Theme.Text, UDim2.fromOffset(21, HEAD_H / 2))
+			create("TextLabel", {
+				Position = UDim2.fromOffset(40, 0),
+				Size = UDim2.new(1, -72, 1, 0),
+				Text = name,
+				Font = Enum.Font.GothamBold,
+				TextSize = 13,
+				TextXAlignment = LEFT,
+				Parent = head,
+			})
+			chev = makeIcon(head, "chevron", 10, Theme.Sub, UDim2.new(1, -18, 0.5, 0))
+		end
 
 		local items = create("Frame", {
-			Position = UDim2.fromOffset(0, HEAD_H),
+			Position = UDim2.fromOffset(0, flat and 0 or HEAD_H),
 			Size = UDim2.new(1, 0, 0, 0),
 			BackgroundTransparency = 1,
 			Parent = frame,
 		})
-		pad(items, 8, 0, 8, 0)
+		pad(items, 8, flat and 4 or 0, 8, 0)
 		create("UIListLayout", { Padding = UDim.new(0, 2), SortOrder = BY_ORDER, Parent = items })
 
 		local function targetHeight()
+			if flat then
+				return #cat.Pages * (ITEM_H + 2) + 8
+			end
 			if cat.Expanded then
 				return HEAD_H + #cat.Pages * (ITEM_H + 2) + 8
 			end
@@ -1384,19 +1412,23 @@ local function CreateWindow(opts)
 				Size = UDim2.new(1, 0, 0, targetHeight()),
 				BackgroundTransparency = cat.Expanded and 0.22 or 0.5,
 			})
-			tween(chev.Gui, animate and 0.3 or 0, { Rotation = cat.Expanded and 0 or -90 })
+			if chev then
+				tween(chev.Gui, animate and 0.3 or 0, { Rotation = cat.Expanded and 0 or -90 })
+			end
 		end
 
-		head.MouseButton1Click:Connect(function()
-			cat.Expanded = not cat.Expanded
-			cat:Refresh(true)
-		end)
-		head.MouseEnter:Connect(function()
-			chev.Tint(Theme.Text, 0.15)
-		end)
-		head.MouseLeave:Connect(function()
-			chev.Tint(Theme.Sub, 0.15)
-		end)
+		if head then
+			head.MouseButton1Click:Connect(function()
+				cat.Expanded = not cat.Expanded
+				cat:Refresh(true)
+			end)
+			head.MouseEnter:Connect(function()
+				chev.Tint(Theme.Text, 0.15)
+			end)
+			head.MouseLeave:Connect(function()
+				chev.Tint(Theme.Sub, 0.15)
+			end)
+		end
 
 		function cat:AddPage(pname, picon)
 			local page = { Name = pname, Tabs = {} }
@@ -1527,6 +1559,7 @@ local function CreateWindow(opts)
 					page:SelectTab(tab)
 				end)
 
+-- CCMenu part 5/8  (paste parts in order into one script)
 				-- tab content
 				tab.Root = create("CanvasGroup", {
 					Size = UDim2.fromScale(1, 1),
@@ -1564,6 +1597,14 @@ local function CreateWindow(opts)
 				})
 				create("UIListLayout", { Padding = UDim.new(0, 12), SortOrder = BY_ORDER, Parent = tab.Left })
 				create("UIListLayout", { Padding = UDim.new(0, 12), SortOrder = BY_ORDER, Parent = tab.Right })
+				tab.Bottom = create("Frame", {
+					Size = UDim2.new(1, 0, 0, 0),
+					AutomaticSize = AUTO_Y,
+					BackgroundTransparency = 1,
+					LayoutOrder = 2,
+					Parent = scroll,
+				})
+				create("UIListLayout", { Padding = UDim.new(0, 12), SortOrder = BY_ORDER, Parent = tab.Bottom })
 
 				tab:SetActive(false)
 				local cardCount = 0
@@ -1571,9 +1612,18 @@ local function CreateWindow(opts)
 				function tab:AddCard(copts)
 					copts = copts or {}
 					cardCount = cardCount + 1
-					local column = (copts.Column == "Right") and tab.Right or tab.Left
+					local column = tab.Left
+					if copts.Column == "Right" then
+						column = tab.Right
+					elseif copts.Column == "Bottom" then
+						column = tab.Bottom
+						if not tab.BottomPadded then
+							tab.BottomPadded = true
+							pad(tab.Bottom, 0, 12, 0, 0)
+						end
+					end
 					local card = { }
--- CCMenu part 5/7  (paste parts in order into one script)
+
 					local frameC = create("Frame", {
 						Size = UDim2.new(1, 0, 0, 0),
 						AutomaticSize = AUTO_Y,
@@ -1711,6 +1761,77 @@ local function CreateWindow(opts)
 						return lbl
 					end
 
+					function card:AddCustom(h)
+						return newRow(h)
+					end
+
+					function card:AddInfo(o)
+						local lines = o.Lines or 2
+						local r = newRow(14 + 14 * lines)
+						create("TextLabel", {
+							Size = UDim2.new(1, 0, 0, 12),
+							Text = string.upper(o.Caption or ""),
+							TextSize = 9,
+							TextColor3 = Theme.Dim,
+							TextXAlignment = LEFT,
+							Parent = r,
+						})
+						create("TextLabel", {
+							Position = UDim2.fromOffset(0, 14),
+							Size = UDim2.new(1, 0, 1, -14),
+							Text = o.Text or "",
+							TextSize = 11,
+							TextXAlignment = LEFT,
+							TextYAlignment = Enum.TextYAlignment.Top,
+							TextWrapped = true,
+							Parent = r,
+						})
+					end
+
+					-- tap the row = copy its value to the clipboard
+					function card:AddCopy(o)
+						local r = newRow(28)
+						local btn = create("TextButton", {
+							Size = UDim2.fromScale(1, 1),
+							BackgroundColor3 = Theme.Control,
+							Parent = r,
+						})
+						corner(btn, 8)
+						stroke(btn, Theme.Line, 0.92)
+						create("TextLabel", {
+							Position = UDim2.fromOffset(10, 0),
+							Size = UDim2.new(0, 80, 1, 0),
+							Text = o.Name or "",
+							TextColor3 = Theme.Sub,
+							TextXAlignment = LEFT,
+							Parent = btn,
+						})
+						local val = create("TextLabel", {
+							Position = UDim2.fromOffset(92, 0),
+							Size = UDim2.new(1, -102, 1, 0),
+							Text = o.Value or "",
+							TextSize = 11,
+							TextXAlignment = RIGHT,
+							TextTruncate = Enum.TextTruncate.AtEnd,
+							Parent = btn,
+						})
+						btn.MouseEnter:Connect(function()
+							tween(btn, 0.15, { BackgroundColor3 = Theme.ControlHover })
+						end)
+						btn.MouseLeave:Connect(function()
+							tween(btn, 0.15, { BackgroundColor3 = Theme.Control })
+						end)
+						btn.MouseButton1Click:Connect(function()
+							local ok = copyText(o.Value)
+							val.Text = ok and "Copied!" or "Clipboard not supported"
+							val.TextColor3 = ok and Color3.fromRGB(92, 214, 128) or Color3.fromRGB(255, 96, 96)
+							task.delay(1.3, function()
+								val.Text = o.Value or ""
+								tween(val, 0.2, { TextColor3 = Theme.Text })
+							end)
+						end)
+					end
+
 					return card
 				end
 
@@ -1819,6 +1940,7 @@ local function CreateWindow(opts)
 		return true
 	end
 
+-- CCMenu part 6/8  (paste parts in order into one script)
 	function W:ListConfigs()
 		local out = {}
 		if diskOK() then
@@ -1966,7 +2088,6 @@ local function CreateWindow(opts)
 		end
 	end
 
--- CCMenu part 6/7  (paste parts in order into one script)
 	------------------------------------------------------------------
 	-- SETTINGS CATEGORY  (configs / interface colors / secret key)
 	-- Call Window:BuildSettings() after all your own categories.
@@ -2210,10 +2331,308 @@ local function CreateWindow(opts)
 
 
 	------------------------------------------------------------------
+	-- INFO PAGE  (flat sidebar item, not inside a group)
+	-- Window:BuildInfo({ Map=, Purpose=, Updates=, Contacts={ {Name=,Value=} } })
+	------------------------------------------------------------------
+	function W:BuildInfo(cfg)
+		cfg = cfg or {}
+		local POINTS = 30
+		local GREEN, RED = Color3.fromRGB(92, 214, 128), Color3.fromRGB(255, 96, 96)
+
+-- CCMenu part 7/8  (paste parts in order into one script)
+		local cat = W:AddCategory("Info", "info", true, true)
+		local page = cat:AddPage("Info", "info")
+		local tab = page:AddTab("Overview", "info")
+
+		-- ============ LEFT: character ============
+		local me = tab:AddCard({ Title = "Character", Subtitle = "Your account in this session", Column = "Left" })
+		local mr0 = me:AddCustom(60)
+		local av = create("ImageLabel", {
+			Size = UDim2.fromOffset(56, 56),
+			BackgroundColor3 = Theme.Control,
+			BackgroundTransparency = 0,
+			Parent = mr0,
+		})
+		corner(av, 28)
+		stroke(av, Theme.Line, 0.85)
+		task.spawn(function()
+			local ok, img = pcall(function()
+				return Players:GetUserThumbnailAsync(
+					LocalPlayer.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size100x100
+				)
+			end)
+			if ok and img then
+				av.Image = img
+			end
+		end)
+		local function line(y, caption, value)
+			create("TextLabel", {
+				Position = UDim2.fromOffset(68, y),
+				Size = UDim2.new(1, -68, 0, 10),
+				Text = string.upper(caption),
+				TextSize = 9,
+				TextColor3 = Theme.Dim,
+				TextXAlignment = LEFT,
+				Parent = mr0,
+			})
+			create("TextLabel", {
+				Position = UDim2.fromOffset(68, y + 10),
+				Size = UDim2.new(1, -68, 0, 16),
+				Text = value,
+				Font = Enum.Font.GothamBold,
+				TextSize = 13,
+				TextXAlignment = LEFT,
+				TextTruncate = Enum.TextTruncate.AtEnd,
+				Parent = mr0,
+			})
+		end
+		line(4, "Nickname", cfg.Nickname or LocalPlayer.DisplayName)
+		line(32, "Real name", cfg.RealName or LocalPlayer.Name)
+
+		-- ============ LEFT: live ping / fps (stock style) ============
+		local net = tab:AddCard({ Title = "Connection", Subtitle = "Live ping and frame rate", Column = "Left" })
+
+		local function makeStat(card, label, unit, goodUp, minSpan)
+			local r = card:AddCustom(54)
+			local s = { Values = {}, Unit = unit, GoodUp = goodUp, MinSpan = minSpan, Segs = {} }
+			create("TextLabel", {
+				Position = UDim2.fromOffset(0, 2), Size = UDim2.fromOffset(90, 12),
+				Text = string.upper(label), TextSize = 9, TextColor3 = Theme.Dim, TextXAlignment = LEFT, Parent = r,
+			})
+			s.Value = create("TextLabel", {
+				Position = UDim2.fromOffset(0, 14), Size = UDim2.fromOffset(90, 22),
+				Text = "--", Font = Enum.Font.GothamBold, TextSize = 18, TextXAlignment = LEFT, Parent = r,
+			})
+			s.Delta = create("TextLabel", {
+				Position = UDim2.fromOffset(0, 38), Size = UDim2.fromOffset(90, 12),
+				Text = "", TextSize = 10, TextColor3 = Theme.Dim, TextXAlignment = LEFT, Parent = r,
+			})
+			s.Chart = create("Frame", {
+				Position = UDim2.fromOffset(96, 0), Size = UDim2.new(1, -96, 1, 0),
+				BackgroundColor3 = Theme.Control, BackgroundTransparency = 0.45,
+				ClipsDescendants = true, Parent = r,
+			})
+			corner(s.Chart, 8)
+			for i = 1, POINTS - 1 do
+				local seg = create("Frame", {
+					AnchorPoint = Vector2.new(0.5, 0.5), BackgroundColor3 = WHITE, Visible = false, Parent = s.Chart,
+				})
+				corner(seg, 1)
+				s.Segs[i] = seg
+			end
+			s.Dot = create("Frame", {
+				AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(7, 7),
+				BackgroundColor3 = WHITE, Visible = false, Parent = s.Chart,
+			})
+			corner(s.Dot, 4)
+			return s
+		end
+
+		-- the chart zooms to the recent min/max, so small changes look big
+		local function draw(s)
+			local vals = s.Values
+			local n = #vals
+			if n < 2 then
+				return
+			end
+			local scale = math.max(uiScale.Scale, 0.01)
+			local cw, ch = s.Chart.AbsoluteSize.X / scale, s.Chart.AbsoluteSize.Y / scale
+			if cw < 20 then
+				cw, ch = 130, 54
+			end
+			local lo, hi = vals[1], vals[1]
+			for _, v in ipairs(vals) do
+				if v < lo then
+					lo = v
+				end
+				if v > hi then
+					hi = v
+				end
+			end
+			local span = math.max(hi - lo, s.MinSpan)
+			lo = (hi + lo) / 2 - span / 2
+			local step = (cw - 12) / (POINTS - 1)
+			local pts = {}
+			for i = 1, n do
+				pts[i] = Vector2.new(cw - 6 - (n - i) * step, ch - 8 - (vals[i] - lo) / span * (ch - 16))
+			end
+			local col = ((vals[n] >= vals[1]) == s.GoodUp) and GREEN or RED
+			for i = 1, POINTS - 1 do
+				local seg = s.Segs[i]
+				local a, b = pts[i], pts[i + 1]
+				if a and b then
+					local d = b - a
+					seg.Position = UDim2.fromOffset((a.X + b.X) / 2, (a.Y + b.Y) / 2)
+					seg.Size = UDim2.fromOffset(d.Magnitude + 1, 2)
+					seg.Rotation = math.deg(math.atan2(d.Y, d.X))
+					seg.BackgroundColor3 = col
+					seg.Visible = true
+				else
+					seg.Visible = false
+				end
+			end
+			s.Dot.Position = UDim2.fromOffset(pts[n].X, pts[n].Y)
+			s.Dot.BackgroundColor3 = col
+			s.Dot.Visible = true
+		end
+
+		local function push(s, v)
+			local vals = s.Values
+			vals[#vals + 1] = v
+			if #vals > POINTS then
+				table.remove(vals, 1)
+			end
+			local d = vals[#vals] - vals[1]
+			local mag = math.floor(math.abs(d) + 0.5)
+			s.Value.Text = string.format("%d %s", math.floor(v + 0.5), s.Unit)
+			s.Delta.Text = string.format("%s%d %s", d >= 0 and "+" or "-", mag, s.Unit)
+			if mag == 0 then
+				s.Delta.TextColor3 = Theme.Dim
+			else
+				s.Delta.TextColor3 = ((d >= 0) == s.GoodUp) and GREEN or RED
+			end
+			if W.Visible then
+				draw(s)
+			end
+		end
+
+		local pingStat = makeStat(net, "Ping", "ms", false, 8)
+		local fpsStat = makeStat(net, "FPS", "fps", true, 8)
+
+		local function readPing()
+			local ok, v = pcall(function()
+				return game:GetService("Stats").Network.ServerStatsItem["Data Ping"]:GetValue()
+			end)
+			if ok and type(v) == "number" then
+				return v
+			end
+			local ok2, v2 = pcall(function()
+				return LocalPlayer:GetNetworkPing() * 1000
+			end)
+			return (ok2 and type(v2) == "number") and v2 or 0
+		end
+
+		local frames, elapsed = 0, 0
+		connect(RunService.RenderStepped, function(dt)
+			frames = frames + 1
+			elapsed = elapsed + dt
+			if elapsed >= 0.5 then
+				local fps = frames / elapsed
+				frames, elapsed = 0, 0
+				push(fpsStat, fps)
+				push(pingStat, readPing())
+			end
+		end)
+
+		-- ============ RIGHT: script info ============
+		local about = tab:AddCard({ Title = "About this script", Subtitle = "What it is and where to follow it", Column = "Right" })
+		about:AddInfo({ Caption = "Made for map", Text = cfg.Map or "-", Lines = 2 })
+		about:AddInfo({ Caption = "Used for", Text = cfg.Purpose or "-", Lines = 3 })
+		about:AddInfo({ Caption = "News and updates", Text = cfg.Updates or "-", Lines = 2 })
+
+		-- ============ RIGHT: contacts (tap = copy) ============
+		local con = tab:AddCard({ Title = "Contact", Subtitle = "Tap a row to copy it", Column = "Right" })
+		for _, c in ipairs(cfg.Contacts or {}) do
+			con:AddCopy({ Name = c.Name, Value = c.Value })
+		end
+
+		-- ============ BOTTOM: map ============
+		local mapCard = tab:AddCard({ Title = "Map", Subtitle = "The server you are in right now", Column = "Bottom" })
+		local mr = mapCard:AddCustom(96)
+		local mimg = create("ImageLabel", {
+			Size = UDim2.fromOffset(96, 96),
+			BackgroundColor3 = Theme.Control,
+			BackgroundTransparency = 0,
+			Image = "rbxthumb://type=GameIcon&id=" .. tostring(game.GameId) .. "&w=150&h=150",
+			ScaleType = Enum.ScaleType.Crop,
+			Parent = mr,
+		})
+		corner(mimg, 14)
+		stroke(mimg, Theme.Line, 0.85)
+		local right = create("Frame", {
+			Position = UDim2.fromOffset(110, 0),
+			Size = UDim2.new(1, -110, 1, 0),
+			BackgroundTransparency = 1,
+			Parent = mr,
+		})
+		local mapName = create("TextLabel", {
+			Size = UDim2.new(1, 0, 0, 20),
+			Text = "Loading...",
+			Font = Enum.Font.GothamBold,
+			TextSize = 15,
+			TextXAlignment = LEFT,
+			TextTruncate = Enum.TextTruncate.AtEnd,
+			Parent = right,
+		})
+		task.spawn(function()
+			local ok, pinfo = pcall(function()
+				return MarketplaceService:GetProductInfo(game.PlaceId)
+			end)
+			mapName.Text = (ok and pinfo and pinfo.Name) or game.Name
+		end)
+
+		local function field(x, y, w, caption, value)
+			create("TextLabel", {
+				Position = UDim2.fromOffset(x, y),
+				Size = w and UDim2.fromOffset(w, 10) or UDim2.new(1, -x, 0, 10),
+				Text = string.upper(caption), TextSize = 9, TextColor3 = Theme.Dim, TextXAlignment = LEFT, Parent = right,
+			})
+			return create("TextLabel", {
+				Position = UDim2.fromOffset(x, y + 11),
+				Size = w and UDim2.fromOffset(w, 16) or UDim2.new(1, -x, 0, 16),
+				Text = value, Font = Enum.Font.GothamBold, TextSize = 13, TextXAlignment = LEFT,
+				TextTruncate = Enum.TextTruncate.AtEnd, Parent = right,
+			})
+		end
+		local playersVal = field(0, 28, 90, "Players", "-")
+		field(100, 28, nil, "Place ID", tostring(game.PlaceId))
+		local function updPlayers()
+			playersVal.Text = string.format("%d / %d", #Players:GetPlayers(), Players.MaxPlayers)
+		end
+		updPlayers()
+		connect(Players.PlayerAdded, updPlayers)
+		connect(Players.PlayerRemoving, function()
+			task.defer(updPlayers)
+		end)
+
+		local jobId = (game.JobId ~= "") and game.JobId or "N/A (Studio)"
+		local jobBtn = create("TextButton", {
+			Position = UDim2.fromOffset(0, 58),
+			Size = UDim2.new(1, 0, 0, 30),
+			BackgroundColor3 = Theme.Control,
+			Parent = right,
+		})
+		corner(jobBtn, 8)
+		stroke(jobBtn, Theme.Line, 0.92)
+		local jobCap = create("TextLabel", {
+			Position = UDim2.fromOffset(10, 3), Size = UDim2.new(1, -20, 0, 10),
+			Text = "JOB ID  -  TAP TO COPY", TextSize = 9, TextColor3 = Theme.Dim, TextXAlignment = LEFT, Parent = jobBtn,
+		})
+		create("TextLabel", {
+			Position = UDim2.fromOffset(10, 14), Size = UDim2.new(1, -20, 0, 14),
+			Text = jobId, TextSize = 11, TextXAlignment = LEFT, TextTruncate = Enum.TextTruncate.AtEnd, Parent = jobBtn,
+		})
+		jobBtn.MouseEnter:Connect(function()
+			tween(jobBtn, 0.15, { BackgroundColor3 = Theme.ControlHover })
+		end)
+		jobBtn.MouseLeave:Connect(function()
+			tween(jobBtn, 0.15, { BackgroundColor3 = Theme.Control })
+		end)
+		jobBtn.MouseButton1Click:Connect(function()
+			local ok = copyText(jobId)
+			jobCap.Text = ok and "COPIED!" or "CLIPBOARD NOT SUPPORTED"
+			task.delay(1.3, function()
+				jobCap.Text = "JOB ID  -  TAP TO COPY"
+			end)
+		end)
+	end
+
+
+	------------------------------------------------------------------
 	-- FLOATING OPEN / CLOSE BUTTON  (solid black, draggable)
 	------------------------------------------------------------------
 	if opts.ShowButton ~= false then
-		local BW, BH = 124, 46
+		local BW, BH = 156, 46
 		local brandTop = opts.Title or "Kuol"
 		local brandBottom = opts.SubTitle or "Hub"
 
@@ -2296,11 +2715,13 @@ local function CreateWindow(opts)
 		})
 		brandGradient(mono)
 
+-- CCMenu part 8/8  (paste parts in order into one script)
 		-- brand text: Kuol on top, Hub below
 		local bTop = create("TextLabel", {
 			Position = UDim2.fromOffset(48, 6),
 			Size = UDim2.new(1, -72, 0, 19),
 			Text = brandTop,
+			TextScaled = true,
 			Font = Enum.Font.GothamBlack,
 			TextSize = 16,
 			TextColor3 = WHITE,
@@ -2308,10 +2729,12 @@ local function CreateWindow(opts)
 			Parent = fb,
 		})
 		gradient(bTop, Color3.fromRGB(255, 255, 255), Color3.fromRGB(118, 118, 128), 90)
+		create("UITextSizeConstraint", { MaxTextSize = 16, MinTextSize = 9, Parent = bTop })
 		local bBottom = create("TextLabel", {
 			Position = UDim2.fromOffset(49, 24),
 			Size = UDim2.new(1, -72, 0, 14),
 			Text = brandBottom,
+			TextScaled = true,
 			Font = Enum.Font.GothamBold,
 			TextSize = 11,
 			TextColor3 = WHITE,
@@ -2319,6 +2742,7 @@ local function CreateWindow(opts)
 			Parent = fb,
 		})
 		gradient(bBottom, Color3.fromRGB(200, 200, 208), Color3.fromRGB(100, 100, 110), 90)
+		create("UITextSizeConstraint", { MaxTextSize = 11, MinTextSize = 8, Parent = bBottom })
 
 		-- status dot: bright = menu open
 		local dot = create("Frame", {
@@ -2342,7 +2766,6 @@ local function CreateWindow(opts)
 			tween(glow, 0.2, { BackgroundTransparency = 0.92 })
 		end)
 
--- CCMenu part 7/7  (paste parts in order into one script)
 		-- tap = toggle menu, hold + move = drag the button
 		fb.InputBegan:Connect(function(input)
 			if not isPress(input) then
@@ -2390,8 +2813,8 @@ end
 -- Delete everything below this line to use the library on its own.
 ------------------------------------------------------------------
 local Window = CreateWindow({
-	Title = "Kuol",
-	SubTitle = "Hub",
+	Title = "Kuol Hub",
+	SubTitle = "By KONPOK8",
 	User = { Name = LocalPlayer.DisplayName, Sub = "Days left: 15" },
 	ToggleKey = Enum.KeyCode.RightShift,
 })
@@ -2508,9 +2931,19 @@ eTab:AddCard({
 	Toggle = true, Default = false, Flag = "experimental", Column = "Left",
 })
 
+-- Info page: flat item at the top of the sidebar. Fill in your own text / handles.
+Window:BuildInfo({
+	Map = "Your map name here",
+	Purpose = "Short description of what this script is used for.",
+	Updates = "Where to get news and updates (Discord / TikTok).",
+	Contacts = {
+		{ Name = "TikTok", Value = "@your_tiktok" },
+		{ Name = "Discord", Value = "discord.gg/your_invite" },
+		{ Name = "YouTube", Value = "@your_channel" },
+	},
+})
+
 -- Settings (configs / theme / secret key) goes last
 Window:BuildSettings()
 
 return Window
-
-
