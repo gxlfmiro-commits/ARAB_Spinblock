@@ -1,4 +1,4 @@
--- CCMenu script part 1/2  (paste parts in order into ONE script)
+-- CCMenu script part 1/3  (paste parts in order into ONE script)
 --[[
 	KUOL HUB  -  your script  (uses the CCMenu library, WindUI style)
 
@@ -9,7 +9,7 @@
 	   (Gun Mods page = Combat > Gun Mods, its logic is the first block in YOUR FUNCTIONS.)
 ]]
 
-local LIB_URL = "https://raw.githubusercontent.com/gxlfmiro-commits/ARAB_Spinblock/refs/heads/main/CCMenu.testUi" -- e.g. "https://raw.githubusercontent.com/<you>/<repo>/main/CCMenuLib.lua"
+local LIB_URL = "" -- e.g. "https://raw.githubusercontent.com/<you>/<repo>/main/CCMenuLib.lua"
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -160,6 +160,41 @@ end
 local heldCard = gunTab:AddCard({
 	Title = "Held Gun", Subtitle = "Equipped tool, its ID and mod status", Column = "Left",
 })
+-- gun picture (game icon if the tool has one, otherwise a 3D render of the model)
+local imgRow = heldCard:AddCustom(96)
+GunUI.imgBox = Instance.new("Frame")
+GunUI.imgBox.Size = UDim2.fromScale(1, 1)
+GunUI.imgBox.BackgroundColor3 = Color3.fromRGB(22, 22, 26)
+GunUI.imgBox.BorderSizePixel = 0
+GunUI.imgBox.ClipsDescendants = true
+GunUI.imgBox.Parent = imgRow
+Instance.new("UICorner", GunUI.imgBox).CornerRadius = UDim.new(0, 10)
+local imgStroke = Instance.new("UIStroke", GunUI.imgBox)
+imgStroke.Color = Color3.fromRGB(255, 255, 255)
+imgStroke.Transparency = 0.9
+GunUI.placeholder = lbl(GunUI.imgBox, {
+	Size = UDim2.fromScale(1, 1), Text = "No gun equipped", TextColor3 = DIM,
+	TextXAlignment = Enum.TextXAlignment.Center,
+})
+GunUI.imgLabel = Instance.new("ImageLabel")
+GunUI.imgLabel.BackgroundTransparency = 1
+GunUI.imgLabel.Position = UDim2.fromOffset(8, 8)
+GunUI.imgLabel.Size = UDim2.new(1, -16, 1, -16)
+GunUI.imgLabel.ScaleType = Enum.ScaleType.Fit
+GunUI.imgLabel.Visible = false
+GunUI.imgLabel.Parent = GunUI.imgBox
+GunUI.viewport = Instance.new("ViewportFrame")
+GunUI.viewport.BackgroundTransparency = 1
+GunUI.viewport.Size = UDim2.fromScale(1, 1)
+GunUI.viewport.Ambient = Color3.fromRGB(190, 190, 190)
+GunUI.viewport.LightColor = Color3.fromRGB(255, 255, 255)
+GunUI.viewport.Visible = false
+GunUI.viewport.Parent = GunUI.imgBox
+GunUI.cam = Instance.new("Camera")
+GunUI.cam.FieldOfView = 35
+GunUI.cam.Parent = GunUI.viewport
+GunUI.viewport.CurrentCamera = GunUI.cam
+
 local heldRow = heldCard:AddCustom(52)
 lbl(heldRow, { Size = UDim2.new(1, 0, 0, 10), Text = "GUN", TextSize = 9, TextColor3 = DIM })
 GunUI.name = lbl(heldRow, {
@@ -199,6 +234,37 @@ GunUI.inv = invCard:AddLabel({ Text = "Guns found: 0  |  Modded: 0" })
 GunUI.exec = invCard:AddLabel({ Text = "Executor: checking..." })
 invCard:AddToggle({ Name = "Auto Apply New Guns", Default = false, Flag = "gmAuto" })
 invCard:AddLabel({ Text = "Changed a value? Press Apply again." })
+
+-- Mod report (full width): what was changed and how the values moved
+local repCard = gunTab:AddCard({
+	Title = "Mod Report", Subtitle = "What was changed and how the values moved", Column = "Bottom",
+})
+GunUI.repTitle = repCard:AddLabel({ Text = "Apply a gun to see what changed" })
+GunUI.rep = {}
+local REP_ROWS = {
+	{ "range", "Range" }, { "hold", "Hold Burst Delay" }, { "rate", "Fire Rate" },
+	{ "burst", "Burst Delay" }, { "recoil", "Zero Recoil" }, { "hipfire", "Hipfire" },
+}
+for _, def in ipairs(REP_ROWS) do
+	local r = repCard:AddCustom(18)
+	local dot = Instance.new("Frame")
+	dot.AnchorPoint = Vector2.new(0, 0.5)
+	dot.Position = UDim2.new(0, 0, 0.5, 0)
+	dot.Size = UDim2.fromOffset(7, 7)
+	dot.BackgroundColor3 = DIM
+	dot.BorderSizePixel = 0
+	dot.Parent = r
+	Instance.new("UICorner", dot).CornerRadius = UDim.new(1, 0)
+	lbl(r, {
+		Position = UDim2.fromOffset(16, 0), Size = UDim2.fromOffset(130, 18),
+		Text = def[2], TextColor3 = Color3.fromRGB(190, 190, 198),
+	})
+	local value = lbl(r, {
+		Position = UDim2.fromOffset(150, 0), Size = UDim2.new(1, -150, 1, 0), Text = "-",
+		TextColor3 = DIM, Font = Enum.Font.GothamBold, TextTruncate = Enum.TextTruncate.AtEnd,
+	})
+	GunUI.rep[def[1]] = { dot = dot, value = value }
+end
 
 -- Tuning tab: every value has a slider, every mod has its own switch
 local rangeCard = tuneTab:AddCard({
@@ -318,6 +384,7 @@ local LAYOUT = {
 local patterns = { "recoil", "spread", "sway", "kick", "shake", "bloom", "scatter", "wobble", "inaccuracy", "deviation" }
 local ID_ATTRS = { "ID", "Id", "id", "GunId", "GunID", "ItemId", "ItemID", "ToolId" }
 
+-- CCMenu script part 2/3  (paste parts in order into ONE script)
 local weak = { __mode = "k" }
 local modded = setmetatable({}, weak)
 local originals = setmetatable({}, weak)
@@ -330,6 +397,21 @@ local watchedAttrs = setmetatable({}, weak)
 local recoilOrig = setmetatable({}, weak)
 local watchedContainers = setmetatable({}, weak)
 local conns = {}
+local reports = setmetatable({}, weak)
+local lastReportTool = nil
+local previewTool = nil
+
+local function fmt(v)
+	if math.abs(v - math.floor(v)) < 0.005 then
+		return string.format("%d", math.floor(v + 0.5))
+	end
+	return string.format("%.2f", v)
+end
+
+local function setRep(tool, key, state, text)
+	reports[tool] = reports[tool] or {}
+	reports[tool][key] = { state = state, text = text }
+end
 
 GunUI.exec:Set(hasExec and "Executor: OK (attributes + closures)"
 	or "Executor: attributes only (no getgc / debug)")
@@ -388,7 +470,6 @@ local function snapshot(tool)
 	return o
 end
 
--- CCMenu script part 2/2  (paste parts in order into ONE script)
 -- everything the sliders / switches say right now
 local function cfgNow()
 	return {
@@ -491,6 +572,36 @@ local function patchAttributes(tool, o, c)
 	return count
 end
 
+local function reportAttrs(tool, o, c, count)
+	local n = newValues(o, c)
+	if c.RangeOn then
+		setRep(tool, "range", "ok", fmt(o.range) .. " -> " .. fmt(n.range))
+	else
+		setRep(tool, "range", "off", "OFF")
+	end
+	if c.HoldOn then
+		setRep(tool, "hold", "ok", fmt(o.HoldBurstDelay) .. " -> " .. fmt(n.holdDelay) .. " s")
+	else
+		setRep(tool, "hold", "off", "OFF")
+	end
+	if c.ZeroKick then
+		setRep(tool, "recoil", "ok", string.format("%d attribute(s) zeroed", count))
+	else
+		setRep(tool, "recoil", "off", "OFF")
+	end
+	local closureMods = { rate = c.RateOn, burst = c.BurstOn, hipfire = c.Hipfire }
+	for key, on in pairs(closureMods) do
+		if not on then
+			setRep(tool, key, "off", "OFF")
+		elseif not hasExec then
+			setRep(tool, key, "fail", "needs getgc / debug in the executor")
+		else
+			setRep(tool, key, "pending", "searching closures...")
+		end
+	end
+	lastReportTool = tool
+end
+
 -- closure lookup: match by function name AND by holding this exact tool as an upvalue,
 -- so other guns' scripts with the same function names are never touched
 local function findClosures(tool)
@@ -520,12 +631,25 @@ local function canWrite(cur, orig, last)
 	return near(cur, orig) or (last ~= nil and near(cur, last))
 end
 
+local function settle(tool, key, on, found, wrote, okText, failText)
+	if not on then
+		setRep(tool, key, "off", "OFF")
+	elseif not found then
+		setRep(tool, key, "fail", "closure not found")
+	elseif not wrote then
+		setRep(tool, key, "fail", failText)
+	else
+		setRep(tool, key, "ok", okText)
+	end
+end
+
 local function patchClosures(tool, o, fns, c)
 	local n = newValues(o, c)
 	local oldInterval = 60 / o.fire_rate
 	local la = lastApplied[tool] or {}
 	lastApplied[tool] = la
 	local done = {}
+	local wroteBurst, wroteInterval, wroteHold, wroteAim = false, false, false, false
 
 	local rb = fns.runBurst
 	if rb then
@@ -534,15 +658,18 @@ local function patchClosures(tool, o, fns, c)
 		if canWrite(ups[L.burstDelay], o.BurstDelay, la.burstDelay) then
 			debug.setupvalue(rb, L.burstDelay, n.burstDelay)
 			la.burstDelay = n.burstDelay
+			wroteBurst = true
 			table.insert(done, "rb.burstDelay")
 		end
 		if canWrite(ups[L.interval], oldInterval, la.interval) then
 			debug.setupvalue(rb, L.interval, n.interval)
 			la.interval = n.interval
+			wroteInterval = true
 			table.insert(done, "rb.interval")
 		end
 		if c.Hipfire and type(ups[L.aim]) == "boolean" then
 			hipfire[tool] = rb
+			wroteAim = true
 			table.insert(done, "rb.aim")
 		else
 			hipfire[tool] = nil
@@ -556,9 +683,17 @@ local function patchClosures(tool, o, fns, c)
 		if canWrite(ups[L.burstDelay], o.BurstDelay, la.holdBurstDelay) then
 			debug.setupvalue(hl, L.burstDelay, n.burstDelay)
 			la.holdBurstDelay = n.burstDelay
+			wroteHold = true
 			table.insert(done, "hl.burstDelay")
 		end
 	end
+
+	local mismatch = "upvalue differs (layout mismatch)"
+	settle(tool, "rate", c.RateOn, rb ~= nil, wroteInterval,
+		fmt(o.fire_rate) .. " -> " .. fmt(60 / n.interval) .. " rpm", mismatch)
+	settle(tool, "burst", c.BurstOn, rb ~= nil or hl ~= nil, wroteBurst or wroteHold,
+		fmt(o.BurstDelay) .. " -> " .. fmt(n.burstDelay) .. " s", mismatch)
+	settle(tool, "hipfire", c.Hipfire, rb ~= nil, wroteAim, "active (aim gate forced on)", "aim flag not found")
 	return done
 end
 
@@ -576,6 +711,11 @@ local function runDeferred(tool, o, attrs, attempt, c)
 		local ok, found = pcall(findClosures, tool)
 		if not ok then
 			warn("[gunmods] findClosures failed:", found)
+			for _, key in ipairs({ "rate", "burst", "hipfire" }) do
+				if reports[tool] and reports[tool][key] and reports[tool][key].state == "pending" then
+					setRep(tool, key, "fail", "closure scan failed")
+				end
+			end
 			return
 		end
 		fns = found
@@ -602,6 +742,7 @@ local function applyTool(tool)
 	local o = snapshot(tool)
 	local c = cfgNow()
 	local attrs = patchAttributes(tool, o, c)
+	reportAttrs(tool, o, c, attrs)
 	modded[tool] = true
 	task.defer(runDeferred, tool, o, attrs, 1, c)
 	return true
@@ -634,9 +775,104 @@ local function listGuns()
 	return out
 end
 
+-- gun picture: the tool's own icon if it has one, else a 3D render of its parts
+local STRIP = { "LuaSourceContainer", "Sound", "ParticleEmitter", "Light", "Trail", "Beam", "JointInstance", "Constraint" }
+
+-- CCMenu script part 3/3  (paste parts in order into ONE script)
+local function clearPreview()
+	GunUI.imgLabel.Visible = false
+	GunUI.viewport.Visible = false
+	if GunUI.world then
+		GunUI.world:Destroy()
+		GunUI.world = nil
+	end
+	GunUI.placeholder.Visible = true
+end
+
+local function buildViewport(tool)
+	local model = Instance.new("Model")
+	local count = 0
+	for _, d in ipairs(tool:GetDescendants()) do
+		if d:IsA("BasePart") and d.Transparency < 0.95 then
+			local okC, clone = pcall(function()
+				return d:Clone()
+			end)
+			if okC and clone then
+				for _, x in ipairs(clone:GetDescendants()) do
+					for _, cls in ipairs(STRIP) do
+						if x:IsA(cls) then
+							x:Destroy()
+							break
+						end
+					end
+				end
+				clone.Anchored = true
+				clone.Parent = model
+				count = count + 1
+			end
+		end
+	end
+	if count == 0 then
+		model:Destroy()
+		error("no visible parts")
+	end
+	local cf, size = model:GetBoundingBox()
+	local handle = tool:FindFirstChild("Handle")
+	local side = (handle and handle:IsA("BasePart")) and handle.CFrame.RightVector or Vector3.new(1, 0, 0)
+	local dist = (size.Magnitude / 2) / math.tan(math.rad(GunUI.cam.FieldOfView / 2)) * 1.15
+	GunUI.cam.CFrame = CFrame.lookAt(cf.Position + side * dist + Vector3.new(0, size.Y * 0.1, 0), cf.Position)
+	model.Parent = GunUI.viewport
+	GunUI.world = model
+	GunUI.viewport.Visible = true
+	GunUI.placeholder.Visible = false
+end
+
+local function setPreview(tool)
+	if previewTool == tool then
+		return
+	end
+	previewTool = tool
+	clearPreview()
+	if not tool then
+		GunUI.placeholder.Text = "No gun equipped"
+		return
+	end
+	if tool.TextureId ~= "" then
+		GunUI.imgLabel.Image = tool.TextureId
+		GunUI.imgLabel.Visible = true
+		GunUI.placeholder.Visible = false
+		return
+	end
+	GunUI.placeholder.Text = "No preview"
+	pcall(buildViewport, tool)
+end
+
 local GREEN, RED, GRAY = Color3.fromRGB(92, 214, 128), Color3.fromRGB(255, 96, 96), Color3.fromRGB(120, 120, 130)
+local AMBER = Color3.fromRGB(255, 196, 92)
+local REP_COLORS = { ok = GREEN, off = GRAY, fail = RED, pending = AMBER }
+local REP_KEYS = { "range", "hold", "rate", "burst", "recoil", "hipfire" }
+
+local function refreshReport(held)
+	local tool = (held and reports[held]) and held or lastReportTool
+	local rep = tool and reports[tool]
+	if tool and rep then
+		GunUI.repTitle:Set("Showing: " .. tool.Name .. ((tool == held) and "  (held)" or "  (last applied)"))
+	else
+		GunUI.repTitle:Set("Apply a gun to see what changed")
+	end
+	for _, key in ipairs(REP_KEYS) do
+		local row = GunUI.rep[key]
+		local e = rep and rep[key]
+		local col = e and (REP_COLORS[e.state] or GRAY) or GRAY
+		row.value.Text = e and e.text or "-"
+		row.value.TextColor3 = col
+		row.dot.BackgroundColor3 = col
+	end
+end
+
 local function refreshUI()
 	local tool = heldTool()
+	setPreview(tool)
 	GunUI.name.Text = tool and tool.Name or "No gun equipped"
 	GunUI.id.Text = tool and ("ID  " .. toolId(tool)) or "ID  -"
 	local text, col = "No gun", GRAY
@@ -661,6 +897,7 @@ local function refreshUI()
 		end
 	end
 	GunUI.inv:Set(string.format("Guns found: %d  |  Modded: %d", #guns, done))
+	refreshReport(tool)
 end
 
 GunActions.applyHeld = function()
