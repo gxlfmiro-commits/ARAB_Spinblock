@@ -42,7 +42,7 @@ local BY_ORDER = Enum.SortOrder.LayoutOrder
 local WHITE = Color3.new(1, 1, 1)
 
 -- brand logo (header + floating button). change the id here.
-local LOGO_ID = "rbxassetid://134850565853442"
+local LOGO_ID = "rbxassetid://82974872482793"
 
 ------------------------------------------------------------------
 -- THEME  (change colors here)
