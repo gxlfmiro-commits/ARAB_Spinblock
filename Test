@@ -1,0 +1,1106 @@
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local TextService = game:GetService("TextService")
+local HttpService = game:GetService("HttpService")
+local CoreGui = game:GetService("CoreGui")
+
+local SCALE = 1.15
+local BRAND = "VOID"
+local THEME = "Mono"
+local MENU_KEY = Enum.KeyCode.Insert
+local CONFIG_FILE = "ui_config.json"
+local W, H = 760, 475
+
+local rgb = Color3.fromRGB
+local Presets = {
+    Mono = {
+        Back = rgb(12, 12, 14), BackTop = rgb(44, 44, 48), Panel = rgb(26, 26, 29), PanelHi = rgb(52, 52, 57),
+        Field = rgb(19, 19, 22), Line = rgb(255, 255, 255), Text = rgb(242, 242, 246), Muted = rgb(188, 188, 196),
+        Sub = rgb(118, 118, 128), Off = rgb(33, 33, 37), OffKnob = rgb(62, 62, 68), OnA = rgb(232, 232, 238),
+        OnB = rgb(150, 150, 160), Knob = rgb(255, 255, 255), Ink = rgb(26, 26, 30), OnText = rgb(26, 26, 30),
+    },
+    Violet = {
+        Back = rgb(11, 9, 18), BackTop = rgb(46, 34, 78), Panel = rgb(23, 19, 36), PanelHi = rgb(50, 41, 82),
+        Field = rgb(17, 14, 27), Line = rgb(220, 200, 255), Text = rgb(244, 240, 255), Muted = rgb(196, 186, 222),
+        Sub = rgb(128, 116, 160), Off = rgb(32, 27, 48), OffKnob = rgb(66, 57, 98), OnA = rgb(176, 128, 255),
+        OnB = rgb(112, 64, 232), Knob = rgb(255, 255, 255), Ink = rgb(98, 52, 210), OnText = rgb(255, 255, 255),
+    },
+    Crimson = {
+        Back = rgb(16, 9, 11), BackTop = rgb(70, 26, 36), Panel = rgb(30, 18, 21), PanelHi = rgb(66, 33, 41),
+        Field = rgb(22, 13, 15), Line = rgb(255, 205, 212), Text = rgb(255, 242, 244), Muted = rgb(226, 190, 196),
+        Sub = rgb(150, 110, 118), Off = rgb(40, 24, 28), OffKnob = rgb(84, 48, 56), OnA = rgb(255, 122, 134),
+        OnB = rgb(214, 44, 76), Knob = rgb(255, 255, 255), Ink = rgb(196, 32, 64), OnText = rgb(255, 255, 255),
+    },
+}
+local T = Presets[THEME] or Presets.Mono
+local White = Color3.new(1, 1, 1)
+local Fonts = {Med = Enum.Font.GothamMedium, Bold = Enum.Font.GothamBold}
+local Left, Right = Enum.TextXAlignment.Left, Enum.TextXAlignment.Right
+
+local function create(class, props, parent)
+    local obj = Instance.new(class)
+    for k, v in pairs(props) do
+        obj[k] = v
+    end
+    obj.Parent = parent
+    return obj
+end
+
+local function corner(obj, radius)
+    return create("UICorner", {CornerRadius = UDim.new(0, radius)}, obj)
+end
+
+local function stroke(obj, color, transparency, thickness)
+    return create("UIStroke", {Color = color, Transparency = transparency, Thickness = thickness or 1, ApplyStrokeMode = Enum.ApplyStrokeMode.Border}, obj)
+end
+
+local function gradient(obj, a, b, rotation)
+    return create("UIGradient", {Color = ColorSequence.new(a, b), Rotation = rotation or 0}, obj)
+end
+
+local function tween(obj, time, props, style, direction)
+    local tw = TweenService:Create(obj, TweenInfo.new(time, style or Enum.EasingStyle.Quint, direction or Enum.EasingDirection.Out), props)
+    tw:Play()
+    return tw
+end
+
+local function put(obj, props, time)
+    if time and time > 0 then
+        return tween(obj, time, props)
+    end
+    for k, v in pairs(props) do
+        obj[k] = v
+    end
+end
+
+local function text(parent, str, size, color, font, align)
+    return create("TextLabel", {
+        BackgroundTransparency = 1, BorderSizePixel = 0, Text = str, TextSize = size, TextColor3 = color,
+        Font = font or Fonts.Med, TextXAlignment = align or Left, TextYAlignment = Enum.TextYAlignment.Center,
+        Size = UDim2.fromScale(1, 1),
+    }, parent)
+end
+
+local UI = {Flags = {}, Setters = {}, Groups = {}, Alive = true, MenuKey = MENU_KEY, Scale = SCALE}
+local connections = {}
+local dragFn, capture, cancelCapture, openPopup, selectedPage
+
+local function connect(signal, fn)
+    local link = signal:Connect(fn)
+    connections[#connections + 1] = link
+    return link
+end
+
+local function hover(btn, target, from, to)
+    connect(btn.MouseEnter, function()
+        put(target, {BackgroundColor3 = to}, 0.12)
+    end)
+    connect(btn.MouseLeave, function()
+        put(target, {BackgroundColor3 = from}, 0.12)
+    end)
+end
+
+local IconDefs = {
+    target = function(d, r) r(13, 0, 0, 1.5) d(4.6) end,
+    cursor = function(d, r, b) b(9.2, 1.7, -0.75, -4.5) b(1.7, 9.2, -4.5, -0.75) b(14.4, 1.7, 0, 0, 45) end,
+    verify = function(d, r, b) r(13.5, 0, 0, 1.5) b(4.5, 1.5, -2, 1.1, 47.7) b(7.7, 1.5, 1.1, -0.1, -47.6) end,
+    window = function(d, r, b, o) o(13, 10.5, 0, 0, 2.6, 1.4) b(11, 1.3, 0, -2.4) end,
+    cog = function(d, r) r(8.4, 0, 0, 1.7) for i = 0, 7 do local a = math.rad(i * 45) d(2.3, math.cos(a) * 6.3, math.sin(a) * 6.3) end end,
+    plus = function(d, r, b) r(13.5, 0, 0, 1.5) b(7, 1.5) b(1.5, 7) end,
+    user = function(d, r, b) d(5.6, 0, -3.2) b(11, 5.4, 0, 4.6) end,
+    arrow = function(d, r, b) b(9.3, 1.7, 0.6, -4.4) b(1.7, 9.3, 4.4, -0.6) b(14.2, 1.7, 0, 0, -45) end,
+    chevron = function(d, r, b) b(7.1, 1.7, 0.3, -1.9, 45) b(7.1, 1.7, 0.3, 1.9, -45) end,
+    check = function(d, r, b) b(5.6, 1.9, -2.9, 1.55, 46) b(10.4, 1.9, 1.4, -0.15, -45.5) end,
+    dash = function(d, r, b) b(8.4, 1.9) end,
+    minus = function(d, r, b) b(8, 1.6) end,
+    plusmark = function(d, r, b) b(8, 1.6) b(1.6, 8) end,
+    spark = function(d, r, b) b(15, 1.9) b(15, 1.9, 0, 0, 60) b(15, 1.9, 0, 0, 120) end,
+    limits = function(d, r, b) b(13, 1.4, 0, -3.6) b(13, 1.4, 0, 3.6) d(4.4, -3, -3.6) d(4.4, 3, 3.6) end,
+    keys = function(d, r, b, o) o(14, 9.5, 0, 0, 2.4, 1.3) d(1.6, -3.4, -1.2) d(1.6, 0, -1.2) d(1.6, 3.4, -1.2) b(6, 1.4, 0, 2.2) end,
+}
+
+local function icon(parent, name, size, color)
+    local u = size / 16
+    local box = create("Frame", {BackgroundTransparency = 1, BorderSizePixel = 0, Size = UDim2.fromOffset(size, size)}, parent)
+    local parts = {}
+    local function place(f, x, y, w, h, rot)
+        f.AnchorPoint = Vector2.new(0.5, 0.5)
+        f.Position = UDim2.new(0.5, x * u, 0.5, y * u)
+        f.Size = UDim2.fromOffset(w * u, h * u)
+        f.Rotation = rot or 0
+    end
+    local function disc(d, x, y)
+        local f = create("Frame", {BackgroundColor3 = color, BorderSizePixel = 0}, box)
+        place(f, x or 0, y or 0, d, d)
+        corner(f, 999)
+        parts[#parts + 1] = {f, "BackgroundColor3"}
+    end
+    local function ring(d, x, y, th)
+        local f = create("Frame", {BackgroundTransparency = 1, BorderSizePixel = 0}, box)
+        place(f, x or 0, y or 0, d, d)
+        corner(f, 999)
+        parts[#parts + 1] = {stroke(f, color, 0, (th or 1.5) * u), "Color"}
+    end
+    local function bar(w, h, x, y, rot)
+        local f = create("Frame", {BackgroundColor3 = color, BorderSizePixel = 0}, box)
+        place(f, x or 0, y or 0, w, h, rot)
+        corner(f, 999)
+        parts[#parts + 1] = {f, "BackgroundColor3"}
+    end
+    local function outline(w, h, x, y, r, th)
+        local f = create("Frame", {BackgroundTransparency = 1, BorderSizePixel = 0}, box)
+        place(f, x or 0, y or 0, w, h)
+        corner(f, r * u)
+        parts[#parts + 1] = {stroke(f, color, 0, th * u), "Color"}
+    end
+    IconDefs[name](disc, ring, bar, outline)
+    local api = {Frame = box}
+    function api.Paint(col, time)
+        for _, p in ipairs(parts) do
+            put(p[1], {[p[2]] = col}, time)
+        end
+    end
+    return api
+end
+
+local function parentGui()
+    if gethui then
+        return gethui()
+    end
+    local ok = pcall(function()
+        return CoreGui.Name
+    end)
+    if ok then
+        return CoreGui
+    end
+    return Players.LocalPlayer:WaitForChild("PlayerGui")
+end
+
+local screen = create("ScreenGui", {Name = HttpService:GenerateGUID(false), ResetOnSpawn = false, IgnoreGuiInset = true, ZIndexBehavior = Enum.ZIndexBehavior.Sibling, DisplayOrder = 999}, parentGui())
+local root = create("Frame", {Name = "Root", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(W * SCALE, H * SCALE), BackgroundTransparency = 1, Active = true}, screen)
+local view = create("Frame", {Name = "View", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(W, H), BackgroundColor3 = White, BorderSizePixel = 0}, root)
+local viewScale = create("UIScale", {Scale = SCALE}, view)
+corner(view, 14)
+gradient(view, T.BackTop, T.Back, 125)
+local rim = create("UIStroke", {Color = T.Line, Thickness = 1, ApplyStrokeMode = Enum.ApplyStrokeMode.Border}, view)
+create("UIGradient", {Rotation = 125, Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, 0.7), NumberSequenceKeypoint.new(0.5, 0.94), NumberSequenceKeypoint.new(1, 0.8)})}, rim)
+create("TextButton", {Text = "", BackgroundTransparency = 1, Size = UDim2.new(), Modal = true}, view)
+
+local dragHandle = create("Frame", {BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 62), Active = true}, view)
+connect(dragHandle.InputBegan, function(input)
+    local kind = input.UserInputType
+    if kind == Enum.UserInputType.MouseButton1 or kind == Enum.UserInputType.Touch then
+        local origin, start = input.Position, root.Position
+        dragFn = function(pos)
+            local d = pos - origin
+            root.Position = UDim2.new(start.X.Scale, start.X.Offset + d.X, start.Y.Scale, start.Y.Offset + d.Y)
+        end
+    end
+end)
+
+local overlay = create("Frame", {BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), ZIndex = 50, Visible = false}, view)
+local catcher = create("TextButton", {Text = "", AutoButtonColor = false, BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), ZIndex = 1}, overlay)
+
+local function setOpen(state)
+    if state then
+        root.Visible = true
+        viewScale.Scale = UI.Scale * 0.94
+        tween(viewScale, 0.3, {Scale = UI.Scale}, Enum.EasingStyle.Back)
+    else
+        UI.ClosePopup()
+        root.Visible = false
+    end
+end
+
+connect(UserInputService.InputChanged, function(input)
+    local kind = input.UserInputType
+    if dragFn and (kind == Enum.UserInputType.MouseMovement or kind == Enum.UserInputType.Touch) then
+        dragFn(input.Position)
+    end
+end)
+
+connect(UserInputService.InputEnded, function(input)
+    local kind = input.UserInputType
+    if kind == Enum.UserInputType.MouseButton1 or kind == Enum.UserInputType.Touch then
+        dragFn = nil
+    end
+end)
+
+connect(UserInputService.InputBegan, function(input, processed)
+    if capture then
+        local kind = input.UserInputType
+        if kind == Enum.UserInputType.MouseButton1 or kind == Enum.UserInputType.Touch then
+            local cancel = cancelCapture
+            capture, cancelCapture = nil, nil
+            if cancel then
+                cancel()
+            end
+            return
+        end
+        local value
+        if kind == Enum.UserInputType.Keyboard then
+            if input.KeyCode == Enum.KeyCode.Escape then
+                value = false
+            else
+                value = input.KeyCode
+            end
+        elseif kind == Enum.UserInputType.MouseButton2 or kind == Enum.UserInputType.MouseButton3 then
+            value = kind
+        end
+        if value ~= nil then
+            local done = capture
+            capture, cancelCapture = nil, nil
+            done(value or nil)
+        end
+        return
+    end
+    if not processed and input.KeyCode == UI.MenuKey then
+        setOpen(not root.Visible)
+    end
+end)
+
+local side = create("Frame", {BackgroundTransparency = 1, Position = UDim2.fromOffset(13, 0), Size = UDim2.fromOffset(164, H)}, view)
+local spark = icon(side, "spark", 22, T.OnA)
+spark.Frame.Position = UDim2.fromOffset(6, 20)
+local brand = text(side, BRAND, 26, White, Fonts.Bold)
+brand.Position = UDim2.fromOffset(36, 15)
+brand.Size = UDim2.fromOffset(124, 32)
+gradient(brand, White, T.OnB, 90)
+local tagline = text(side, "interface", 9, T.Sub, Fonts.Med)
+tagline.Position = UDim2.fromOffset(38, 46)
+tagline.Size = UDim2.fromOffset(120, 12)
+
+local groupList = create("Frame", {BackgroundTransparency = 1, Position = UDim2.fromOffset(0, 104), Size = UDim2.fromOffset(164, 296)}, side)
+create("UIListLayout", {Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder}, groupList)
+
+local userCard = create("Frame", {BackgroundColor3 = T.Panel, BackgroundTransparency = 0.25, Position = UDim2.fromOffset(0, H - 54), Size = UDim2.fromOffset(164, 40), BorderSizePixel = 0}, side)
+corner(userCard, 12)
+stroke(userCard, T.Line, 0.9)
+local avatar = create("Frame", {BackgroundColor3 = T.Field, Position = UDim2.fromOffset(8, 7), Size = UDim2.fromOffset(26, 26), BorderSizePixel = 0}, userCard)
+corner(avatar, 13)
+stroke(avatar, T.Line, 0.88)
+local avatarIcon = icon(avatar, "user", 14, T.Muted)
+avatarIcon.Frame.AnchorPoint = Vector2.new(0.5, 0.5)
+avatarIcon.Frame.Position = UDim2.fromScale(0.5, 0.5)
+local userName = text(userCard, Players.LocalPlayer.Name, 11, T.Text, Fonts.Bold)
+userName.Position = UDim2.fromOffset(42, 6)
+userName.Size = UDim2.fromOffset(86, 15)
+userName.TextTruncate = Enum.TextTruncate.AtEnd
+local userSub = text(userCard, "Build 1.0", 9, T.Sub, Fonts.Med)
+userSub.Position = UDim2.fromOffset(42, 21)
+userSub.Size = UDim2.fromOffset(86, 12)
+local userGo = create("TextButton", {Text = "", AutoButtonColor = false, BackgroundColor3 = T.Field, Position = UDim2.fromOffset(134, 9), Size = UDim2.fromOffset(22, 22), BorderSizePixel = 0}, userCard)
+corner(userGo, 11)
+stroke(userGo, T.Line, 0.88)
+hover(userGo, userGo, T.Field, T.PanelHi)
+local userGoIcon = icon(userGo, "arrow", 10, T.Muted)
+userGoIcon.Frame.AnchorPoint = Vector2.new(0.5, 0.5)
+userGoIcon.Frame.Position = UDim2.fromScale(0.5, 0.5)
+connect(userGo.MouseButton1Click, function()
+    if UI.OnSettings then
+        UI.OnSettings()
+    end
+end)
+
+local gearBtn = create("TextButton", {Text = "", AutoButtonColor = false, BackgroundColor3 = T.Panel, BackgroundTransparency = 0.2, Position = UDim2.fromOffset(W - 38, 16), Size = UDim2.fromOffset(24, 24), BorderSizePixel = 0}, view)
+corner(gearBtn, 12)
+stroke(gearBtn, T.Line, 0.88)
+hover(gearBtn, gearBtn, T.Panel, T.PanelHi)
+local gearIcon = icon(gearBtn, "cog", 12, T.Muted)
+gearIcon.Frame.AnchorPoint = Vector2.new(0.5, 0.5)
+gearIcon.Frame.Position = UDim2.fromScale(0.5, 0.5)
+connect(gearBtn.MouseButton1Click, function()
+    tween(gearIcon.Frame, 0.4, {Rotation = gearIcon.Frame.Rotation + 90})
+    if UI.OnSettings then
+        UI.OnSettings()
+    end
+end)
+
+local TabAPI = {}
+TabAPI.__index = TabAPI
+
+local function newTab(page, tabName, tabIcon)
+    local tab = setmetatable({Cols = {}}, TabAPI)
+    local width = TextService:GetTextSize(tabName, 11, Fonts.Med, Vector2.new(400, 20)).X + 42
+    local pill = create("TextButton", {Text = "", AutoButtonColor = false, BackgroundColor3 = T.PanelHi, BackgroundTransparency = 0.7, BorderSizePixel = 0, Size = UDim2.fromOffset(width, 26), LayoutOrder = #page.Tabs + 1}, page.Bar)
+    corner(pill, 13)
+    local pillRim = stroke(pill, T.Line, 0.93)
+    local pillIcon = icon(pill, tabIcon, 12, T.Sub)
+    pillIcon.Frame.Position = UDim2.fromOffset(13, 7)
+    local pillText = text(pill, tabName, 11, T.Sub, Fonts.Med)
+    pillText.Position = UDim2.fromOffset(31, 0)
+    pillText.Size = UDim2.new(1, -36, 1, 0)
+    local holder = create("Frame", {BackgroundTransparency = 1, Position = UDim2.fromOffset(215, 64), Size = UDim2.fromOffset(525, 396), Visible = false}, view)
+    for i = 1, 2 do
+        local col = create("ScrollingFrame", {BackgroundTransparency = 1, BorderSizePixel = 0, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollBarThickness = 0, ScrollingDirection = Enum.ScrollingDirection.Y, Position = UDim2.fromOffset((i - 1) * 269, 0), Size = UDim2.fromOffset(256, 396)}, holder)
+        create("UIListLayout", {Padding = UDim.new(0, 12), SortOrder = Enum.SortOrder.LayoutOrder}, col)
+        tab.Cols[i] = col
+    end
+    page.Tabs[#page.Tabs + 1] = tab
+    function tab.Paint(on)
+        put(pill, {BackgroundTransparency = on and 0.1 or 0.7}, 0.2)
+        put(pillRim, {Transparency = on and 0.8 or 0.93}, 0.2)
+        put(pillText, {TextColor3 = on and T.Text or T.Sub}, 0.2)
+        pillIcon.Paint(on and T.Text or T.Sub, 0.2)
+    end
+    function tab.Select(first)
+        UI.ClosePopup()
+        local previous = page.ActiveTab
+        if previous and previous ~= tab then
+            previous.Hide()
+        end
+        page.ActiveTab = tab
+        tab.Paint(true)
+        holder.Position = UDim2.fromOffset(215, first and 64 or 74)
+        holder.Visible = true
+        if not first then
+            tween(holder, 0.3, {Position = UDim2.fromOffset(215, 64)})
+        end
+    end
+    function tab.Hide()
+        tab.Paint(false)
+        holder.Visible = false
+    end
+    connect(pill.MouseButton1Click, function()
+        tab.Select()
+    end)
+    return tab
+end
+
+function UI.Category(name, iconName)
+    local cat = {Pages = {}, Open = false}
+    local frame = create("Frame", {BackgroundColor3 = T.Panel, BackgroundTransparency = 0.25, BorderSizePixel = 0, ClipsDescendants = true, Size = UDim2.new(1, 0, 0, 34), LayoutOrder = #UI.Groups + 1}, groupList)
+    corner(frame, 12)
+    stroke(frame, T.Line, 0.9)
+    local head = create("TextButton", {Text = "", AutoButtonColor = false, BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 34)}, frame)
+    local headIcon = icon(head, iconName, 14, T.Muted)
+    headIcon.Frame.Position = UDim2.fromOffset(12, 10)
+    local title = text(head, name, 12, T.Text, Fonts.Med)
+    title.Position = UDim2.fromOffset(36, 0)
+    title.Size = UDim2.new(1, -60, 1, 0)
+    local chevron = icon(head, "chevron", 12, T.Sub)
+    chevron.Frame.AnchorPoint = Vector2.new(0.5, 0.5)
+    chevron.Frame.Position = UDim2.new(1, -16, 0, 17)
+    local items = create("Frame", {BackgroundTransparency = 1, Position = UDim2.fromOffset(6, 38), Size = UDim2.new(1, -12, 1, -42)}, frame)
+    create("UIListLayout", {Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder}, items)
+    UI.Groups[#UI.Groups + 1] = cat
+    function cat.SetOpen(state, instant)
+        cat.Open = state
+        local t = instant and 0 or 0.28
+        local height = state and (34 + #cat.Pages * 30 + 10) or 34
+        put(frame, {Size = UDim2.new(1, 0, 0, height)}, t)
+        put(chevron.Frame, {Rotation = state and 90 or 0}, t)
+        chevron.Paint(state and T.Text or T.Sub, t)
+        headIcon.Paint(state and T.Text or T.Muted, t)
+        if state then
+            for _, other in ipairs(UI.Groups) do
+                if other ~= cat and other.Open then
+                    other.SetOpen(false)
+                end
+            end
+        end
+    end
+    connect(head.MouseButton1Click, function()
+        cat.SetOpen(not cat.Open)
+    end)
+    function cat:Page(pageName, pageIcon)
+        local page = {Name = pageName, Tabs = {}}
+        cat.Pages[#cat.Pages + 1] = page
+        local btn = create("TextButton", {Text = "", AutoButtonColor = false, BackgroundColor3 = T.PanelHi, BackgroundTransparency = 1, BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 28), LayoutOrder = #cat.Pages}, items)
+        corner(btn, 9)
+        local pageIconApi = icon(btn, pageIcon, 12, T.Sub)
+        pageIconApi.Frame.Position = UDim2.fromOffset(10, 8)
+        local pageText = text(btn, pageName, 11, T.Sub, Fonts.Med)
+        pageText.Position = UDim2.fromOffset(30, 0)
+        pageText.Size = UDim2.new(1, -52, 1, 0)
+        local dot = create("Frame", {AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -11, 0.5, 0), Size = UDim2.fromOffset(4, 4), BackgroundColor3 = T.Text, BackgroundTransparency = 1, BorderSizePixel = 0}, btn)
+        corner(dot, 2)
+        page.Bar = create("Frame", {BackgroundTransparency = 1, Position = UDim2.fromOffset(215, 15), Size = UDim2.fromOffset(525, 28), Visible = false}, view)
+        create("UIListLayout", {FillDirection = Enum.FillDirection.Horizontal, HorizontalAlignment = Enum.HorizontalAlignment.Center, VerticalAlignment = Enum.VerticalAlignment.Center, Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder}, page.Bar)
+        local function paint(on)
+            put(btn, {BackgroundTransparency = on and 0.1 or 1}, 0.2)
+            put(dot, {BackgroundTransparency = on and 0 or 1}, 0.2)
+            put(pageText, {TextColor3 = on and T.Text or T.Sub}, 0.2)
+            pageIconApi.Paint(on and T.Text or T.Sub, 0.2)
+        end
+        function page.Select()
+            if selectedPage == page then
+                return
+            end
+            UI.ClosePopup()
+            if selectedPage then
+                selectedPage.Leave()
+            end
+            selectedPage = page
+            cat.SetOpen(true)
+            paint(true)
+            page.Bar.Visible = true
+            local tab = page.ActiveTab or page.Tabs[1]
+            if tab then
+                tab.Select(true)
+            end
+        end
+        function page.Leave()
+            paint(false)
+            page.Bar.Visible = false
+            if page.ActiveTab then
+                page.ActiveTab.Hide()
+            end
+        end
+        function page:Tab(tabName, tabIcon)
+            return newTab(page, tabName, tabIcon)
+        end
+        connect(btn.MouseButton1Click, page.Select)
+        connect(btn.MouseEnter, function()
+            if selectedPage ~= page then
+                put(btn, {BackgroundTransparency = 0.6}, 0.15)
+            end
+        end)
+        connect(btn.MouseLeave, function()
+            if selectedPage ~= page then
+                put(btn, {BackgroundTransparency = 1}, 0.15)
+            end
+        end)
+        return page
+    end
+    return cat
+end
+
+function UI.SetScale(v)
+    UI.Scale = v
+    viewScale.Scale = v
+    root.Size = UDim2.fromOffset(W * v, H * v)
+end
+
+function UI.SetOpen(state)
+    setOpen(state)
+end
+
+function UI.Unload()
+    UI.Alive = false
+    for _, link in ipairs(connections) do
+        link:Disconnect()
+    end
+    screen:Destroy()
+end
+
+local CardAPI = {}
+CardAPI.__index = CardAPI
+
+local function newRow(card, height)
+    local row = create("Frame", {BackgroundTransparency = 1, Position = UDim2.fromOffset(12, card.Y), Size = UDim2.new(1, -24, 0, height)}, card.Frame)
+    card.Y = card.Y + height
+    card.Frame.Size = UDim2.new(1, 0, 0, math.max(card.Y + 12, card.MinHeight))
+    return row
+end
+
+local function keyName(v)
+    if not v then
+        return "None"
+    end
+    if v == Enum.UserInputType.MouseButton2 then
+        return "MB2"
+    elseif v == Enum.UserInputType.MouseButton3 then
+        return "MB3"
+    end
+    return v.Name
+end
+
+function UI.Toggle(parent, flag, default, callback)
+    local tg = {}
+    local state = default and true or false
+    local track = create("TextButton", {Text = "", AutoButtonColor = false, BackgroundColor3 = T.Off, BorderSizePixel = 0, Size = UDim2.fromOffset(32, 18)}, parent)
+    corner(track, 9)
+    local trackRim = stroke(track, T.Line, 0.86)
+    local fill = create("Frame", {BackgroundColor3 = White, BackgroundTransparency = 1, BorderSizePixel = 0, Size = UDim2.fromScale(1, 1)}, track)
+    corner(fill, 9)
+    gradient(fill, T.OnA, T.OnB, 90)
+    local knob = create("Frame", {AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 2, 0.5, 0), Size = UDim2.fromOffset(14, 14), BackgroundColor3 = T.OffKnob, BorderSizePixel = 0}, track)
+    corner(knob, 7)
+    local dash = icon(knob, "dash", 12, T.Muted)
+    local tick = icon(knob, "check", 12, T.Ink)
+    for _, ic in ipairs({dash, tick}) do
+        ic.Frame.AnchorPoint = Vector2.new(0.5, 0.5)
+        ic.Frame.Position = UDim2.fromScale(0.5, 0.5)
+        ic.Scale = create("UIScale", {Scale = 0.01}, ic.Frame)
+    end
+    local function apply(on, instant)
+        state = on
+        UI.Flags[flag] = on
+        local t = instant and 0 or 0.24
+        put(fill, {BackgroundTransparency = on and 0 or 1}, t)
+        put(trackRim, {Transparency = on and 1 or 0.86}, t)
+        put(knob, {Position = UDim2.new(0, on and 16 or 2, 0.5, 0), BackgroundColor3 = on and T.Knob or T.OffKnob}, t)
+        if instant then
+            tick.Scale.Scale = on and 1 or 0.01
+            dash.Scale.Scale = on and 0.01 or 1
+        elseif on then
+            tween(tick.Scale, 0.36, {Scale = 1}, Enum.EasingStyle.Back)
+            tween(dash.Scale, 0.16, {Scale = 0.01})
+        else
+            tween(tick.Scale, 0.16, {Scale = 0.01})
+            tween(dash.Scale, 0.36, {Scale = 1}, Enum.EasingStyle.Back)
+        end
+    end
+    connect(track.MouseButton1Click, function()
+        apply(not state)
+        if callback then
+            callback(state)
+        end
+    end)
+    connect(track.MouseEnter, function()
+        if not state then
+            put(trackRim, {Transparency = 0.7}, 0.12)
+        end
+    end)
+    connect(track.MouseLeave, function()
+        if not state then
+            put(trackRim, {Transparency = 0.86}, 0.12)
+        end
+    end)
+    UI.Setters[flag] = function(v, silent)
+        apply(v and true or false)
+        if callback and not silent then
+            callback(state)
+        end
+    end
+    apply(state, true)
+    tg.Track = track
+    return tg
+end
+
+function UI.GearButton(parent, callback)
+    local btn = create("TextButton", {Text = "", AutoButtonColor = false, BackgroundColor3 = T.Field, BorderSizePixel = 0, Size = UDim2.fromOffset(18, 18)}, parent)
+    corner(btn, 9)
+    stroke(btn, T.Line, 0.88)
+    local ico = icon(btn, "cog", 11, T.Sub)
+    ico.Frame.AnchorPoint = Vector2.new(0.5, 0.5)
+    ico.Frame.Position = UDim2.fromScale(0.5, 0.5)
+    hover(btn, btn, T.Field, T.PanelHi)
+    connect(btn.MouseButton1Click, function()
+        tween(ico.Frame, 0.35, {Rotation = ico.Frame.Rotation + 45})
+        if type(callback) == "function" then
+            callback()
+        end
+    end)
+    return btn
+end
+
+local function stepButton(parent, iconName, ax)
+    local btn = create("TextButton", {Text = "", AutoButtonColor = false, AnchorPoint = Vector2.new(ax, 0), Position = UDim2.new(ax, 0, 0, 21), Size = UDim2.fromOffset(14, 14), BackgroundColor3 = T.Field, BorderSizePixel = 0}, parent)
+    corner(btn, 7)
+    stroke(btn, T.Line, 0.88)
+    local ico = icon(btn, iconName, 10, T.Muted)
+    ico.Frame.AnchorPoint = Vector2.new(0.5, 0.5)
+    ico.Frame.Position = UDim2.fromScale(0.5, 0.5)
+    hover(btn, btn, T.Field, T.PanelHi)
+    return btn
+end
+
+function TabAPI:Card(col, title, subtitle, flag, default, minHeight)
+    local card = setmetatable({Y = 54, MinHeight = minHeight or 0}, CardAPI)
+    self.Count = (self.Count or 0) + 1
+    local frame = create("Frame", {BackgroundColor3 = White, BackgroundTransparency = 0.18, BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, math.max(66, card.MinHeight)), LayoutOrder = self.Count}, self.Cols[col])
+    corner(frame, 12)
+    gradient(frame, T.Panel:Lerp(T.PanelHi, 0.5), T.Panel, 90)
+    stroke(frame, T.Line, 0.91)
+    card.Frame = frame
+    local head = text(frame, title, 12, T.Text, Fonts.Bold)
+    head.Position = UDim2.fromOffset(12, 9)
+    head.Size = UDim2.new(1, -60, 0, 16)
+    head.ZIndex = 10
+    local sub = text(frame, subtitle or "", 9, T.Sub, Fonts.Med)
+    sub.Position = UDim2.fromOffset(12, 27)
+    sub.Size = UDim2.new(1, -56, 0, 12)
+    sub.TextTruncate = Enum.TextTruncate.AtEnd
+    sub.ZIndex = 10
+    local shade = create("Frame", {BackgroundColor3 = T.Back, BackgroundTransparency = 1, BorderSizePixel = 0, Active = true, Visible = false, ZIndex = 5, Position = UDim2.fromOffset(0, 48), Size = UDim2.new(1, 0, 1, -48)}, frame)
+    corner(shade, 12)
+    function card.Dim(state, instant)
+        if state then
+            shade.Visible = true
+            put(shade, {BackgroundTransparency = 0.45}, instant and 0 or 0.25)
+        else
+            put(shade, {BackgroundTransparency = 1}, instant and 0 or 0.25)
+            if instant then
+                shade.Visible = false
+            else
+                task.delay(0.26, function()
+                    if UI.Flags[flag] then
+                        shade.Visible = false
+                    end
+                end)
+            end
+        end
+    end
+    if flag then
+        local master = UI.Toggle(frame, flag, default ~= false, function(on)
+            card.Dim(not on)
+        end)
+        master.Track.AnchorPoint = Vector2.new(1, 0)
+        master.Track.Position = UDim2.new(1, -12, 0, 12)
+        master.Track.ZIndex = 10
+        card.Dim(not UI.Flags[flag], true)
+    end
+    return card
+end
+
+function CardAPI:Toggle(o)
+    local row = newRow(self, 22)
+    local name = text(row, o.Name, 11, T.Text, Fonts.Med)
+    name.Size = UDim2.new(1, -64, 1, 0)
+    local tg = UI.Toggle(row, o.Flag, o.Default, o.Callback)
+    tg.Track.AnchorPoint = Vector2.new(1, 0.5)
+    tg.Track.Position = UDim2.new(1, o.Gear and -24 or 0, 0.5, 0)
+    if o.Gear then
+        local gear = UI.GearButton(row, o.Gear)
+        gear.AnchorPoint = Vector2.new(1, 0.5)
+        gear.Position = UDim2.fromScale(1, 0.5)
+    end
+    return tg
+end
+
+function CardAPI:Slider(o)
+    local row = newRow(self, 36)
+    local min, max, step = o.Min, o.Max, o.Step or 1
+    local name = text(row, o.Name, 11, T.Muted, Fonts.Med)
+    name.Size = UDim2.new(1, -70, 0, 20)
+    local val = text(row, "", 11, T.Text, Fonts.Med, Right)
+    val.Position = UDim2.new(1, -70, 0, 0)
+    val.Size = UDim2.fromOffset(70, 20)
+    local lo = stepButton(row, "minus", 0)
+    local hi = stepButton(row, "plusmark", 1)
+    local hit = create("TextButton", {Text = "", AutoButtonColor = false, BackgroundTransparency = 1, Position = UDim2.fromOffset(21, 20), Size = UDim2.new(1, -42, 0, 16)}, row)
+    local rail = create("Frame", {AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.fromScale(0, 0.5), Size = UDim2.new(1, 0, 0, 4), BackgroundColor3 = T.Off, BorderSizePixel = 0}, hit)
+    corner(rail, 2)
+    local fill = create("Frame", {BackgroundColor3 = White, BorderSizePixel = 0, Size = UDim2.fromScale(0, 1)}, rail)
+    corner(fill, 2)
+    gradient(fill, T.OnB, T.OnA, 0)
+    local knob = create("Frame", {AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0, 0.5), Size = UDim2.fromOffset(10, 10), BackgroundColor3 = T.Knob, BorderSizePixel = 0, ZIndex = 2}, rail)
+    corner(knob, 5)
+    local value = o.Default or min
+    local function fmt(v)
+        local s
+        if o.Decimals then
+            s = string.format("%." .. o.Decimals .. "f", v)
+        else
+            s = tostring(math.floor(v + 0.5))
+        end
+        return s .. (o.Suffix or "")
+    end
+    local function setValue(v, silent, instant)
+        v = math.clamp(math.floor((v - min) / step + 0.5) * step + min, min, max)
+        v = math.floor(v * 1000000 + 0.5) / 1000000
+        value = v
+        UI.Flags[o.Flag] = v
+        local a = (v - min) / (max - min)
+        val.Text = fmt(v)
+        local t = instant and 0 or 0.08
+        put(fill, {Size = UDim2.fromScale(a, 1)}, t)
+        put(knob, {Position = UDim2.fromScale(a, 0.5)}, t)
+        if o.Callback and not silent then
+            o.Callback(v)
+        end
+    end
+    local function fromX(x)
+        local a = math.clamp((x - rail.AbsolutePosition.X) / math.max(rail.AbsoluteSize.X, 1), 0, 1)
+        setValue(min + (max - min) * a)
+    end
+    connect(hit.InputBegan, function(input)
+        local kind = input.UserInputType
+        if kind == Enum.UserInputType.MouseButton1 or kind == Enum.UserInputType.Touch then
+            dragFn = function(pos)
+                fromX(pos.X)
+            end
+            fromX(input.Position.X)
+        end
+    end)
+    connect(lo.MouseButton1Click, function()
+        setValue(value - step)
+    end)
+    connect(hi.MouseButton1Click, function()
+        setValue(value + step)
+    end)
+    UI.Setters[o.Flag] = setValue
+    setValue(value, true, true)
+end
+
+function CardAPI:Dropdown(o)
+    local row = newRow(self, 22)
+    local name = text(row, o.Name, 11, T.Muted, Fonts.Med)
+    name.Size = UDim2.new(1, -90, 1, 0)
+    local btn = create("TextButton", {Text = "", AutoButtonColor = false, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.fromScale(1, 0.5), Size = UDim2.fromOffset(80, 18), BackgroundColor3 = T.Field, BorderSizePixel = 0}, row)
+    corner(btn, 6)
+    stroke(btn, T.Line, 0.88)
+    hover(btn, btn, T.Field, T.PanelHi)
+    local shown = text(btn, "", 10, T.Text, Fonts.Med)
+    shown.Position = UDim2.fromOffset(8, 0)
+    shown.Size = UDim2.new(1, -24, 1, 0)
+    shown.TextTruncate = Enum.TextTruncate.AtEnd
+    local chevron = icon(btn, "chevron", 9, T.Sub)
+    chevron.Frame.AnchorPoint = Vector2.new(0.5, 0.5)
+    chevron.Frame.Position = UDim2.new(1, -10, 0.5, 0)
+    chevron.Frame.Rotation = 90
+    local value
+    local function setValue(v, silent)
+        value = v
+        UI.Flags[o.Flag] = v
+        shown.Text = tostring(v)
+        if o.Callback and not silent then
+            o.Callback(v)
+        end
+    end
+    connect(btn.MouseButton1Click, function()
+        UI.Popup(btn, o.Options, value, setValue)
+    end)
+    UI.Setters[o.Flag] = setValue
+    setValue(o.Default or o.Options[1], true)
+end
+
+function CardAPI:Keybind(o)
+    local row = newRow(self, 22)
+    local name = text(row, o.Name, 11, T.Muted, Fonts.Med)
+    name.Size = UDim2.new(1, -80, 1, 0)
+    local btn = create("TextButton", {Text = "", AutoButtonColor = false, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.fromScale(1, 0.5), Size = UDim2.fromOffset(66, 18), BackgroundColor3 = T.Field, BorderSizePixel = 0}, row)
+    corner(btn, 6)
+    local btnRim = stroke(btn, T.Line, 0.88)
+    hover(btn, btn, T.Field, T.PanelHi)
+    local shown = text(btn, "", 10, T.Text, Fonts.Med)
+    shown.Position = UDim2.fromOffset(8, 0)
+    shown.Size = UDim2.new(1, -28, 1, 0)
+    local ico = icon(btn, "keys", 11, T.Sub)
+    ico.Frame.AnchorPoint = Vector2.new(0.5, 0.5)
+    ico.Frame.Position = UDim2.new(1, -11, 0.5, 0)
+    local value
+    local function setValue(v, silent)
+        value = v or nil
+        UI.Flags[o.Flag] = value or false
+        shown.Text = keyName(value)
+        if o.Callback and not silent then
+            o.Callback(value)
+        end
+    end
+    connect(btn.MouseButton1Click, function()
+        if cancelCapture then
+            cancelCapture()
+        end
+        shown.Text = "..."
+        put(btnRim, {Transparency = 0.45}, 0.15)
+        cancelCapture = function()
+            shown.Text = keyName(value)
+            put(btnRim, {Transparency = 0.88}, 0.15)
+        end
+        capture = function(v)
+            put(btnRim, {Transparency = 0.88}, 0.15)
+            setValue(v)
+        end
+    end)
+    UI.Setters[o.Flag] = setValue
+    setValue(o.Default, true)
+end
+
+function CardAPI:Button(o)
+    local row = newRow(self, 30)
+    local btn = create("TextButton", {Text = o.Name, Font = Fonts.Bold, TextSize = 11, TextColor3 = T.OnText, AutoButtonColor = false, BackgroundColor3 = White, BorderSizePixel = 0, Position = UDim2.fromOffset(0, 3), Size = UDim2.new(1, 0, 0, 24)}, row)
+    corner(btn, 8)
+    gradient(btn, T.OnA, T.OnB, 90)
+    connect(btn.MouseEnter, function()
+        put(btn, {BackgroundTransparency = 0.12}, 0.12)
+    end)
+    connect(btn.MouseLeave, function()
+        put(btn, {BackgroundTransparency = 0}, 0.12)
+    end)
+    connect(btn.MouseButton1Down, function()
+        put(btn, {BackgroundTransparency = 0.3}, 0.08)
+    end)
+    connect(btn.MouseButton1Up, function()
+        put(btn, {BackgroundTransparency = 0.12}, 0.12)
+    end)
+    connect(btn.MouseButton1Click, function()
+        if o.Callback then
+            o.Callback()
+        end
+    end)
+    return btn
+end
+
+function CardAPI:Label(str)
+    local row = newRow(self, 20)
+    local l = text(row, str, 10, T.Sub, Fonts.Med)
+    l.TextTruncate = Enum.TextTruncate.AtEnd
+    return l
+end
+
+function UI.ClosePopup()
+    local p = openPopup
+    if not p then
+        return
+    end
+    openPopup = nil
+    tween(p.Frame, 0.12, {Size = UDim2.fromOffset(p.Width, 0)})
+    task.delay(0.14, function()
+        p.Frame:Destroy()
+        if not openPopup then
+            overlay.Visible = false
+        end
+    end)
+end
+
+function UI.Popup(anchor, options, current, pick)
+    local same = openPopup and openPopup.Anchor == anchor
+    UI.ClosePopup()
+    if same then
+        return
+    end
+    local s = UI.Scale
+    local ax = (anchor.AbsolutePosition.X - view.AbsolutePosition.X) / s
+    local ay = (anchor.AbsolutePosition.Y - view.AbsolutePosition.Y) / s
+    local aw, ah = anchor.AbsoluteSize.X / s, anchor.AbsoluteSize.Y / s
+    local width = math.max(aw, 92)
+    local height = #options * 22 + 8
+    local up = ay + ah + 6 + height > H - 6
+    local frame = create("Frame", {BackgroundColor3 = T.Field, BorderSizePixel = 0, ClipsDescendants = true, ZIndex = 2, AnchorPoint = Vector2.new(0, up and 1 or 0), Position = UDim2.fromOffset(ax + aw - width, up and ay - 4 or ay + ah + 4), Size = UDim2.fromOffset(width, 0)}, overlay)
+    corner(frame, 8)
+    stroke(frame, T.Line, 0.84)
+    for i, option in ipairs(options) do
+        local chosen = option == current
+        local btn = create("TextButton", {Text = "", AutoButtonColor = false, BackgroundColor3 = T.PanelHi, BackgroundTransparency = chosen and 0.45 or 1, BorderSizePixel = 0, Position = UDim2.fromOffset(4, 4 + (i - 1) * 22), Size = UDim2.new(1, -8, 0, 20)}, frame)
+        corner(btn, 6)
+        local l = text(btn, tostring(option), 10, chosen and T.Text or T.Muted, Fonts.Med)
+        l.Position = UDim2.fromOffset(8, 0)
+        l.Size = UDim2.new(1, -16, 1, 0)
+        btn.MouseEnter:Connect(function()
+            put(btn, {BackgroundTransparency = 0.45}, 0.1)
+        end)
+        btn.MouseLeave:Connect(function()
+            put(btn, {BackgroundTransparency = chosen and 0.45 or 1}, 0.1)
+        end)
+        btn.MouseButton1Click:Connect(function()
+            pick(option)
+            UI.ClosePopup()
+        end)
+    end
+    overlay.Visible = true
+    tween(frame, 0.18, {Size = UDim2.fromOffset(width, height)})
+    openPopup = {Frame = frame, Anchor = anchor, Width = width}
+end
+
+connect(catcher.MouseButton1Down, function()
+    UI.ClosePopup()
+end)
+
+local noteHost = create("Frame", {BackgroundTransparency = 1, AnchorPoint = Vector2.new(1, 1), Position = UDim2.new(1, -20, 1, -20), Size = UDim2.fromOffset(260, 400)}, screen)
+create("UIListLayout", {Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder, HorizontalAlignment = Enum.HorizontalAlignment.Right, VerticalAlignment = Enum.VerticalAlignment.Bottom}, noteHost)
+local noteCount = 0
+
+function UI.Notify(title, body, seconds)
+    noteCount = noteCount + 1
+    local slot = create("Frame", {BackgroundTransparency = 1, Size = UDim2.fromOffset(260, 50), LayoutOrder = noteCount}, noteHost)
+    local card = create("Frame", {BackgroundColor3 = White, BorderSizePixel = 0, Position = UDim2.fromOffset(290, 0), Size = UDim2.fromScale(1, 1)}, slot)
+    corner(card, 12)
+    gradient(card, T.PanelHi, T.Panel, 90)
+    stroke(card, T.Line, 0.86)
+    local accent = create("Frame", {BackgroundColor3 = White, BorderSizePixel = 0, Position = UDim2.fromOffset(10, 11), Size = UDim2.fromOffset(3, 28)}, card)
+    corner(accent, 2)
+    gradient(accent, T.OnA, T.OnB, 90)
+    local head = text(card, title, 12, T.Text, Fonts.Bold)
+    head.Position = UDim2.fromOffset(22, 8)
+    head.Size = UDim2.new(1, -32, 0, 16)
+    local line = text(card, body, 10, T.Muted, Fonts.Med)
+    line.Position = UDim2.fromOffset(22, 26)
+    line.Size = UDim2.new(1, -32, 0, 14)
+    line.TextTruncate = Enum.TextTruncate.AtEnd
+    tween(card, 0.4, {Position = UDim2.fromOffset(0, 0)}, Enum.EasingStyle.Back)
+    task.delay(seconds or 3, function()
+        if not UI.Alive then
+            return
+        end
+        tween(card, 0.3, {Position = UDim2.fromOffset(290, 0)})
+        task.delay(0.32, function()
+            slot:Destroy()
+        end)
+    end)
+end
+
+function UI.Held(flag)
+    local v = UI.Flags[flag]
+    if typeof(v) ~= "EnumItem" then
+        return false
+    end
+    if v.EnumType == Enum.UserInputType then
+        return UserInputService:IsMouseButtonPressed(v)
+    end
+    return UserInputService:IsKeyDown(v)
+end
+
+local function encode()
+    local out = {}
+    for k, v in pairs(UI.Flags) do
+        local kind = typeof(v)
+        if kind == "EnumItem" then
+            out[k] = {e = tostring(v.EnumType), n = v.Name}
+        elseif kind == "boolean" or kind == "number" or kind == "string" then
+            out[k] = v
+        end
+    end
+    return HttpService:JSONEncode(out)
+end
+
+function UI.Save(file)
+    if not writefile then
+        return false
+    end
+    return (pcall(writefile, file or CONFIG_FILE, encode()))
+end
+
+function UI.Load(file)
+    file = file or CONFIG_FILE
+    if not (isfile and readfile and isfile(file)) then
+        return false
+    end
+    local ok, data = pcall(function()
+        return HttpService:JSONDecode(readfile(file))
+    end)
+    if not ok or type(data) ~= "table" then
+        return false
+    end
+    for k, v in pairs(data) do
+        local setter = UI.Setters[k]
+        if setter then
+            if type(v) == "table" then
+                local found, item = pcall(function()
+                    return Enum[v.e][v.n]
+                end)
+                v = found and item or nil
+            end
+            pcall(setter, v)
+        end
+    end
+    return true
+end
+
+local combat = UI.Category("Combat", "target")
+local aimbot = combat:Page("Aimbot", "target")
+local trigger = combat:Page("Triggerbot", "cursor")
+local targeting = combat:Page("Targeting", "verify")
+local visuals = UI.Category("Visuals", "window")
+local espPage = visuals:Page("ESP", "user")
+local misc = UI.Category("Misc", "cog")
+local interface = misc:Page("Interface", "window")
+local exploits = UI.Category("Exploits", "plus")
+local movement = exploits:Page("Movement", "arrow")
+
+local function note(title, body)
+    return function()
+        UI.Notify(title, body, 2.5)
+    end
+end
+
+local targets = aimbot:Tab("Targets", "target")
+local selection = targets:Card(1, "Target Selection", "Choose which targets assistance follows", "aim.selection", true)
+selection:Toggle({Name = "Visible Targets", Flag = "aim.visible", Default = true, Gear = note("Visible Targets", "Extra options go here")})
+selection:Toggle({Name = "Skip Teammates", Flag = "aim.skipTeam", Default = true})
+selection:Toggle({Name = "Prefer Nearest", Flag = "aim.nearest", Default = true})
+selection:Slider({Name = "Detection Radius", Flag = "aim.radius", Min = 1, Max = 100, Default = 13})
+selection:Dropdown({Name = "Target Priority", Flag = "aim.priority", Options = {"Automatic", "Closest", "Lowest health"}, Default = "Automatic"})
+
+local behavior = targets:Card(1, "Aimbot Behavior", "Balance responsiveness and control", "aim.behavior", true)
+behavior:Toggle({Name = "Adaptive Guidance", Flag = "aim.adaptive", Default = false, Gear = note("Adaptive Guidance", "Extra options go here")})
+behavior:Toggle({Name = "Pause On Manual Input", Flag = "aim.pauseManual", Default = false})
+behavior:Toggle({Name = "Keep Current Target", Flag = "aim.keepTarget", Default = false})
+behavior:Dropdown({Name = "Response Policy", Flag = "aim.policy", Options = {"Balanced", "Snappy", "Smooth"}, Default = "Balanced"})
+behavior:Slider({Name = "Transition Delay", Flag = "aim.delay", Min = 0, Max = 500, Step = 5, Default = 100})
+
+local profile = targets:Card(2, "Aimbot Profile", "Activation and target preferences", "aim.profile", true, 392)
+profile:Dropdown({Name = "Profile Mode", Flag = "aim.mode", Options = {"Default", "Precise", "Fast"}, Default = "Default"})
+profile:Keybind({Name = "Activation Key", Flag = "aim.key"})
+profile:Toggle({Name = "Target Highlight", Flag = "aim.highlight", Default = false, Gear = note("Target Highlight", "Extra options go here")})
+profile:Toggle({Name = "Show Guidance Radius", Flag = "aim.showRadius", Default = false})
+profile:Toggle({Name = "Keep Target History", Flag = "aim.history", Default = false})
+profile:Toggle({Name = "Show Response Hint", Flag = "aim.hint", Default = false})
+profile:Toggle({Name = "Remember Guidance Mode", Flag = "aim.remember", Default = false})
+profile:Slider({Name = "Profile Strength", Flag = "aim.strength", Min = 0, Max = 100, Default = 50, Suffix = "%"})
+profile:Dropdown({Name = "Indicator Detail", Flag = "aim.detail", Options = {"Minimal", "Standard", "Full"}, Default = "Minimal"})
+profile:Toggle({Name = "Use Secondary Profile", Flag = "aim.secondary", Default = false})
+profile:Keybind({Name = "Override Key", Flag = "aim.override"})
+profile:Slider({Name = "Indicator Fade", Flag = "aim.fade", Min = 0, Max = 1000, Step = 10, Default = 250, Suffix = " ms"})
+
+local response = aimbot:Tab("Response", "cursor")
+local curve = response:Card(1, "Response Curve", "How assistance eases toward a target", "resp.curve", true)
+curve:Dropdown({Name = "Curve", Flag = "resp.type", Options = {"Linear", "Ease out", "Ease in-out"}, Default = "Ease out"})
+curve:Slider({Name = "Smoothing", Flag = "resp.smooth", Min = 1, Max = 30, Step = 0.5, Decimals = 1, Default = 6})
+curve:Slider({Name = "Reaction Delay", Flag = "resp.reaction", Min = 0, Max = 300, Step = 5, Default = 0, Suffix = " ms"})
+curve:Toggle({Name = "Humanize Motion", Flag = "resp.humanize", Default = true})
+local input = response:Card(2, "Input Handling", "Which inputs assistance listens to", "resp.input", true)
+input:Toggle({Name = "Hold To Activate", Flag = "resp.hold", Default = true})
+input:Toggle({Name = "Pause While Typing", Flag = "resp.pauseTyping", Default = true})
+input:Keybind({Name = "Toggle Key", Flag = "resp.toggleKey"})
+input:Slider({Name = "Input Weight", Flag = "resp.weight", Min = 0, Max = 100, Default = 60, Suffix = "%"})
+
+local limits = aimbot:Tab("Limits", "limits")
+local range = limits:Card(1, "Range", "Where assistance is allowed to work", "limits.range", true)
+range:Slider({Name = "Max Distance", Flag = "limits.distance", Min = 50, Max = 2000, Step = 10, Default = 500, Suffix = " studs"})
+range:Slider({Name = "Field Of View", Flag = "limits.fov", Min = 10, Max = 360, Step = 5, Default = 90, Suffix = "°"})
+range:Toggle({Name = "Draw Field Of View", Flag = "limits.drawFov", Default = true})
+local safety = limits:Card(2, "Safety", "Conditions that pause assistance", "limits.safety", true)
+safety:Toggle({Name = "Stop When Menu Open", Flag = "limits.menuPause", Default = true})
+safety:Toggle({Name = "Ignore Dead Targets", Flag = "limits.ignoreDead", Default = true})
+safety:Dropdown({Name = "Hit Part", Flag = "limits.part", Options = {"Head", "Torso", "Closest part"}, Default = "Head"})
+
+local pulse = trigger:Tab("Trigger", "cursor")
+local assist = pulse:Card(1, "Trigger Assist", "Acts when a target is under the cursor", "trig.enabled", false)
+assist:Toggle({Name = "Only While Aiming", Flag = "trig.aimOnly", Default = true})
+assist:Slider({Name = "Delay", Flag = "trig.delay", Min = 0, Max = 300, Step = 5, Default = 50, Suffix = " ms"})
+assist:Keybind({Name = "Trigger Key", Flag = "trig.key"})
+
+local filters = targeting:Tab("Filters", "verify")
+local who = filters:Card(1, "Target Filters", "Who can be selected", "filter.enabled", true)
+who:Toggle({Name = "Ignore Friends", Flag = "filter.friends", Default = true})
+who:Toggle({Name = "Ignore Invisible", Flag = "filter.invisible", Default = true})
+who:Dropdown({Name = "Team Mode", Flag = "filter.team", Options = {"Enemies", "Everyone"}, Default = "Enemies"})
+who:Slider({Name = "Minimum Health", Flag = "filter.minHealth", Min = 0, Max = 100, Default = 0, Suffix = "%"})
+
+local players = espPage:Tab("Players", "user")
+local drawn = players:Card(1, "Player Overlay", "What is drawn on other players", "esp.enabled", false)
+drawn:Toggle({Name = "Box", Flag = "esp.box", Default = true})
+drawn:Toggle({Name = "Name", Flag = "esp.name", Default = true})
+drawn:Toggle({Name = "Health Bar", Flag = "esp.health", Default = true})
+drawn:Toggle({Name = "Distance", Flag = "esp.distance", Default = false})
+drawn:Dropdown({Name = "Box Style", Flag = "esp.style", Options = {"Full", "Corner"}, Default = "Full"})
+local reach = players:Card(2, "Reach", "How far the overlay applies", "esp.reach", true)
+reach:Slider({Name = "Max Distance", Flag = "esp.range", Min = 100, Max = 5000, Step = 50, Default = 1000, Suffix = " studs"})
+reach:Toggle({Name = "Show Teammates", Flag = "esp.team", Default = false})
+reach:Toggle({Name = "Fade With Distance", Flag = "esp.fade", Default = true})
+
+local menu = interface:Tab("Menu", "window")
+local window = menu:Card(1, "Window", "Menu key and size")
+window:Keybind({Name = "Menu Key", Flag = "ui.menuKey", Default = MENU_KEY, Callback = function(v)
+    if v then
+        UI.MenuKey = v
+    end
+end})
+window:Slider({Name = "Interface Scale", Flag = "ui.scale", Min = 0.8, Max = 1.5, Step = 0.05, Decimals = 2, Default = SCALE, Callback = UI.SetScale})
+local config = menu:Card(2, "Configuration", "Save and restore every setting")
+config:Button({Name = "Save config", Callback = function()
+    UI.Notify("Configuration", UI.Save() and "Settings saved" or "This executor cannot write files", 2.5)
+end})
+config:Button({Name = "Load config", Callback = function()
+    UI.Notify("Configuration", UI.Load() and "Settings loaded" or "No saved config found", 2.5)
+end})
+config:Button({Name = "Unload menu", Callback = UI.Unload})
+
+local character = movement:Tab("Character", "arrow")
+local walk = character:Card(1, "Walk Speed", "Change how fast you move", "move.speed", false)
+walk:Slider({Name = "Speed", Flag = "move.speedValue", Min = 16, Max = 120, Default = 32})
+local jump = character:Card(2, "Jump Power", "Change how high you jump", "move.jump", false)
+jump:Slider({Name = "Power", Flag = "move.jumpValue", Min = 50, Max = 200, Default = 80})
+
+UI.OnSettings = function()
+    interface.Select()
+end
+aimbot.Select()
+if getgenv then
+    getgenv().CCUI = UI
+end
+return UI
