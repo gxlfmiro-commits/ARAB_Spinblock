@@ -235,6 +235,7 @@ GunUI.inv = invCard:AddLabel({ Text = "Guns found: 0  |  Modded: 0" })
 GunUI.exec = invCard:AddLabel({ Text = "Executor: checking..." })
 invCard:AddToggle({ Name = "Auto Apply New Guns", Default = false, Flag = "gmAuto" })
 invCard:AddLabel({ Text = "Changed a value? Press Apply again." })
+invCard:AddLabel({ Text = "Hipfire: after Apply, scope in and out once per gun to verify." })
 
 -- Mod report (full width): what was changed and how the values moved
 local repCard = gunTab:AddCard({
@@ -400,6 +401,11 @@ local conns = {}
 local reports = setmetatable({}, weak)
 local lastReportTool = nil
 local previewTool = nil
+local learn = setmetatable({}, weak)
+local learned = setmetatable({}, weak)
+local aimWatched = setmetatable({}, weak)
+local rateAttr = setmetatable({}, weak)
+local pauseUntil = setmetatable({}, weak)
 
 local function fmt(v)
 	if math.abs(v - math.floor(v)) < 0.005 then
@@ -612,9 +618,33 @@ local function reportAttrs(tool, o, c, count)
 	lastReportTool = tool
 end
 
--- every Lua closure that captured this tool as an upvalue (no fixed names, no fixed indexes)
+-- every Lua closure that captured this tool as an upvalue (no fixed names, no fixed indexes).
+-- This script's own closures also hold the tool, so they are filtered out.
+local execCheck = isexecutorclosure or checkclosure or is_synapse_function or is_executor_closure
+local ourSource = nil
+
+local function isOurs(f, info)
+	if type(execCheck) == "function" then
+		local ok, r = pcall(execCheck, f)
+		if ok and r == true then
+			return true
+		end
+	end
+	if ourSource and info then
+		local s = info.source or info.short_src
+		if s and s == ourSource then
+			return true
+		end
+	end
+	return false
+end
+
 local function scanClosures(tool)
-	local list = {}
+	if ourSource == nil then
+		local okS, own = pcall(debug.getinfo, scanClosures)
+		ourSource = (okS and own and (own.source or own.short_src)) or false
+	end
+	local list, raw = {}, {}
 	for _, f in ipairs(getgc()) do
 		if typeof(f) == "function" and islclosure(f) then
 			local okU, ups = pcall(debug.getupvalues, f)
@@ -628,19 +658,165 @@ local function scanClosures(tool)
 				end
 				if holds then
 					local okI, info = pcall(debug.getinfo, f)
-					list[#list + 1] = { f = f, name = (okI and info and info.name) or "?" }
+					local e = { f = f, name = (okI and info and info.name) or "?" }
+					raw[#raw + 1] = e
+					if not isOurs(f, okI and info or nil) then
+						list[#list + 1] = e
+					end
 				end
 			end
 		end
 	end
+	if #list == 0 and #raw > 0 then
+		return raw
+	end
 	return list
 end
 
--- the aim gate is a boolean upvalue of the fire function: M16 layout first,
--- otherwise accept it only when that function has exactly one boolean
+-- fire_rate read straight from the attribute (no copy inside a closure): change the attribute
+local function applyRateAttribute(tool, o, c, intervalWrites)
+	if o.has.fire_rate and c.RateOn and intervalWrites == 0 then
+		local n = newValues(o, c)
+		tool:SetAttribute("fire_rate", 60 / n.interval)
+		rateAttr[tool] = true
+		return true
+	end
+	if rateAttr[tool] then
+		tool:SetAttribute("fire_rate", o.fire_rate)
+		rateAttr[tool] = nil
+	end
+	return false
+end
+
+-- hipfire learning: watch which boolean upvalues follow the AimWanted attribute.
+-- While a guessed gate is being forced, forcing pauses for 1s after each scope-out so the
+-- game's own value can be read.
+local function readBool(c)
+	local ok, ups = pcall(debug.getupvalues, c.f)
+	if ok and type(ups) == "table" then
+		return ups[c.idx]
+	end
+	return nil
+end
+
+local function finishLearning(tool, L)
+	local gates, firing = {}, {}
+	for i, cd in ipairs(L.cands) do
+		if L.valid[i] then
+			local g = { f = cd.f, idx = cd.idx }
+			gates[#gates + 1] = g
+			if cd.fire then
+				firing[#firing + 1] = g
+			end
+		end
+	end
+	if #firing > 0 then
+		gates = firing
+	end
+	learn[tool] = nil
+	pauseUntil[tool] = nil
+	if #gates == 0 then
+		if hipfire[tool] then
+			setRep(tool, "hipfire", "ok", "guessed gate kept (no flag followed your aim)")
+		else
+			setRep(tool, "hipfire", "fail", "no flag followed the aim state (use Dump)")
+		end
+	elseif #gates > 8 then
+		if hipfire[tool] then
+			setRep(tool, "hipfire", "ok", "guessed gate kept (too many candidates)")
+		else
+			setRep(tool, "hipfire", "fail", string.format("too many candidates (%d), use Dump", #gates))
+		end
+	else
+		learned[tool] = gates
+		hipfire[tool] = (F.gmHipfire == true) and gates or nil
+		setRep(tool, "hipfire", "ok", string.format("verified by your aim (%d flag%s)", #gates, #gates == 1 and "" or "s"))
+	end
+end
+
+local function learnSample(tool)
+	local L = learn[tool]
+	if not L then
+		return
+	end
+	local aim = tool:GetAttribute("AimWanted") == true
+	for i, cd in ipairs(L.cands) do
+		if L.valid[i] and readBool(cd) ~= aim then
+			L.valid[i] = false
+		end
+	end
+	if aim then
+		L.seenOn = true
+	else
+		L.seenOff = true
+	end
+	if L.seenOn and L.seenOff then
+		finishLearning(tool, L)
+	end
+end
+-- CCMenu script part 3/4  (paste parts in order into ONE script)
+local function startLearning(tool, list)
+	if tool:GetAttribute("AimWanted") == nil then
+		return false
+	end
+	local cands = {}
+	for _, e in ipairs(list) do
+		local okU, ups = pcall(debug.getupvalues, e.f)
+		if okU and type(ups) == "table" then
+			local fire = false
+			for _, v in pairs(ups) do
+				if typeof(v) == "Instance" and v:IsA("RemoteEvent") and string.find(string.lower(v.Name), "fire", 1, true) then
+					fire = true
+				end
+			end
+			for idx, v in pairs(ups) do
+				if type(v) == "boolean" then
+					cands[#cands + 1] = { f = e.f, idx = idx, fire = fire }
+				end
+			end
+		end
+	end
+	if #cands == 0 or #cands > 300 then
+		return false
+	end
+	local aim = tool:GetAttribute("AimWanted") == true
+	local L = { cands = cands, valid = {}, seenOn = false, seenOff = false }
+	for i = 1, #cands do
+		L.valid[i] = true
+	end
+	-- nothing is being forced yet: the current (not aiming) values are a clean "off" sample
+	if hipfire[tool] == nil and not aim then
+		for i, cd in ipairs(cands) do
+			L.valid[i] = (readBool(cd) == false)
+		end
+		L.seenOff = true
+	end
+	learn[tool] = L
+	if not aimWatched[tool] then
+		aimWatched[tool] = true
+		table.insert(conns, tool:GetAttributeChangedSignal("AimWanted"):Connect(function()
+			if learn[tool] and tool:GetAttribute("AimWanted") ~= true then
+				pauseUntil[tool] = os.clock() + 1
+			end
+			task.delay(0.6, learnSample, tool)
+		end))
+	end
+	return true
+end
+
+-- fire functions that share the M16 template keep the aim gate in boolean upvalue 2:
+-- runBurst (auto guns) is confirmed, playShoot (single-shot guns) is a guess that the
+-- learning step verifies. Anything else is accepted only when it has exactly one boolean.
+local GATE_NAMES = { runBurst = false, playShoot = true }
+local NUM_LAYOUT = {
+	runBurst = { burst = 7, interval = 10 },
+	holdLoop = { burst = 9 },
+}
+
 local function pickGate(name, ups)
-	if name == "runBurst" and type(ups[LAYOUT.runBurst.aim]) == "boolean" then
-		return LAYOUT.runBurst.aim, 1
+	local isGuess = GATE_NAMES[name]
+	if isGuess ~= nil and type(ups[LAYOUT.runBurst.aim]) == "boolean" then
+		return LAYOUT.runBurst.aim, 1, isGuess
 	end
 	local only, count = nil, 0
 	for idx, v in pairs(ups) do
@@ -650,56 +826,88 @@ local function pickGate(name, ups)
 		end
 	end
 	if count == 1 then
-		return only, 1
+		return only, 1, false
 	end
-	return nil, count
+	return nil, count, false
 end
 
--- find upvalues by VALUE: shot interval = 60 / fire_rate, burst delay = BurstDelay
+local function sane(v)
+	return type(v) == "number" and v > 0 and v < 3
+end
+
+-- shot interval / burst delay: known layout for runBurst + holdLoop (same template on every
+-- auto gun), otherwise found by VALUE (interval = 60 / fire_rate, burst delay = BurstDelay)
 local function patchClosures(tool, o, list, c)
 	local n = newValues(o, c)
 	local oldInterval = 60 / o.fire_rate
 	local la = lastApplied[tool] or {}
 	lastApplied[tool] = la
-	local st = { interval = 0, burst = 0, fire = 0, gates = {}, booleans = 0 }
+	local st = { interval = 0, burst = 0, fire = 0, gates = {}, booleans = 0, guess = false }
+	local allGuess = true
 	for _, e in ipairs(list) do
 		local okU, ups = pcall(debug.getupvalues, e.f)
 		if okU and type(ups) == "table" then
 			local fire = false
-			for idx, v in pairs(ups) do
-				if type(v) == "number" then
-					if o.has.fire_rate and (near(v, oldInterval) or near(v, la.interval)) then
-						if pcall(debug.setupvalue, e.f, idx, n.interval) then
-							st.interval = st.interval + 1
-							fire = true
-						end
-					elseif o.has.BurstDelay and (near(v, o.BurstDelay) or near(v, la.burstDelay)) then
-						if pcall(debug.setupvalue, e.f, idx, n.burstDelay) then
-							st.burst = st.burst + 1
-							fire = true
+			local lay = NUM_LAYOUT[e.name]
+			if lay then
+				if o.has.fire_rate and lay.interval and sane(ups[lay.interval]) then
+					if pcall(debug.setupvalue, e.f, lay.interval, n.interval) then
+						st.interval = st.interval + 1
+						fire = true
+					end
+				end
+				if o.has.BurstDelay and lay.burst and sane(ups[lay.burst]) then
+					if pcall(debug.setupvalue, e.f, lay.burst, n.burstDelay) then
+						st.burst = st.burst + 1
+						fire = true
+					end
+				end
+			else
+				for idx, v in pairs(ups) do
+					if type(v) == "number" then
+						if o.has.fire_rate and (near(v, oldInterval) or near(v, la.interval)) then
+							if pcall(debug.setupvalue, e.f, idx, n.interval) then
+								st.interval = st.interval + 1
+								fire = true
+							end
+						elseif o.has.BurstDelay and (near(v, o.BurstDelay) or near(v, la.burstDelay)) then
+							if pcall(debug.setupvalue, e.f, idx, n.burstDelay) then
+								st.burst = st.burst + 1
+								fire = true
+							end
 						end
 					end
 				end
 			end
-			if fire or e.name == "runBurst" then
+			if fire or GATE_NAMES[e.name] ~= nil then
 				st.fire = st.fire + 1
-				local gate, count = pickGate(e.name, ups)
+				local gate, count, isGuess = pickGate(e.name, ups)
 				if gate then
 					st.gates[#st.gates + 1] = { f = e.f, idx = gate }
+					if not isGuess then
+						allGuess = false
+					end
 				else
 					st.booleans = math.max(st.booleans, count)
 				end
 			end
 		end
 	end
-	if st.interval > 0 then
-		la.interval = n.interval
-	end
-	if st.burst > 0 then
-		la.burstDelay = n.burstDelay
-	end
-	if c.Hipfire and #st.gates > 0 then
-		hipfire[tool] = st.gates
+	la.interval = (st.interval > 0) and n.interval or la.interval
+	la.burstDelay = (st.burst > 0) and n.burstDelay or la.burstDelay
+	st.guess = (#st.gates > 0) and allGuess
+	if c.Hipfire then
+		local use = nil
+		if learned[tool] then
+			use = learned[tool]
+			st.verified = true
+		elseif #st.gates > 0 then
+			use = st.gates
+		end
+		if use then
+			st.gates = use
+		end
+		hipfire[tool] = use
 	else
 		hipfire[tool] = nil
 	end
@@ -712,6 +920,8 @@ local function settleReport(tool, o, c, st, found)
 		setRep(tool, "rate", "off", "OFF")
 	elseif not o.has.fire_rate then
 		setRep(tool, "rate", "na", "n/a (gun has no fire_rate attribute)")
+	elseif st.rateAttr then
+		setRep(tool, "rate", "ok", fmt(o.fire_rate) .. " -> " .. fmt(60 / n.interval) .. " rpm (attribute)")
 	elseif found == 0 then
 		setRep(tool, "rate", "fail", "no closure holds this gun")
 	elseif st.interval == 0 then
@@ -734,12 +944,18 @@ local function settleReport(tool, o, c, st, found)
 		setRep(tool, "hipfire", "off", "OFF")
 	elseif found == 0 then
 		setRep(tool, "hipfire", "fail", "no closure holds this gun")
-	elseif st.fire == 0 then
-		setRep(tool, "hipfire", "fail", "fire function not found (use Dump)")
-	elseif #st.gates == 0 then
-		setRep(tool, "hipfire", "fail", string.format("aim gate unclear (%d booleans), use Dump", st.booleans))
+	elseif #st.gates > 0 then
+		if st.verified then
+			setRep(tool, "hipfire", "ok", string.format("active (verified by your aim, %d flag%s)", #st.gates, #st.gates == 1 and "" or "s"))
+		elseif st.guess then
+			setRep(tool, "hipfire", "ok", "active (guessed gate: scope in and out once to verify)")
+		else
+			setRep(tool, "hipfire", "ok", "active (aim gate forced on)")
+		end
+	elseif st.learning then
+		setRep(tool, "hipfire", "pending", "learning: scope in and out once with this gun")
 	else
-		setRep(tool, "hipfire", "ok", "active (aim gate forced on)")
+		setRep(tool, "hipfire", "fail", "no AimWanted attribute on this gun (use Dump)")
 	end
 end
 
@@ -757,6 +973,10 @@ end
 
 local function runDeferred(tool, o, attrs, attempt, c)
 	if not hasExec then
+		if applyRateAttribute(tool, o, c, 0) then
+			local n = newValues(o, c)
+			setRep(tool, "rate", "ok", fmt(o.fire_rate) .. " -> " .. fmt(60 / n.interval) .. " rpm (attribute)")
+		end
 		setMsg("Applied " .. tool.Name .. " (attributes only)")
 		return
 	end
@@ -772,14 +992,18 @@ local function runDeferred(tool, o, attrs, attempt, c)
 		st = { interval = 0, burst = 0, fire = 0, gates = {}, booleans = 0 }
 	end
 	-- the gun's script may not be running yet: look again a few times
-	if (#list == 0 or st.fire == 0) and attempt < c.Retries then
+	if (#list == 0 and attempt < c.Retries) or (st.fire == 0 and attempt < math.min(c.Retries, 3)) then
 		task.delay(1, runDeferred, tool, o, attrs, attempt + 1, c)
 		return
+	end
+	st.rateAttr = applyRateAttribute(tool, o, c, st.interval)
+	if c.Hipfire and not learned[tool] and (#st.gates == 0 or st.guess) then
+		st.learning = startLearning(tool, list)
 	end
 	settleReport(tool, o, c, st, #list)
 	setMsg(string.format("Applied %s  (attrs %d, closures %d, upvalues %d)", tool.Name, attrs, #list, st.interval + st.burst))
 end
--- CCMenu script part 3/4  (paste parts in order into ONE script)
+
 local function applyTool(tool)
 	if not isGun(tool) then
 		return false
@@ -893,6 +1117,9 @@ local function buildViewport(tool)
 				end
 			end
 			clone.Anchored = true
+			pcall(function()
+				clone.LocalTransparencyModifier = 0
+			end)
 			clone.Parent = model
 			local vol = clone.Size.X * clone.Size.Y * clone.Size.Z
 			if vol > biggestVol then
@@ -925,6 +1152,56 @@ local function buildViewport(tool)
 	GunUI.viewport.Visible = true
 	GunUI.placeholder.Visible = false
 end
+-- CCMenu script part 4/4  (paste parts in order into ONE script)
+-- the game's own picture of the gun: image attributes (ImageId / Icon ...), the same asset as a
+-- thumbnail, Tool.TextureId, and a 3D render as the last resort
+local function iconList(tool)
+	local out = {}
+	for k, v in pairs(tool:GetAttributes()) do
+		if type(v) == "string" and (string.find(v, "rbxassetid://", 1, true) or string.find(v, "rbxthumb://", 1, true)
+			or string.find(v, "http", 1, true)) then
+			local l = string.lower(k)
+			if string.find(l, "image", 1, true) or string.find(l, "icon", 1, true) or string.find(l, "thumb", 1, true) then
+				out[#out + 1] = v
+				local id = string.match(v, "%d+")
+				if id then
+					out[#out + 1] = "rbxthumb://type=Asset&id=" .. id .. "&w=150&h=150"
+				end
+			end
+		end
+	end
+	if tool.TextureId ~= "" then
+		out[#out + 1] = tool.TextureId
+	end
+	return out
+end
+
+local function showIcon(tool, list, i)
+	if previewTool ~= tool then
+		return
+	end
+	local src = list[i]
+	if not src then
+		clearPreview()
+		if pcall(buildViewport, tool) then
+			previewState = "viewport"
+		else
+			previewState = "empty"
+			GunUI.placeholder.Text = "No preview"
+		end
+		return
+	end
+	GunUI.imgLabel.Image = src
+	GunUI.imgLabel.Visible = true
+	GunUI.placeholder.Visible = false
+	previewState = "image"
+	task.delay(2.5, function()
+		if previewTool == tool and previewState == "image" and GunUI.imgLabel.Image == src
+			and not GunUI.imgLabel.IsLoaded then
+			showIcon(tool, list, i + 1)
+		end
+	end)
+end
 
 local function setPreview(tool)
 	local retry = false
@@ -947,19 +1224,7 @@ local function setPreview(tool)
 		return
 	end
 	GunUI.placeholder.Text = "Loading preview..."
-	if pcall(buildViewport, tool) then
-		previewState = "viewport"
-		return
-	end
-	if tool.TextureId ~= "" then
-		GunUI.imgLabel.Image = tool.TextureId
-		GunUI.imgLabel.Visible = true
-		GunUI.placeholder.Visible = false
-		previewState = "image"
-		return
-	end
-	previewState = "empty"
-	GunUI.placeholder.Text = "No preview"
+	showIcon(tool, iconList(tool), 1)
 end
 
 local GREEN, RED, GRAY = Color3.fromRGB(92, 214, 128), Color3.fromRGB(255, 96, 96), Color3.fromRGB(120, 120, 130)
@@ -1129,7 +1394,8 @@ table.insert(conns, RunService.Heartbeat:Connect(function()
 		return
 	end
 	for tool, gates in pairs(hipfire) do
-		if tool.Parent == plr.Character and tool:GetAttribute("AimWanted") ~= true then
+		if tool.Parent == plr.Character and tool:GetAttribute("AimWanted") ~= true
+			and os.clock() >= (pauseUntil[tool] or 0) then
 			for _, g in ipairs(gates) do
 				pcall(debug.setupvalue, g.f, g.idx, true)
 			end
@@ -1179,7 +1445,6 @@ end))
 
 pcall(refreshUI)
 
--- CCMenu script part 4/4  (paste parts in order into ONE script)
 -- more of your own functions can go below this line
 
 
@@ -1209,5 +1474,6 @@ end)
 
 -- When you unload: Window:Destroy() removes the menu and its own connections.
 -- Disconnect the connections you made above yourself.
+
 
 
