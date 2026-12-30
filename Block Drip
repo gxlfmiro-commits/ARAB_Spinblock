@@ -9,7 +9,7 @@
 	   (Gun Mods = Combat > Gun Mods. Input Display + Fix Lag = Settings > Display / Boost.)
 ]]
 
-local LIB_URL = "" -- e.g. "https://raw.githubusercontent.com/<you>/<repo>/main/CCMenuLib.lua"
+local LIB_URL = "https://github.com/gxlfmiro-commits/ARAB_Spinblock/blob/main/CCMenu.testUi" -- e.g. "https://raw.githubusercontent.com/<you>/<repo>/main/CCMenuLib.lua"
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
