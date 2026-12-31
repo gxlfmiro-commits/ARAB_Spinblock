@@ -52,87 +52,1073 @@ local Window = CCMenu.CreateWindow({
 
 -- Combat ---------------------------------------------------------
 local combat = Window:AddCategory("Combat", "combat", true)
-local aimbot = combat:AddPage("Aimbot", "aimbot")
-local trigger = combat:AddPage("Triggerbot", "triggerbot")
-local targeting = combat:AddPage("Targeting", "targeting")
+-- SA_Part1_UI.lua  (~125 บรรทัด)
+-- วางแทรก "ก่อน" บรรทัดนี้ในไฟล์ UI:   -- Other categories ----
+-- (ตรงนั้นตัวแปร `combat` และ `Window` มีแล้ว)
 
--- Aimbot / Targets
-local targets = aimbot:AddTab("Targets", "targets")
+local SAenv = (typeof(getgenv) == "function" and getgenv()) or _G
+do -- เคลียร์ระบบเก่าถ้ารันซ้ำ แล้วสร้างตารางกลางใหม่
+	local oldSA = SAenv.SA
+	if oldSA and oldSA.stop then pcall(oldSA.stop) end
+	SAenv.SA = { excluded = {} }
+end
 
-local sel = targets:AddCard({
-	Title = "Target Selection", Subtitle = "Choose which targets assistance follows",
-	Toggle = true, Default = true, Flag = "targetSelection", Column = "Left",
+local saPage = combat:AddPage("Silent Aim", "aimbot")
+
+------------------------------------------------------------------
+-- TAB 1: MAIN
+------------------------------------------------------------------
+local saMain = saPage:AddTab("Main", "targets")
+
+local saCard = saMain:AddCard({
+	Title = "Silent Aim", Subtitle = "Redirect shots to the picked target",
+	Toggle = true, Default = true, Flag = "saOn", Column = "Left",
 })
-sel:AddToggle({ Name = "Visible Targets", Default = true, Gear = function() end, Flag = "visibleTargets" })
-sel:AddToggle({ Name = "Skip Teammates", Default = true, Flag = "skipTeammates" })
-sel:AddToggle({ Name = "Prefer Nearest", Default = true, Flag = "preferNearest" })
-sel:AddSlider({ Name = "Detection Radius", Min = 0, Max = 100, Default = 13, Flag = "detectionRadius" })
-sel:AddDropdown({ Name = "Target Priority", Options = { "Automatic", "Nearest", "Center", "Custom" }, Default = "Automatic", Flag = "targetPriority" })
+-- Attack Anti Lock: ปิด = ยิงแบบคาดเดาทิศทาง (lead) | เปิด = ยิงตรงเป๊ะ ไม่คาดเดา
+saCard:AddToggle({ Name = "Attack Anti Lock (exact, no prediction)", Default = false, Flag = "saAntiLock" })
+saCard:AddToggle({ Name = "Skip Teammates", Default = true, Flag = "saTeam" })
+saCard:AddToggle({ Name = "Lock Through Walls", Default = false, Flag = "saWalls" })
+saCard:AddToggle({ Name = "Skip Downed Players", Default = false, Flag = "saSkipDowned" })
+saCard:AddSlider({ Name = "Lock Range", Min = 100, Max = 1500, Step = 10, Default = 1500, Suffix = " st", Flag = "saRange" })
+saCard:AddSlider({ Name = "Hit Position (75+ = Head)", Min = 50, Max = 100, Step = 1, Default = 100, Suffix = "%", Flag = "saHitPos" })
+saCard:AddSlider({ Name = "Skip Low Health", Min = 0, Max = 30, Step = 1, Default = 0, Suffix = " HP", Flag = "saMinHp" })
 
-local beh = targets:AddCard({
-	Title = "Aimbot Behavior", Subtitle = "Balance responsiveness and control",
-	Toggle = true, Default = true, Flag = "behavior", Column = "Left",
+-- Exclude players (เหมือนเดิม: คนที่เลือกจะไม่ถูกยิง/ไม่ถูกล็อก)
+local exCard = saMain:AddCard({
+	Title = "Exclude Players", Subtitle = "Silent Aim never targets these players", Column = "Right",
 })
-beh:AddToggle({ Name = "Adaptive Guidance", Default = false, Gear = function() end, Flag = "adaptiveGuidance" })
-beh:AddToggle({ Name = "Pause On Manual Input", Default = false, Flag = "pauseManual" })
-beh:AddToggle({ Name = "Keep Current Target", Default = false, Flag = "keepTarget" })
-beh:AddDropdown({ Name = "Response Policy", Options = { "Balanced", "Fast", "Smooth", "Custom" }, Default = "Balanced", Flag = "responsePolicy" })
-beh:AddSlider({ Name = "Transition Delay", Min = 0, Max = 750, Default = 100, Flag = "transitionDelay" })
+local function playerNames()
+	local n = {}
+	for _, p in ipairs(Players:GetPlayers()) do
+		if p ~= LocalPlayer then n[#n + 1] = p.Name end
+	end
+	if #n == 0 then n[1] = "-" end
+	return n
+end
+local exNames = playerNames()
+local exDrop = exCard:AddDropdown({ Name = "Player", Options = exNames, Default = exNames[1], Flag = "saPick" })
+local exLabel = exCard:AddLabel({ Text = "Excluded: none" })
 
-local prof = targets:AddCard({
-	Title = "Aimbot Profile", Subtitle = "Activation and target preferences",
-	Toggle = true, Default = true, Flag = "profile", Column = "Right",
-})
-prof:AddDropdown({ Name = "Profile Mode", Options = { "Default", "Soft", "Hard" }, Default = "Default", Flag = "profileMode" })
-prof:AddKeybind({ Name = "Activation Key", Flag = "activationKey" })
-prof:AddToggle({ Name = "Target Highlight", Default = false, Gear = function() end, Flag = "targetHighlight" })
-prof:AddToggle({ Name = "Show Guidance Radius", Default = false, Flag = "showRadius" })
-prof:AddToggle({ Name = "Keep Target History", Default = false, Flag = "keepHistory" })
-prof:AddToggle({ Name = "Show Response Hint", Default = false, Flag = "showHint" })
-prof:AddToggle({ Name = "Remember Guidance Mode", Default = false, Flag = "rememberMode" })
-prof:AddSlider({ Name = "Profile Strength", Min = 0, Max = 100, Default = 50, Suffix = "%", Flag = "profileStrength" })
-prof:AddDropdown({ Name = "Indicator Detail", Options = { "Minimal", "Normal", "Detailed" }, Default = "Minimal", Flag = "indicatorDetail" })
-prof:AddToggle({ Name = "Use Secondary Profile", Default = false, Flag = "secondaryProfile" })
-prof:AddKeybind({ Name = "Override Key", Flag = "overrideKey" })
-prof:AddSlider({ Name = "Indicator Fade", Min = 0, Max = 1000, Default = 250, Suffix = " ms", Flag = "indicatorFade" })
+local function exRefreshLabel()
+	local t = {}
+	for name in pairs(SAenv.SA.excluded) do t[#t + 1] = name end
+	table.sort(t)
+	pcall(function() exLabel:Set("Excluded: " .. (#t > 0 and table.concat(t, ", ") or "none")) end)
+end
+local function exRefreshList() -- ไลบรารีบางเวอร์ชันไม่มีเมธอดรีเฟรช เลยลองหลายชื่อ
+	local names = playerNames()
+	for _, m in ipairs({ "Refresh", "SetOptions", "SetValues", "UpdateOptions" }) do
+		local ok = pcall(function() exDrop[m](exDrop, names) end)
+		if ok then return end
+	end
+end
+exCard:AddButton({ Name = "Exclude Selected", Callback = function()
+	local n = Window.Flags.saPick
+	if type(n) == "table" then n = n[1] or n.Value end
+	if type(n) == "string" and n ~= "-" then SAenv.SA.excluded[n] = true end
+	exRefreshLabel()
+end })
+exCard:AddButton({ Name = "Remove Selected", Callback = function()
+	local n = Window.Flags.saPick
+	if type(n) == "table" then n = n[1] or n.Value end
+	if type(n) == "string" then SAenv.SA.excluded[n] = nil end
+	exRefreshLabel()
+end })
+exCard:AddButton({ Name = "Exclude Current Target", Callback = function()
+	local p = SAenv.SA.plr
+	if p then SAenv.SA.excluded[p.Name] = true end
+	exRefreshLabel()
+end })
+exCard:AddButton({ Name = "Clear All", Callback = function()
+	table.clear(SAenv.SA.excluded)
+	exRefreshLabel()
+end })
+exCard:AddButton({ Name = "Refresh Player List", Callback = exRefreshList })
+Players.PlayerAdded:Connect(function() task.wait(0.5) exRefreshList() end)
+Players.PlayerRemoving:Connect(function(p)
+	SAenv.SA.excluded[p.Name] = nil
+	task.wait(0.5)
+	exRefreshList()
+	exRefreshLabel()
+end)
 
--- Aimbot / Response
-local response = aimbot:AddTab("Response", "response")
-local curve = response:AddCard({
-	Title = "Response Curve", Subtitle = "How movement eases toward a target",
-	Toggle = true, Default = true, Flag = "curve", Column = "Left",
-})
-curve:AddDropdown({ Name = "Curve Type", Options = { "Linear", "Ease Out", "Ease In Out" }, Default = "Ease Out", Flag = "curveType" })
-curve:AddSlider({ Name = "Smoothness", Min = 1, Max = 100, Default = 35, Flag = "smoothness" })
-curve:AddSlider({ Name = "Response Time", Min = 0, Max = 500, Default = 120, Suffix = " ms", Flag = "responseTime" })
+------------------------------------------------------------------
+-- TAB 2: FOV & LINES
+------------------------------------------------------------------
+local saVis = saPage:AddTab("FOV & Lines", "visuals")
 
--- Aimbot / Limits
-local limits = aimbot:AddTab("Limits", "limits")
-local range = limits:AddCard({
-	Title = "Range Limits", Subtitle = "Keep assistance inside these bounds",
-	Toggle = true, Default = true, Flag = "limits", Column = "Left",
+local fovCard = saVis:AddCard({
+	Title = "FOV", Subtitle = "Targeting field and its shape", Column = "Left",
 })
-range:AddSlider({ Name = "Max Distance", Min = 10, Max = 1000, Default = 300, Suffix = " st", Flag = "maxDistance" })
-range:AddSlider({ Name = "Field Of View", Min = 1, Max = 180, Default = 60, Suffix = "°", Flag = "fov" })
+fovCard:AddToggle({ Name = "Show FOV", Default = true, Flag = "saShowFov" })
+-- Circle = วงกลมเดิม | Nonagon (9) = 9 เหลี่ยม (ใช้พื้นที่ 9 เหลี่ยมจริงในการเลือกเป้า)
+fovCard:AddDropdown({ Name = "FOV Shape", Options = { "Circle", "Nonagon (9)" }, Default = "Circle", Flag = "saShape" })
+-- Rainbow: วงกลม = ไล่สีวิ่งวนเหมือนเดิม | 9 เหลี่ยม = แต่ละเหลี่ยมเปลี่ยนสีไปเรื่อยๆ
+fovCard:AddToggle({ Name = "FOV Rainbow", Default = false, Flag = "saRainbow" })
+fovCard:AddSlider({ Name = "Rainbow Speed", Min = 5, Max = 100, Step = 5, Default = 30, Suffix = "%", Flag = "saRainbowSpd" })
+fovCard:AddSlider({ Name = "FOV Size", Min = 100, Max = 2000, Step = 10, Default = 250, Flag = "saFov" })
+fovCard:AddDropdown({ Name = "FOV Mode", Options = { "Center", "Mouse" }, Default = "Center", Flag = "saFovMode" })
 
--- Triggerbot
-local trigTab = trigger:AddTab("General", "triggerbot")
-local trigCard = trigTab:AddCard({
-	Title = "Trigger Settings", Subtitle = "Timing and activation",
-	Toggle = true, Default = false, Flag = "trigger", Column = "Left",
+local lineCard = saVis:AddCard({
+	Title = "Line & Hit UI", Subtitle = "Target line, marker, tracer, damage numbers", Column = "Right",
 })
-trigCard:AddKeybind({ Name = "Activation Key", Flag = "triggerKey" })
-trigCard:AddSlider({ Name = "Delay", Min = 0, Max = 500, Default = 60, Suffix = " ms", Flag = "triggerDelay" })
-trigCard:AddToggle({ Name = "Skip Teammates", Default = true, Flag = "triggerTeam" })
+lineCard:AddToggle({ Name = "Hide Lines", Default = false, Flag = "saHideLines" })
+-- Marker ที่ปลายเส้นแดง: Square (เดิม) หรือ Circle
+lineCard:AddDropdown({ Name = "Line Marker", Options = { "Square", "Circle" }, Default = "Square", Flag = "saMarker" })
+lineCard:AddToggle({ Name = "Bullet Tracer", Default = true, Flag = "saTracer" })
+lineCard:AddToggle({ Name = "Ui Hit Damage", Default = true, Flag = "saHitGui" })
+-- SA_Part2_Core.lua  (~350 บรรทัด)
+-- วางต่อท้ายไฟล์ UI (ท้ายสุดของสคริปต์ หลังบล็อก ESP)
+-- ต้องวาง Part 1 ก่อน | ส่วนนี้: sync flag -> CFG, เลือกเป้า, hook FireServer (ส่วนแก้ภาพกระสุนอยู่ท้าย Part 4)
 
--- Targeting
-local tgTab = targeting:AddTab("General", "targeting")
-local tgCard = tgTab:AddCard({
-	Title = "Targeting Rules", Subtitle = "Filters applied to every module",
-	Toggle = true, Default = true, Flag = "targeting", Column = "Left",
+;(function()
+	local Players = game:GetService("Players")
+	local RS = game:GetService("ReplicatedStorage")
+	local UIS = game:GetService("UserInputService")
+	local env = (typeof(getgenv) == "function" and getgenv()) or _G
+	local SA = env.SA
+	if not SA then return warn("[SilentAim] วาง Part 1 ก่อน") end
+	local LP = Players.LocalPlayer
+
+	SA.alive = true
+	SA.conns, SA.restores = {}, {}
+	SA.POLY0 = -math.pi / 2 -- มุมจุดยอดแรกของ 9 เหลี่ยม (ชี้ขึ้นบน) ใช้ร่วมกับตอนวาด
+	SA.lockWant, SA.lockActive = false, false
+	env.AimExcluded = SA.excluded -- ESP ในไฟล์ UI อ่านค่านี้
+	local Excluded = SA.excluded
+
+	local caps = {
+		hookmetamethod = typeof(hookmetamethod) == "function",
+		newcclosure = typeof(newcclosure) == "function",
+		checkcaller = typeof(checkcaller) == "function",
+		getnamecallmethod = typeof(getnamecallmethod) == "function",
+	}
+	local capsOk = true
+	for name, present in pairs(caps) do
+		if not present then
+			capsOk = false
+			warn("[SilentAim] executor ไม่รองรับ " .. name)
+		end
+	end
+
+	local C = {
+		Enabled = true, MaxDistance = 1500, WallCheck = true, SeeThrough = 0.9, EdgeTolerance = 0.5,
+		TeamCheck = true, SkipCrew = true, SkipDowned = false, SkipSafeZone = true,
+		MinHealthSkip = 0, Lead = 0, LeadTime = 0.12, HitPercent = 100, AimPart = "Head", HitChance = 100,
+		FOV = 250, Shape = "Circle", FOVMode = "Center", ShowFOV = true, Rainbow = false, RainbowSpeed = 0.3,
+		HideLines = false, MarkerCircle = false, TracerEnabled = true, HitGui = true,
+		LockOn = false, LockMode = "Camera", Pull = 0.4, LeftClick = true,
+		FixVisual = true, RewriteHits = true, HitNames = { "hit", "damage" }, FirePattern = "Fire$", ExtraRemotes = {},
+	}
+	SA.cfg = C
+
+	local function opt(v, d)
+		if type(v) == "table" then v = v[1] or v.Value or v.Name end
+		return v or d
+	end
+
+	-- อ่านค่าจากปุ่มใน UI (Window.Flags) มาใส่ CFG ทุกเฟรม
+	function SA.sync()
+		local f = Window.Flags
+		C.Enabled = f.saOn ~= false
+		C.Lead = (f.saAntiLock == true) and 0 or C.LeadTime -- เปิด Anti Lock = ตรงเป๊ะ / ปิด = คาดเดา
+		C.TeamCheck = f.saTeam ~= false
+		C.WallCheck = f.saWalls ~= true
+		C.SkipDowned = f.saSkipDowned == true
+		C.MaxDistance = f.saRange or 1500
+		C.HitPercent = f.saHitPos or 100
+		C.AimPart = (C.HitPercent >= 75) and "Head" or "UpperTorso"
+		C.MinHealthSkip = f.saMinHp or 0
+		C.ShowFOV = f.saShowFov ~= false
+		C.Shape = tostring(opt(f.saShape, "Circle")):find("Nonagon") and "Nonagon" or "Circle"
+		C.Rainbow = f.saRainbow == true
+		C.RainbowSpeed = (f.saRainbowSpd or 30) / 100
+		C.FOV = f.saFov or 250
+		C.FOVMode = (opt(f.saFovMode, "Center") == "Mouse") and "Mouse" or "Center"
+		C.HideLines = f.saHideLines == true
+		C.MarkerCircle = opt(f.saMarker, "Square") == "Circle"
+		C.TracerEnabled = f.saTracer ~= false
+		C.HitGui = f.saHitGui ~= false
+		C.LockOn = f.saLock == true
+		C.LockMode = (opt(f.saLockMode, "Camera") == "Bullet") and "Bullet" or "Camera"
+		C.Pull = math.clamp((f.saPull or 40) / 100, 0.01, 1)
+		C.LeftClick = f.saLeftClick ~= false
+	end
+
+	-- hook ทำงานเมื่อ: เปิด Silent Aim หรือ (Aim Lock โหมด Bullet กำลังล็อก)
+	local function active()
+		return C.Enabled or (SA.lockActive and C.LockMode == "Bullet")
+	end
+	SA.active = active
+
+	local Crew
+	task.spawn(function()
+		local m = RS:WaitForChild("CrewUtil", 5)
+		if m then
+			local ok, r = pcall(require, m)
+			if ok then Crew = r end
+		end
+	end)
+
+	local rayParams = RaycastParams.new()
+	rayParams.FilterType = Enum.RaycastFilterType.Exclude
+	rayParams.IgnoreWater = true
+	pcall(function() rayParams.RespectCanCollide = true end)
+
+	------------------------------------------------------------------
+	-- จุดยิง / origin
+	------------------------------------------------------------------
+	function SA.muzzlePos()
+		local char = LP.Character
+		local tool = char and char:FindFirstChildOfClass("Tool")
+		local handle = tool and tool:FindFirstChild("Handle")
+		local att = handle and (handle:FindFirstChild("MuzzleTip") or handle:FindFirstChild("BarrelAttachment"))
+		if att and att:IsA("Attachment") then return att.WorldPosition end
+		return nil
+	end
+
+	function SA.computeOrigin(muzzle)
+		local cf = workspace.CurrentCamera.CFrame
+		if muzzle then
+			local look = cf.LookVector
+			return cf.Position + look * math.max((muzzle - cf.Position):Dot(look), 0)
+		end
+		return cf.Position
+	end
+
+	-- จุดเล็ง: ถ้า Lead > 0 จะคาดเดาตำแหน่งล่วงหน้าตามความเร็วเป้า
+	function SA.aimPoint(part)
+		local pos = part.Position
+		if C.Lead > 0 then
+			local root = part.Parent and part.Parent:FindFirstChild("HumanoidRootPart")
+			local v = (root and root.AssemblyLinearVelocity) or part.AssemblyLinearVelocity
+			if v.Magnitude > 80 then v = v.Unit * 80 end
+			pos = pos + v * C.Lead
+		end
+		return pos
+	end
+
+	------------------------------------------------------------------
+	-- เลือกเป้า
+	------------------------------------------------------------------
+	local function blockedFrom(origin, aim, char)
+		local filter = { workspace.CurrentCamera }
+		if LP.Character then filter[#filter + 1] = LP.Character end
+		for _ = 1, 10 do
+			rayParams.FilterDescendantsInstances = filter
+			local hit = workspace:Raycast(origin, aim - origin, rayParams)
+			if not hit then return false end
+			local inst = hit.Instance
+			if inst:IsDescendantOf(char) then return false end
+			if (hit.Position - aim).Magnitude <= C.EdgeTolerance then return false end
+			local model = inst:FindFirstAncestorOfClass("Model")
+			if model and model:FindFirstChildOfClass("Humanoid") then
+				filter[#filter + 1] = model
+			elseif inst.Transparency >= C.SeeThrough then
+				filter[#filter + 1] = inst
+			else
+				return true
+			end
+		end
+		return true
+	end
+
+	local function candidates(char)
+		local list = {}
+		local first = char:FindFirstChild(C.AimPart)
+		if first then list[#list + 1] = first end
+		for _, n in ipairs({ "UpperTorso", "Torso", "HumanoidRootPart" }) do
+			local p = char:FindFirstChild(n)
+			if p and p ~= first then list[#list + 1] = p end
+		end
+		return list
+	end
+
+	local function usable(plr)
+		if plr == LP or Excluded[plr.Name] then return nil end
+		local char = plr.Character
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		if not hum or hum.Health <= 0 or hum.Health <= C.MinHealthSkip then return nil end
+		if char:GetAttribute("FullyDead") == true then return nil end
+		if C.TeamCheck and plr.Team ~= nil and plr.Team == LP.Team then return nil end
+		if C.SkipDowned and char:GetAttribute("Downed") then return nil end
+		if C.SkipSafeZone and (plr:GetAttribute("IsSafeZoneProtected") or LP:GetAttribute("IsSafeZoneProtected")
+			or char:FindFirstChildOfClass("ForceField")) then return nil end
+		if Crew and Crew.sameCrew then
+			local ok, same = pcall(Crew.sameCrew, LP, plr)
+			if ok and same == true then return nil end
+		end
+		local camPos = workspace.CurrentCamera.CFrame.Position
+		for _, part in ipairs(candidates(char)) do
+			if (part.Position - camPos).Magnitude <= C.MaxDistance then
+				if not C.WallCheck or not blockedFrom(camPos, part.Position, char) then
+					return part
+				end
+			end
+		end
+		return nil
+	end
+
+	function SA.center(cam)
+		if C.FOVMode == "Mouse" then
+			local ok, m = pcall(function() return UIS:GetMouseLocation() end)
+			if ok and m then return m end
+		end
+		local vp = cam.ViewportSize
+		return Vector2.new(vp.X / 2, vp.Y / 2)
+	end
+
+	-- คืนระยะ (ปรับสเกลเทียบ FOV) ถ้าจุดนั้นอยู่ในพื้นที่ FOV ตามรูปทรงที่เลือก, ไม่งั้น nil
+	local function fovTest(part)
+		local cam = workspace.CurrentCamera
+		local v, onScreen = cam:WorldToViewportPoint(part.Position)
+		if not onScreen or v.Z <= 0 then return nil end
+		local c = SA.center(cam)
+		local dx, dy = v.X - c.X, v.Y - c.Y
+		local d = math.sqrt(dx * dx + dy * dy)
+		if C.Shape == "Nonagon" then
+			local n = 9
+			local seg = 2 * math.pi / n
+			local a = (math.atan2(dy, dx) - SA.POLY0) % seg
+			local r = C.FOV * math.cos(math.pi / n) / math.cos(a - math.pi / n) -- รัศมีขอบ 9 เหลี่ยมที่มุมนั้น
+			if d > r then return nil end
+			return d / r * C.FOV
+		end
+		if d > C.FOV then return nil end
+		return d
+	end
+
+	function SA.pick()
+		if SA.lockWant and SA.lockPlr then -- ล็อกอยู่: ถือเป้าเดิมไว้ ไม่ต้องอยู่ใน FOV
+			local part = usable(SA.lockPlr)
+			if part then return SA.lockPlr, part end
+			SA.lockPlr = nil
+		end
+		local bp, bpart, bd = nil, nil, math.huge
+		for _, plr in ipairs(Players:GetPlayers()) do
+			local part = usable(plr)
+			if part then
+				local d = fovTest(part)
+				if d and d < bd then bp, bpart, bd = plr, part, d end
+			end
+		end
+		if SA.lockWant and bp then SA.lockPlr = bp end
+		return bp, bpart
+	end
+
+	------------------------------------------------------------------
+	-- Hook FireServer
+	------------------------------------------------------------------
+	local kinds = setmetatable({}, { __mode = "k" })
+	local extra = {}
+	for _, n in ipairs(C.ExtraRemotes) do extra[n] = true end
+
+	local function isHitName(name)
+		local l = name:lower()
+		for _, n in ipairs(C.HitNames) do
+			if l:find(n:lower(), 1, true) then return true end
+		end
+		return false
+	end
+
+	local function classify(remote)
+		local kind = kinds[remote]
+		if kind then return kind end
+		local n = remote.Name
+		if extra[n] or n:find(C.FirePattern) then
+			kind = "fire"
+		elseif isHitName(n) then
+			kind = "hit"
+		else
+			local ge = RS:FindFirstChild("GunEvents")
+			if (ge and remote:IsDescendantOf(ge)) or remote:FindFirstAncestorOfClass("Tool") then
+				kind = "maybe"
+			else
+				kind = "other"
+			end
+		end
+		kinds[remote] = kind
+		return kind
+	end
+
+	local function rewriteHit(args, part)
+		local changed = false
+		local i = 1
+		while i <= args.n do
+			local v = args[i]
+			if typeof(v) == "Instance" and v:IsA("BasePart") and not (LP.Character and v:IsDescendantOf(LP.Character)) then
+				args[i] = part
+				changed = true
+				local nxt = args[i + 1]
+				if typeof(nxt) == "Vector3" and math.abs(nxt.Magnitude - 1) > 0.01 then
+					args[i + 1] = part.Position
+					i = i + 1
+				end
+			end
+			i = i + 1
+		end
+		return changed
+	end
+
+	-- คืน table อาร์กิวเมนต์ใหม่ถ้าแก้ค่า ไม่งั้นคืน nil (ปล่อยผ่าน)
+	local function process(self, ...)
+		if not self:IsA("BaseRemoteEvent") then return nil end
+		local kind = classify(self)
+		if kind == "other" then return nil end
+		local args = table.pack(...)
+		local part = SA.part
+
+		if kind == "hit" then
+			if C.RewriteHits and part and part.Parent and rewriteHit(args, part) then return args end
+			return nil
+		end
+
+		local a1 = args[1]
+		local isVec = typeof(a1) == "Vector3"
+		local looksFire = isVec and math.abs(a1.Magnitude - 1) < 0.01
+		if not (kind == "fire" or looksFire) then return nil end
+		if not (isVec and (args[2] == nil or typeof(args[2]) == "Instance")) then return nil end
+		if not (part and part.Parent) then return nil end
+		if math.random(1, 100) > C.HitChance then return nil end
+
+		-- arg3 ใกล้กล้อง (<50 studs) = จุดเริ่มยิงจริง | ไกล = ปลายทาง -> คำนวณ origin เอง แล้วให้ arg3 ชี้ที่เป้า
+		local camPos = workspace.CurrentCamera.CFrame.Position
+		local a3 = args[3]
+		local origin = SA.origin or camPos
+		if typeof(a3) == "Vector3" and (a3 - camPos).Magnitude < 50 then origin = a3 end
+		local aim = SA.aimPoint(part)
+		local delta = aim - origin
+		if delta.Magnitude <= 0.1 then return nil end
+
+		args[1] = delta.Unit
+		args[2] = part
+		if typeof(a3) == "Vector3" and (a3 - camPos).Magnitude >= 50 then args[3] = aim end
+		if args.n < 3 then args.n = 3 end
+		if SA.onShot then task.defer(SA.onShot, part, SA.muzzle or origin, aim) end
+		return args
+	end
+
+	local old
+	if capsOk then
+		local okHook, errHook = pcall(function()
+			old = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
+				local method = getnamecallmethod()
+				if method == "FireServer" and SA.alive and active() and typeof(self) == "Instance" and not checkcaller() then
+					local ok, res = pcall(process, self, ...)
+					if typeof(setnamecallmethod) == "function" then setnamecallmethod("FireServer") end
+					if ok and res then return old(self, table.unpack(res, 1, res.n)) end
+					return old(self, ...)
+				end
+				return old(self, ...)
+			end))
+		end)
+		if not okHook then warn("[SilentAim] ติดตั้ง hook ไม่ได้: " .. tostring(errHook)) end
+	end
+end)()
+-- SA_Part3_Visuals.lua  (~300 บรรทัด)
+-- วางต่อจาก Part 2 | ส่วนนี้: วง FOV (วงกลม/9 เหลี่ยม + รุ้ง), เส้นแดง + marker (สี่เหลี่ยม/วงกลม),
+-- เส้นกระสุน, Hit Damage + คอมโบ (ขาว-ดำ ไล่เป็นแดงอ่อนทุกครั้งที่ 6)
+
+;(function()
+	local Players = game:GetService("Players")
+	local CoreGui = game:GetService("CoreGui")
+	local Debris = game:GetService("Debris")
+	local TweenService = game:GetService("TweenService")
+	local env = (typeof(getgenv) == "function" and getgenv()) or _G
+	local SA = env.SA
+	if not SA or not SA.cfg then return warn("[SilentAim] วาง Part 2 ก่อน") end
+	local C = SA.cfg
+	local LP = Players.LocalPlayer
+
+	-- ค่าหน้าตา (แก้ตรงนี้ได้)
+	C.TracerLife, C.TracerWidth = 1, 0.12
+	C.TracerStartColor, C.TracerEndColor = Color3.fromRGB(255, 255, 255), Color3.fromRGB(170, 0, 255)
+	C.LineColor, C.LineThick, C.LineTransparency = Color3.fromRGB(255, 40, 40), 1, 0.35
+	C.DotSize = 8
+	C.PelletSpreadScale = 0.02
+	C.Shotguns = { Remington = 9, DoubleBarrel = 12, Sawnoff = 8 }
+	C.EdgeThick = 2 -- ความหนาขอบ 9 เหลี่ยม
+	C.HitWindow, C.ComboWindow, C.HitShowTime = 1, 1.5, 1.5
+	C.HitRandX, C.HitRandY = { 0.25, 0.75 }, { 0.16, 0.30 }
+	C.DmgRedFrom = 75
+	C.DmgOrangeColor, C.DmgRedColor = Color3.fromRGB(255, 140, 30), Color3.fromRGB(255, 50, 50)
+	C.ComboLightRed = Color3.fromRGB(255, 120, 120) -- สีแดงโทนอ่อนของคอมโบที่ 6
+
+	local okU, ui = pcall(function() return gethui and gethui() end)
+	local gui = Instance.new("ScreenGui")
+	gui.Name = "SAGui"
+	gui.ResetOnSpawn = false
+	gui.IgnoreGuiInset = true
+	gui.DisplayOrder = 999
+	gui.Parent = (okU and ui) or CoreGui
+	SA.gui = gui
+
+	------------------------------------------------------------------
+	-- วง FOV
+	------------------------------------------------------------------
+	-- แบบวงกลม: Frame + UICorner + UIStroke, รุ้ง = UIGradient หมุนวน (เหมือนเดิม)
+	local ring = Instance.new("Frame")
+	ring.AnchorPoint = Vector2.new(0.5, 0.5)
+	ring.BackgroundTransparency = 1
+	ring.Active = false
+	ring.Visible = false
+	ring.Parent = gui
+	Instance.new("UICorner", ring).CornerRadius = UDim.new(1, 0)
+	local rs = Instance.new("UIStroke", ring)
+	rs.Color = Color3.new(1, 1, 1)
+	rs.Thickness = 1
+	local rsGrad = Instance.new("UIGradient")
+	rsGrad.Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 0, 0)),
+		ColorSequenceKeypoint.new(1 / 6, Color3.fromRGB(255, 255, 0)),
+		ColorSequenceKeypoint.new(2 / 6, Color3.fromRGB(0, 255, 0)),
+		ColorSequenceKeypoint.new(3 / 6, Color3.fromRGB(0, 255, 255)),
+		ColorSequenceKeypoint.new(4 / 6, Color3.fromRGB(0, 0, 255)),
+		ColorSequenceKeypoint.new(5 / 6, Color3.fromRGB(255, 0, 255)),
+		ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 0, 0)),
+	})
+	rsGrad.Enabled = false
+	rsGrad.Parent = rs
+
+	-- แบบ 9 เหลี่ยม: เส้น 9 เส้น (Frame หมุน) แต่ละเส้นมีสีของตัวเอง
+	local NSIDES = 9
+	local edges = {}
+	for i = 1, NSIDES do
+		local e = Instance.new("Frame")
+		e.AnchorPoint = Vector2.new(0.5, 0.5)
+		e.BorderSizePixel = 0
+		e.Active = false
+		e.Visible = false
+		e.Parent = gui
+		edges[i] = e
+	end
+
+	function SA.drawFov(center)
+		local on = C.ShowFOV and (C.Enabled or C.LockOn)
+		local poly = C.Shape == "Nonagon"
+		ring.Visible = on and not poly
+		if not on then
+			for _, e in ipairs(edges) do e.Visible = false end
+			return
+		end
+		if not poly then
+			for _, e in ipairs(edges) do e.Visible = false end
+			ring.Size = UDim2.fromOffset(C.FOV * 2, C.FOV * 2)
+			ring.Position = UDim2.fromOffset(center.X, center.Y)
+			rsGrad.Enabled = C.Rainbow
+			if C.Rainbow then rsGrad.Rotation = (os.clock() * C.RainbowSpeed * 360) % 360 end
+			return
+		end
+		local R, t0 = C.FOV, os.clock() * C.RainbowSpeed
+		local pts = {}
+		for i = 0, NSIDES - 1 do
+			local a = SA.POLY0 + i * 2 * math.pi / NSIDES
+			pts[i + 1] = Vector2.new(center.X + R * math.cos(a), center.Y + R * math.sin(a))
+		end
+		for i = 1, NSIDES do
+			local a, b = pts[i], pts[i % NSIDES + 1]
+			local v = b - a
+			local e = edges[i]
+			e.Visible = true
+			e.Size = UDim2.fromOffset(v.Magnitude + C.EdgeThick, C.EdgeThick)
+			e.Position = UDim2.fromOffset((a.X + b.X) / 2, (a.Y + b.Y) / 2)
+			e.Rotation = math.deg(math.atan2(v.Y, v.X))
+			-- รุ้ง: แต่ละเหลี่ยมสีต่างกัน และเลื่อนสีไปเรื่อยๆ
+			e.BackgroundColor3 = C.Rainbow and Color3.fromHSV((t0 + (i - 1) / NSIDES) % 1, 1, 1) or Color3.new(1, 1, 1)
+		end
+	end
+
+	------------------------------------------------------------------
+	-- เส้นแดง + marker ที่ปลายเส้น (Square = สี่เหลี่ยมเดิม หมุน 45° | Circle = วงกลม)
+	------------------------------------------------------------------
+	local line = Instance.new("Frame")
+	line.AnchorPoint = Vector2.new(0.5, 0.5)
+	line.BorderSizePixel = 0
+	line.Visible = false
+	line.Active = false
+	line.Parent = gui
+	local dot = Instance.new("Frame")
+	dot.AnchorPoint = Vector2.new(0.5, 0.5)
+	dot.BackgroundTransparency = 1
+	dot.BorderSizePixel = 0
+	dot.Visible = false
+	dot.Active = false
+	dot.Parent = gui
+	local dotCorner = Instance.new("UICorner", dot)
+	local dotStroke = Instance.new("UIStroke", dot)
+	dotStroke.Color = Color3.new(1, 1, 1)
+	dotStroke.Thickness = 1
+
+	function SA.hideLine() line.Visible, dot.Visible = false, false end
+
+	function SA.setLine(a, b)
+		local v = b - a
+		local total = v.Magnitude
+		if total < 1 then SA.hideLine() return end
+		dot.Visible = true
+		dot.Position = UDim2.fromOffset(b.X, b.Y)
+		dot.Size = UDim2.fromOffset(C.DotSize, C.DotSize)
+		dotCorner.CornerRadius = UDim.new(C.MarkerCircle and 1 or 0, 0)
+		dot.Rotation = C.MarkerCircle and 0 or 45
+		local cut = C.MarkerCircle and (C.DotSize * 0.5) or (C.DotSize * 0.71)
+		local e = b - v.Unit * math.min(total, cut)
+		local w = e - a
+		local len = w.Magnitude
+		if len < 1 then line.Visible = false return end
+		line.Visible = true
+		line.Size = UDim2.fromOffset(math.ceil(len), C.LineThick)
+		line.Position = UDim2.fromOffset((a.X + e.X) / 2, (a.Y + e.Y) / 2)
+		line.Rotation = math.deg(math.atan2(w.Y, w.X))
+		line.BackgroundColor3 = C.LineColor
+		line.BackgroundTransparency = C.LineTransparency
+	end
+
+	------------------------------------------------------------------
+	-- เส้นกระสุน (ลูกซองวาดหลายเส้น)
+	------------------------------------------------------------------
+	local function anchorPart(pos)
+		local p = Instance.new("Part")
+		p.Anchored, p.CanCollide, p.CanQuery, p.CanTouch = true, false, false, false
+		p.Transparency = 1
+		p.Size = Vector3.new(0.05, 0.05, 0.05)
+		p.Position = pos
+		p.Parent = workspace
+		local a = Instance.new("Attachment")
+		a.Parent = p
+		return p, a
+	end
+
+	local function spawnTracer(from, aimPos)
+		pcall(function()
+			if (aimPos - from).Magnitude < 0.01 then return end
+			local p0, a0 = anchorPart(from)
+			local p1, a1 = anchorPart(aimPos)
+			local beam = Instance.new("Beam")
+			beam.Attachment0, beam.Attachment1 = a0, a1
+			beam.FaceCamera = true
+			beam.Segments = 1
+			beam.LightEmission = 1
+			beam.LightInfluence = 0
+			beam.Transparency = NumberSequence.new(0)
+			beam.Width0, beam.Width1 = C.TracerWidth, C.TracerWidth
+			beam.Color = ColorSequence.new(C.TracerStartColor, C.TracerEndColor)
+			beam.Parent = p0
+			Debris:AddItem(p0, C.TracerLife)
+			Debris:AddItem(p1, C.TracerLife)
+		end)
+	end
+
+	local function pelletCount(tool)
+		if not tool then return 1 end
+		local attr = tool:GetAttribute("Pellets") or tool:GetAttribute("PelletCount") or tool:GetAttribute("BulletsPerShot")
+		if type(attr) == "number" and attr > 1 then return math.floor(attr) end
+		local guess = C.Shotguns[tool.Name]
+		if type(guess) == "number" and guess > 1 then return guess end
+		return 1
+	end
+
+	local function spawnPellets(origin, aim, count)
+		local dist = (aim - origin).Magnitude
+		if dist < 0.5 then return end
+		local spread = math.clamp(dist * C.PelletSpreadScale, 0.5, 4)
+		local cf = CFrame.lookAt(origin, aim)
+		for _ = 1, count do
+			local ox, oy = (math.random() * 2 - 1) * spread, (math.random() * 2 - 1) * spread
+			spawnTracer(origin, (cf * CFrame.new(ox, oy, -dist)).Position)
+		end
+	end
+
+	------------------------------------------------------------------
+	-- Hit GUI: ดาเมจ + "N HITS COMBO"
+	------------------------------------------------------------------
+	local HIT_IN, HIT_OUT = 0.22, 0.35
+	local WHITE, BLACK = Color3.new(1, 1, 1), Color3.new(0, 0, 0)
+	local hitGui = Instance.new("Frame")
+	hitGui.AnchorPoint = Vector2.new(0.5, 0.5)
+	hitGui.BackgroundTransparency = 1
+	hitGui.Position = UDim2.fromScale(0.5, 0.22)
+	hitGui.Size = UDim2.fromOffset(260, 70)
+	hitGui.Visible = false
+	hitGui.Active = false
+	hitGui.Parent = gui
+	local hitScale = Instance.new("UIScale", hitGui)
+	local hitBox = Instance.new("Frame")
+	hitBox.BackgroundTransparency = 1
+	hitBox.Size = UDim2.fromScale(1, 1)
+	hitBox.Active = false
+	hitBox.Parent = hitGui
+
+	local function hitLabel(font, size, y, h, thick)
+		local t = Instance.new("TextLabel")
+		t.BackgroundTransparency = 1
+		t.Font = font
+		t.TextSize = size
+		t.TextColor3 = WHITE
+		t.AnchorPoint = Vector2.new(0.5, 0)
+		t.Position = UDim2.new(0.5, 0, 0, y)
+		t.Size = UDim2.new(1, 0, 0, h)
+		t.Active = false
+		t.Parent = hitBox
+		local grad = Instance.new("UIGradient")
+		grad.Rotation = 90
+		grad.Parent = t
+		local st = Instance.new("UIStroke")
+		st.ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual
+		st.LineJoinMode = Enum.LineJoinMode.Round
+		st.Thickness = thick
+		st.Parent = t
+		return t, grad, st
+	end
+	local dmgLabel, dmgGrad, dmgStroke = hitLabel(Enum.Font.FredokaOne, 40, 0, 44, 3)
+	local comboLabel, comboGrad, comboStroke = hitLabel(Enum.Font.GothamBlack, 17, 45, 22, 2.5)
+	comboGrad.Enabled = false -- คอมโบไม่ใช้ไล่สีแล้ว: ตัวขาว ขอบดำ
+
+	local combo = { n = 0, t = 0, total = 0 }
+	local hitToken, fades = 0, {}
+
+	-- คอมโบ: นัดที่ 1 ขาว -> 2..5 ค่อยๆ แดงขึ้น -> นัดที่ 6 (และทุกๆ 6) แดงโทนอ่อน
+	local function comboColor(n)
+		if n % 6 == 0 then return C.ComboLightRed end
+		return WHITE:Lerp(C.ComboLightRed, ((n - 1) % 6) / 5)
+	end
+
+	local function paintHit(d, n)
+		local t = math.clamp(d / math.max(C.DmgRedFrom, 1), 0, 1)
+		local bottom = C.DmgOrangeColor:Lerp(C.DmgRedColor, t)
+		local top = bottom:Lerp(Color3.fromRGB(255, 175, 45), 0.65)
+		dmgGrad.Color = ColorSequence.new(top, bottom)
+		dmgStroke.Color = bottom:Lerp(BLACK, 0.75)
+		comboLabel.TextColor3 = comboColor(n)
+		comboStroke.Color = BLACK
+	end
+
+	local function randPos()
+		local x = C.HitRandX[1] + math.random() * (C.HitRandX[2] - C.HitRandX[1])
+		local y = C.HitRandY[1] + math.random() * (C.HitRandY[2] - C.HitRandY[1])
+		return UDim2.fromScale(math.clamp(x, 0.1, 0.9), math.min(y, 0.35))
+	end
+
+	local function setAlpha(a)
+		dmgLabel.TextTransparency, comboLabel.TextTransparency = a, a
+		dmgStroke.Transparency, comboStroke.Transparency = a, a
+	end
+	local function playTween(inst, info, goal)
+		local tw = TweenService:Create(inst, info, goal)
+		fades[#fades + 1] = tw
+		tw:Play()
+		return tw
+	end
+	local function tweenAlpha(a, info)
+		playTween(dmgLabel, info, { TextTransparency = a })
+		playTween(comboLabel, info, { TextTransparency = a })
+		playTween(dmgStroke, info, { Transparency = a })
+		return playTween(comboStroke, info, { Transparency = a })
+	end
+
+	local function showHit(d)
+		if not C.HitGui then return end
+		local now = os.clock()
+		if now - combo.t > C.ComboWindow then combo.n, combo.total = 0, 0 end
+		combo.n, combo.total, combo.t = combo.n + 1, combo.total + d, now
+		hitToken += 1
+		local token = hitToken
+		for _, f in ipairs(fades) do pcall(function() f:Cancel() end) end
+		table.clear(fades)
+		dmgLabel.Text = tostring(math.floor(combo.total + 0.5))
+		comboLabel.Visible = true
+		comboLabel.Text = combo.n .. " HITS COMBO"
+		paintHit(combo.total, combo.n)
+		if combo.n == 1 then
+			hitGui.Position = randPos()
+			hitGui.Visible = true
+			setAlpha(1)
+			hitScale.Scale = 0.5
+			hitBox.Position = UDim2.fromOffset(0, -18)
+			playTween(hitScale, TweenInfo.new(HIT_IN, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 })
+			playTween(hitBox, TweenInfo.new(HIT_IN, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Position = UDim2.fromOffset(0, 0) })
+			tweenAlpha(0, TweenInfo.new(HIT_IN * 0.7, Enum.EasingStyle.Quad, Enum.EasingDirection.Out))
+		else
+			hitGui.Visible = true
+			setAlpha(0)
+			hitBox.Position = UDim2.fromOffset(0, 0)
+			hitScale.Scale = 1.25
+			playTween(hitScale, TweenInfo.new(0.14, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 })
+		end
+		task.delay(math.max(C.HitShowTime - HIT_OUT, HIT_IN), function()
+			if token ~= hitToken or not SA.alive then return end
+			combo.n, combo.total = 0, 0
+			local out = TweenInfo.new(HIT_OUT, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+			playTween(hitScale, out, { Scale = 0.85 })
+			playTween(hitBox, out, { Position = UDim2.fromOffset(0, -10) })
+			local last = tweenAlpha(1, out)
+			last.Completed:Connect(function(state)
+				if state == Enum.PlaybackState.Completed and token == hitToken then hitGui.Visible = false end
+			end)
+		end)
+	end
+
+	-- เฝ้าเลือดเป้าหลังยิงนัดที่ถูกแก้: เลือดลด = โชว์เลขดาเมจ
+	local watch
+	function SA.onShot(part, from, aim)
+		if C.TracerEnabled then
+			local char = LP.Character
+			local tool = char and char:FindFirstChildOfClass("Tool")
+			local n = pelletCount(tool)
+			local src = from or aim
+			if n > 1 then spawnPellets(src, aim, n) else spawnTracer(src, aim) end
+		end
+		local hum = part.Parent and part.Parent:FindFirstChildOfClass("Humanoid")
+		if not hum then return end
+		if watch and watch.hum == hum then
+			watch.t = os.clock()
+		else
+			watch = { hum = hum, hp = hum.Health, t = os.clock() }
+		end
+	end
+
+	function SA.tickHit()
+		local w = watch
+		if not w then return end
+		if os.clock() - w.t > C.HitWindow or not w.hum.Parent then
+			watch = nil
+			return
+		end
+		local hp = w.hum.Health
+		if hp < w.hp - 0.4 then showHit(w.hp - hp) end
+		w.hp = hp
+	end
+end)()
+-- SA_Part4_Lock.lua  (~215 บรรทัด)
+-- วางต่อจาก Part 3 (ท้ายสุดของสคริปต์) | ส่วนนี้: Aim Lock, ปุ่ม Lock มือถือ, ลูปหลัก, ฟังก์ชันหยุด
+
+;(function()
+	local Players = game:GetService("Players")
+	local RunService = game:GetService("RunService")
+	local UIS = game:GetService("UserInputService")
+	local env = (typeof(getgenv) == "function" and getgenv()) or _G
+	local SA = env.SA
+	if not SA or not SA.drawFov then return warn("[SilentAim] วาง Part 1-3 ก่อน") end
+	local C = SA.cfg
+	local conns = SA.conns
+	local BIND = "SilentAimStep"
+
+	------------------------------------------------------------------
+	-- ปุ่ม Lock สำหรับมือถือ (แตะ = ล็อก/ปลดล็อก)
+	------------------------------------------------------------------
+	local btn = Instance.new("TextButton")
+	btn.Name = "LockButton"
+	btn.AnchorPoint = Vector2.new(0.5, 0.5)
+	btn.Position = UDim2.fromScale(0.88, 0.5)
+	btn.Size = UDim2.fromOffset(72, 72)
+	btn.Text = "Lock"
+	btn.Font = Enum.Font.GothamBold
+	btn.TextSize = 18
+	btn.TextColor3 = Color3.new(1, 1, 1)
+	btn.BackgroundColor3 = Color3.fromRGB(25, 25, 30)
+	btn.BackgroundTransparency = 0.15
+	btn.AutoButtonColor = false
+	btn.Visible = false
+	btn.Parent = SA.gui
+	Instance.new("UICorner", btn).CornerRadius = UDim.new(1, 0)
+	local btnStroke = Instance.new("UIStroke", btn)
+	btnStroke.Color = Color3.new(1, 1, 1)
+	btnStroke.Thickness = 2
+
+	local function releaseLock()
+		SA.lockWant, SA.lockPlr, SA.lockActive, SA.clickHold = false, nil, false, false
+	end
+
+	conns[#conns + 1] = btn.Activated:Connect(function()
+		if not C.LockOn then return end
+		if SA.lockWant then releaseLock() else SA.lockWant = true end
+	end)
+
+	-- กดคลิกซ้ายค้าง = ล็อก, ปล่อย = ปลด (ไม่นับคลิกที่โดนปุ่ม UI)
+	conns[#conns + 1] = UIS.InputBegan:Connect(function(input, processed)
+		if processed or input.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
+		if C.LockOn and C.LeftClick and not SA.lockWant then
+			SA.lockWant, SA.clickHold = true, true
+		end
+	end)
+	conns[#conns + 1] = UIS.InputEnded:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 and SA.clickHold then
+			releaseLock()
+		end
+	end)
+
+	------------------------------------------------------------------
+	-- ลูปหลัก (ทุกเฟรม): sync -> วาด -> เลือกเป้า -> เส้นแดง
+	------------------------------------------------------------------
+	local warned = false
+	local function step()
+		SA.sync()
+		local cam = workspace.CurrentCamera
+		if not cam then return end
+		if not C.LockOn and (SA.lockWant or SA.lockPlr) then releaseLock() end
+
+		local center = SA.center(cam)
+		btn.Visible = C.LockOn and (Window.Flags.saLockBtn == true)
+		btn.BackgroundColor3 = SA.lockWant and Color3.fromRGB(0, 170, 90) or Color3.fromRGB(25, 25, 30)
+		SA.drawFov(center)
+		SA.tickHit()
+
+		if not (C.Enabled or SA.lockWant) then
+			SA.hideLine()
+			SA.plr, SA.part, SA.lockActive = nil, nil, false
+			env.AimLockedChar = nil
+			return
+		end
+
+		SA.muzzle = SA.muzzlePos()
+		SA.origin = SA.computeOrigin(SA.muzzle)
+		SA.plr, SA.part = SA.pick()
+		env.AimLockedChar = SA.plr and SA.plr.Character or nil
+		SA.lockActive = SA.lockWant and SA.part ~= nil
+
+		local part = SA.part
+		if part and part.Parent then
+			local sp, on = cam:WorldToViewportPoint(part.Position)
+			if on then
+				if C.HideLines then SA.hideLine() else SA.setLine(center, Vector2.new(sp.X, sp.Y)) end
+				return
+			end
+		end
+		SA.hideLine()
+	end
+
+	RunService:BindToRenderStep(BIND, Enum.RenderPriority.Camera.Value + 2, function()
+		if not SA.alive then return end
+		local ok, err = pcall(step)
+		if not ok then
+			SA.plr, SA.part = nil, nil
+			SA.hideLine()
+			if not warned then
+				warned = true
+				warn("[SilentAim] step error: " .. tostring(err))
+			end
+		end
+	end)
+
+	-- Aim Lock โหมด Camera: ดึงจอไปที่เป้า (ทำงานหลังสคริปต์กล้องของเกม)
+	RunService:BindToRenderStep(BIND .. "Cam", Enum.RenderPriority.Camera.Value + 3, function()
+		if not SA.alive or not SA.lockActive or C.LockMode ~= "Camera" then return end
+		local cam, part = workspace.CurrentCamera, SA.part
+		if not (cam and part and part.Parent) then return end
+		local goal = CFrame.lookAt(cam.CFrame.Position, SA.aimPoint(part))
+		cam.CFrame = cam.CFrame:Lerp(goal, C.Pull)
+	end)
+
+	------------------------------------------------------------------
+	-- หยุดระบบ (เรียก getgenv().SA.stop() หรือรันสคริปต์ซ้ำ)
+	------------------------------------------------------------------
+	SA.stop = function()
+		SA.alive = false -- hook เดิมจะปล่อยผ่านทุกอย่างทันที
+		releaseLock()
+		for _, r in ipairs(SA.restores) do pcall(r) end
+		pcall(function() RunService:UnbindFromRenderStep(BIND) end)
+		pcall(function() RunService:UnbindFromRenderStep(BIND .. "Cam") end)
+		for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
+		table.clear(conns)
+		pcall(function() SA.gui:Destroy() end)
+		env.AimLockedChar = nil
+	end
+end)()
+
+-- ===== ส่วนแก้ภาพกระทบฝั่ง client (ย้ายมาจาก Part 2 เพื่อให้แต่ละไฟล์ไม่เกิน 400 บรรทัด) =====
+-- วางต่อท้าย Part 4 ได้เลย (อยู่ในไฟล์นี้อยู่แล้ว)
+;(function()
+	local RS = game:GetService("ReplicatedStorage")
+	local Players = game:GetService("Players")
+	local LP = Players.LocalPlayer
+	local env = (typeof(getgenv) == "function" and getgenv()) or _G
+	local SA = env.SA
+	if not SA or not SA.active then return end
+	local C = SA.cfg
+
+	------------------------------------------------------------------
+	-- แก้ภาพกระทบฝั่ง client (AnacondaBallistics.castBullet)
+	------------------------------------------------------------------
+	local hookedFn = setmetatable({}, { __mode = "k" })
+
+	local function redirect(origin, vector)
+		if SA.alive and SA.active() and SA.part and SA.part.Parent
+			and typeof(origin) == "Vector3" and typeof(vector) == "Vector3"
+			and (origin - workspace.CurrentCamera.CFrame.Position).Magnitude < 20 then
+			local delta = SA.aimPoint(SA.part) - origin
+			if delta.Magnitude > 0.1 then
+				return delta.Unit * math.max(vector.Magnitude, delta.Magnitude + 1)
+			end
+		end
+		return vector
+	end
+
+	local function hookTable(tbl)
+		local cur = tbl.castBullet
+		if type(cur) ~= "function" or hookedFn[cur] then return end
+		hookedFn[cur] = true
+		local done = false
+		if hookfunction then
+			local prev
+			local ok = pcall(function()
+				prev = hookfunction(cur, newcclosure(function(origin, vector, ...)
+					return prev(origin, redirect(origin, vector), ...)
+				end))
+			end)
+			done = ok and prev ~= nil
+		end
+		if not done then
+			local mine
+			mine = function(origin, vector, ...) return cur(origin, redirect(origin, vector), ...) end
+			hookedFn[mine] = true
+			tbl.castBullet = mine
+			SA.restores[#SA.restores + 1] = function()
+				if tbl.castBullet == mine then tbl.castBullet = cur end
+			end
+		end
+	end
+
+	local function tryModule(m)
+		local ok, t = pcall(require, m)
+		if ok and type(t) == "table" then hookTable(t) end
+	end
+
+	local function scan()
+		local m = RS:FindFirstChild("AnacondaBallistics")
+		if m then tryModule(m) end
+		if getloadedmodules then
+			for _, mod in ipairs(getloadedmodules()) do
+				if mod.Name == "AnacondaBallistics" then tryModule(mod) end
+			end
+		end
+	end
+
+	if C.FixVisual then
+		task.spawn(function()
+			while SA.alive do
+				pcall(scan)
+				task.wait(1)
+			end
+		end)
+		SA.conns[#SA.conns + 1] = LP.CharacterAdded:Connect(function()
+			task.defer(function() pcall(scan) end)
+		end)
+	end
+end)()
+
+------------------------------------------------------------------
+-- TAB 3: AIM LOCK
+------------------------------------------------------------------
+local saLockTab = saPage:AddTab("Aim Lock", "aimbot")
+
+local lockCard = saLockTab:AddCard({
+	Title = "Aim Lock", Subtitle = "Hold left click (or tap Lock) to stick to a target",
+	Toggle = true, Default = false, Flag = "saLock", Column = "Left",
 })
-tgCard:AddToggle({ Name = "Ignore Dead Targets", Default = true, Flag = "ignoreDead" })
-tgCard:AddDropdown({ Name = "Sort By", Options = { "Distance", "Screen Center", "Health" }, Default = "Distance", Flag = "sortBy" })
+-- Camera = ดึงจอไปที่เป้า | Bullet = ให้กระสุนไปที่เป้า (ล็อกเป้าไว้ ไม่ต้องอยู่ใน FOV)
+lockCard:AddDropdown({ Name = "Lock Mode", Options = { "Camera", "Bullet" }, Default = "Camera", Flag = "saLockMode" })
+lockCard:AddSlider({ Name = "Camera Pull Strength", Min = 1, Max = 100, Step = 1, Default = 40, Suffix = "%", Flag = "saPull" })
+lockCard:AddToggle({ Name = "Left Click Lock", Default = true, Flag = "saLeftClick" })
+lockCard:AddToggle({ Name = "Show Lock Button (Mobile)", Default = UserInputService.TouchEnabled, Flag = "saLockBtn" })
 
 -- Gun Mods ---------------------------------------------------------
 local gunPage = combat:AddPage("Gun Mods", "gear")
