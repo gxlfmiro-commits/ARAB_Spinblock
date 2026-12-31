@@ -334,6 +334,8 @@ do
 	info:AddToggle({ Name = "Names", Default = false, Flag = "vName" })
 	info:AddDropdown({ Name = "Name Color", Options = COLORS, Default = "White", Flag = "vNameColor" })
 	info:AddToggle({ Name = "Health", Default = false, Flag = "vHealth" })
+	info:AddToggle({ Name = "Health Text", Default = true, Flag = "vHpText" })
+	info:AddToggle({ Name = "Health Segments (50 HP)", Default = false, Flag = "vHpSeg" })
 	info:AddToggle({ Name = "Distance", Default = false, Flag = "vDistance" })
 	info:AddDropdown({ Name = "Distance Color", Options = COLORS, Default = "White", Flag = "vDistColor" })
 	info:AddToggle({ Name = "Skeleton", Default = false, Flag = "vSkeleton" })
@@ -353,6 +355,7 @@ do
 	})
 	held:AddSlider({ Name = "Items Shown", Min = 1, Max = 6, Step = 1, Default = 3, Suffix = " items", Flag = "vItemCount" })
 	held:AddToggle({ Name = "Item Names", Default = true, Flag = "vItemNames" })
+	held:AddToggle({ Name = "Equipped Mark", Default = false, Flag = "vHeldMark" })
 	for _, lv in ipairs(LEVELS) do
 		held:AddToggle({ Name = lv, Default = true, Flag = "vHeldLv_" .. lv })
 	end
@@ -2121,7 +2124,7 @@ do
             if seen[dk] then return end
             seen[dk] = true
             n = n + 1
-            out[n] = { img = info.ImageId, name = tostring(info.Name), color = colorFor(tool.Name, info.Rarity, info.Name) }
+            out[n] = { img = info.ImageId, name = tostring(info.Name), color = colorFor(tool.Name, info.Rarity, info.Name), held = (tool.Parent == char) }
         end
         for _, c in ipairs(char:GetChildren()) do
             if n >= CFG.MaxItems then break end
@@ -2162,7 +2165,16 @@ do
             Size = UDim2.new(1, -4, 1, -4), ScaleType = Enum.ScaleType.Fit, Image = "",
         })
         new("UICorner", img, { CornerRadius = UDim.new(1, 0) })
-        return { card = card, img = img, stroke = stroke, label = lbl, lastImg = nil }
+        local badge = new("Frame", card, {
+            AnchorPoint = Vector2.new(0, 1), Position = UDim2.new(1, -10, 0, 6), Size = UDim2.fromOffset(28, 13),
+            BackgroundColor3 = Color3.fromRGB(30, 140, 255), BorderSizePixel = 0, ZIndex = 5, Visible = false,
+        })
+        new("UICorner", badge, { CornerRadius = UDim.new(0, 6) })
+        new("TextLabel", badge, {
+            BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), Text = "Held", TextColor3 = WHITE,
+            Font = Enum.Font.GothamBold, TextSize = 9, ZIndex = 6,
+        })
+        return { card = card, img = img, stroke = stroke, label = lbl, badge = badge, lastImg = nil }
     end
     local objs = {}
     local function newTag(text, color, textColor)
@@ -2196,7 +2208,7 @@ do
             hpText = newLabel(CFG.HpTextSize, 170, 14, 0),
             hpBack = new("Frame", gui, {
                 BorderSizePixel = 0, BackgroundColor3 = Color3.new(0, 0, 0),
-                BackgroundTransparency = 0.1, ZIndex = 2, Visible = false,
+                BackgroundTransparency = 1, ZIndex = 2, Visible = false,
             }),
             hpFill = new("Frame", gui, {
                 BorderSizePixel = 0, BackgroundColor3 = Color3.fromRGB(0, 220, 70), ZIndex = 3, Visible = false,
@@ -2208,6 +2220,7 @@ do
             jitter = math.random() * 0.1,
         }
         o.hpText.TextColor3 = Color3.fromRGB(225, 255, 230)
+        new("UIStroke", o.hpBack, { Color = Color3.new(0, 0, 0), Thickness = 1 })
         o.boxOut = new("Frame", gui, {
             AnchorPoint = Vector2.new(0.5, 0.5), BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 1, Visible = false,
         })
@@ -2216,6 +2229,17 @@ do
             AnchorPoint = Vector2.new(0.5, 0.5), BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 1, Visible = false,
         })
         new("UIStroke", o.boxIn, { Color = Color3.fromRGB(175, 85, 255), Thickness = 1 })
+        o.hpSegs, o.hpSegBack = {}, {}
+        for i = 1, 8 do
+            o.hpSegBack[i] = new("Frame", gui, {
+                BorderSizePixel = 0, BackgroundColor3 = Color3.new(0, 0, 0),
+                BackgroundTransparency = 1, ZIndex = 2, Visible = false,
+            })
+            new("UIStroke", o.hpSegBack[i], { Color = Color3.new(0, 0, 0), Thickness = 1 })
+            o.hpSegs[i] = new("Frame", gui, {
+                BorderSizePixel = 0, BackgroundColor3 = Color3.fromRGB(0, 220, 70), ZIndex = 3, Visible = false,
+            })
+        end
         for i = 1, 18 do
             local f = new("Frame", gui, {
                 AnchorPoint = Vector2.new(0.5, 0.5), BorderSizePixel = 0, BackgroundColor3 = WHITE,
@@ -2242,6 +2266,10 @@ do
             pcall(function() o[k]:Destroy() end)
         end
         for _, f in ipairs(o.bones) do pcall(function() f:Destroy() end) end
+        for i = 1, 8 do
+            pcall(function() o.hpSegs[i]:Destroy() end)
+            pcall(function() o.hpSegBack[i]:Destroy() end)
+        end
         for _, it in ipairs(o.items) do pcall(function() it.card:Destroy() end) pcall(function() it.label:Destroy() end) end
     end
     local function partOf(char, n)
@@ -2401,9 +2429,10 @@ do
     local function fillVehIcon(icon, model, name, color)
         local imgId = vehAttr(VEH_IMAGE_ATTR, { model })
         if imgId then
-            new("ImageLabel", icon, {
+            local il = new("ImageLabel", icon, {
                 BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), Image = imgId, ScaleType = Enum.ScaleType.Fit,
             })
+            new("UICorner", il, { CornerRadius = UDim.new(1, 0) })
             return
         end
         local tpl = vehTemplate(name, model)
@@ -2412,6 +2441,7 @@ do
                 Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, BorderSizePixel = 0,
                 Ambient = Color3.fromRGB(200, 200, 200), LightColor = Color3.new(1, 1, 1),
             })
+            new("UICorner", vp, { CornerRadius = UDim.new(1, 0) })
             local m = tpl:Clone()
             m.Parent = vp
             local cam = new("Camera", vp, {})
@@ -2427,36 +2457,44 @@ do
         })
     end
     local function buildVehPill(model, name, color)
+        local TS = 10
         local okT, ts = pcall(function()
-            return TextService:GetTextSize(name, 13, Enum.Font.GothamBold, Vector2.new(400, 40))
+            return TextService:GetTextSize(name, TS, Enum.Font.GothamBold, Vector2.new(400, 40))
         end)
-        local tw = okT and ts.X or (#name * 8)
-        local w = math.clamp(math.ceil(tw) + 52, 70, 300)
+        local tw = okT and ts.X or (#name * 6)
+        local th = okT and ts.Y or TS
+        local circle = 22
+        local boxH = math.ceil(th) + 4
+        local boxW = math.clamp(math.ceil(tw) + 22, 44, 220)
+        local total = circle + 3 + boxW
         local f = new("Frame", gui, {
-            AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(w, 28),
-            BackgroundColor3 = Color3.fromRGB(12, 12, 16), BackgroundTransparency = 0.1,
-            BorderSizePixel = 0, Visible = false,
+            AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(total, circle),
+            BackgroundTransparency = 1, BorderSizePixel = 0, Visible = false,
         })
-        new("UICorner", f, { CornerRadius = UDim.new(1, 0) })
-        new("UIStroke", f, { Color = color, Thickness = 1.5 })
         local icon = new("Frame", f, {
-            AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 3, 0.5, 0), Size = UDim2.fromOffset(22, 22),
+            AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 0, 0.5, 0), Size = UDim2.fromOffset(circle, circle),
             BackgroundColor3 = Color3.fromRGB(28, 28, 32), BorderSizePixel = 0, ClipsDescendants = true,
         })
         new("UICorner", icon, { CornerRadius = UDim.new(1, 0) })
-        new("UIStroke", icon, { Color = color, Thickness = 1.5 })
+        new("UIStroke", icon, { Color = color, Thickness = 1.2 })
         fillVehIcon(icon, model, name, color)
-        local dot = new("Frame", f, {
-            AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0, 32, 0.5, 0), Size = UDim2.fromOffset(4, 4),
+        local box = new("Frame", f, {
+            AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, circle + 3, 0.5, 0), Size = UDim2.fromOffset(boxW, boxH),
+            BackgroundColor3 = Color3.fromRGB(12, 12, 16), BackgroundTransparency = 0.1, BorderSizePixel = 0,
+        })
+        new("UICorner", box, { CornerRadius = UDim.new(0, 5) })
+        new("UIStroke", box, { Color = color, Thickness = 1.2 })
+        local dot = new("Frame", box, {
+            AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0, 8, 0.5, 0), Size = UDim2.fromOffset(3, 3),
             BackgroundColor3 = color, BorderSizePixel = 0,
         })
         new("UICorner", dot, { CornerRadius = UDim.new(1, 0) })
-        new("TextLabel", f, {
-            BackgroundTransparency = 1, Position = UDim2.new(0, 40, 0, 0), Size = UDim2.new(1, -48, 1, 0),
-            Text = name, TextColor3 = Color3.new(1, 1, 1), Font = Enum.Font.GothamBold, TextSize = 13,
+        new("TextLabel", box, {
+            BackgroundTransparency = 1, Position = UDim2.new(0, 14, 0, 0), Size = UDim2.new(1, -18, 1, 0),
+            Text = name, TextColor3 = Color3.new(1, 1, 1), Font = Enum.Font.GothamBold, TextSize = TS,
             TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
         })
-        return f, w
+        return f, total
     end
     local function vehicleUpdate(o, hum, now)
         if now >= (o.vehT or 0) then
@@ -2486,6 +2524,15 @@ do
         end
         return o.veh ~= nil and o.vehModel ~= nil
     end
+    local function hideSegs(o)
+        if o.segsOn then
+            o.segsOn = false
+            for i = 1, 8 do
+                o.hpSegs[i].Visible = false
+                o.hpSegBack[i].Visible = false
+            end
+        end
+    end
     local function hide(o)
         if not o.visible then return end
         o.visible = false
@@ -2494,6 +2541,7 @@ do
         o.av.Visible = false
         o.safePill.Visible, o.downPill.Visible = false, false
         o.boxOut.Visible, o.boxIn.Visible = false, false
+        hideSegs(o)
         if o.veh then o.veh.Visible = false end
         hideBones(o)
         o.shown = nil
@@ -2550,6 +2598,7 @@ do
         local showHp = CFG.Health
         o.hpBack.Visible, o.hpFill.Visible = showHp, showHp
         o.hpText.Visible = false
+        if not (showHp and CFG.HpSeg) then hideSegs(o) end
         if showHp then
             local maxH = hum.MaxHealth
             local target
@@ -2573,7 +2622,7 @@ do
                 o.hpText.TextStrokeColor3 = pct <= 0 and WHITE or Color3.new(0, 0, 0)
                 o.hpFill.BackgroundColor3 = tier[3]
             end
-            if pct > 0 then
+            if pct > 0 and CFG.HpText ~= false then
                 o.hpText.Visible = true
                 o.hpText.Position = UDim2.fromOffset(cx, y - 4)
                 y = y - 9
@@ -2583,6 +2632,33 @@ do
             o.hpBack.Size = UDim2.fromOffset(CFG.BarW, CFG.BarH)
             o.hpFill.Position = UDim2.fromOffset(x0, y - CFG.BarH)
             o.hpFill.Size = UDim2.fromOffset(CFG.BarW * ratio, CFG.BarH)
+            if CFG.HpSeg then
+                o.hpBack.Visible, o.hpFill.Visible = false, false
+                o.segsOn = true
+                local mh = (maxH == maxH and maxH ~= math.huge and maxH > 0) and maxH or 100
+                local ns = math.clamp(math.ceil(mh / 50 - 0.0001), 1, 8)
+                local gap = 2
+                local segW = (CFG.BarW - gap * (ns - 1)) / ns
+                local hpNow = ratio * mh
+                local col = o.hpFill.BackgroundColor3
+                for i = 1, 8 do
+                    local sb, sf = o.hpSegBack[i], o.hpSegs[i]
+                    if i <= ns then
+                        local sx = R(x0 + (i - 1) * (segW + gap))
+                        local len = math.min(50, mh - (i - 1) * 50)
+                        local frac = math.clamp((hpNow - (i - 1) * 50) / len, 0, 1)
+                        sb.Position = UDim2.fromOffset(sx, y - CFG.BarH)
+                        sb.Size = UDim2.fromOffset(R(segW), CFG.BarH)
+                        sb.Visible = true
+                        sf.Position = UDim2.fromOffset(sx, y - CFG.BarH)
+                        sf.Size = UDim2.fromOffset(R(segW * frac), CFG.BarH)
+                        sf.BackgroundColor3 = col
+                        sf.Visible = frac > 0
+                    else
+                        sb.Visible, sf.Visible = false, false
+                    end
+                end
+            end
             y = y - CFG.BarH - 3
         end
         o.name.Visible = CFG.Name
@@ -2648,7 +2724,7 @@ do
                 local okI, n = pcall(collectItems, char, p, list)
                 if not okI then n = 0 end
                 local parts = {}
-                for i = 1, n do parts[i] = list[i].img .. tostring(list[i].color) .. list[i].name end
+                for i = 1, n do parts[i] = list[i].img .. tostring(list[i].color) .. list[i].name .. (list[i].held and "#H" or "") end
                 local sigT = table.concat(parts, ";")
                 if sigT ~= o.itemSig then
                     o.itemSig = sigT
@@ -2662,6 +2738,7 @@ do
                             end
                             it.stroke.Color = data.color
                             it.label.Text = data.name
+                            it.held = data.held
                         end
                     end
                 end
@@ -2690,6 +2767,7 @@ do
                     it.card.Position = UDim2.fromOffset(mid, itemsY)
                     it.label.Position = UDim2.fromOffset(mid, itemsY + CFG.CardH / 2 + 1)
                     it.card.Visible = true
+                    it.badge.Visible = CFG.HeldMark == true and it.held == true
                     it.label.Visible = CFG.ItemNames ~= false
                     x = x + widths[i] + CFG.CardGap
                 else
@@ -2936,6 +3014,9 @@ do
             CFG.Profile = FL.vProfile == true
             CFG.Items = FL.vHeld == true
             CFG.Box = FL.vBox == true
+            CFG.HpText = FL.vHpText ~= false
+            CFG.HpSeg = FL.vHpSeg == true
+            CFG.HeldMark = FL.vHeldMark == true
             CFG.Vehicle = FL.vVehicle == true
             CFG.ItemNames = FL.vItemNames ~= false
             CFG.ShowCount = tonumber(FL.vItemCount) or 3
