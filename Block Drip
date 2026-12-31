@@ -9,7 +9,7 @@
 	   (Gun Mods = Combat > Gun Mods. Settings, Input Display and Fix Lag are built into the library.)
 ]]
 
-local LIB_URL = "" -- e.g. "https://raw.githubusercontent.com/<you>/<repo>/main/CCMenuLib.lua"
+local LIB_URL = "https://raw.githubusercontent.com/gxlfmiro-commits/ARAB_Spinblock/refs/heads/main/CCMenu.testUi" -- e.g. "https://raw.githubusercontent.com/<you>/<repo>/main/CCMenuLib.lua"
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
