@@ -335,7 +335,7 @@ do
 	info:AddDropdown({ Name = "Name Color", Options = COLORS, Default = "White", Flag = "vNameColor" })
 	info:AddToggle({ Name = "Health", Default = false, Flag = "vHealth" })
 	info:AddToggle({ Name = "Health Text", Default = true, Flag = "vHpText" })
-	info:AddToggle({ Name = "Health Segments (50 HP)", Default = false, Flag = "vHpSeg" })
+	info:AddToggle({ Name = "Health Segments (25 HP)", Default = false, Flag = "vHpSeg" })
 	info:AddToggle({ Name = "Distance", Default = false, Flag = "vDistance" })
 	info:AddDropdown({ Name = "Distance Color", Options = COLORS, Default = "White", Flag = "vDistColor" })
 	info:AddToggle({ Name = "Skeleton", Default = false, Flag = "vSkeleton" })
@@ -353,7 +353,7 @@ do
 		Title = "Held Items", Subtitle = "Weapons and items players carry",
 		Toggle = true, Default = false, Flag = "vHeld", Column = "Right",
 	})
-	held:AddSlider({ Name = "Items Shown", Min = 1, Max = 6, Step = 1, Default = 3, Suffix = " items", Flag = "vItemCount" })
+	held:AddSlider({ Name = "Items Shown", Min = 1, Max = 4, Step = 1, Default = 3, Suffix = " items", Flag = "vItemCount" })
 	held:AddToggle({ Name = "Item Names", Default = true, Flag = "vItemNames" })
 	held:AddToggle({ Name = "Equipped Mark", Default = false, Flag = "vHeldMark" })
 	for _, lv in ipairs(LEVELS) do
@@ -1991,8 +1991,8 @@ do
     local CFG = {
         Name = FEAT, Health = FEAT, Distance = FEAT, Skeleton = FEAT, Profile = FEAT, Items = FEAT,
         NameSize = 11, DistSize = 9, HpTextSize = 9,
-        BarW = 90, BarH = 6, HpDrain = 4, HpRise = 8,
-        MaxItems = 6, ShowCount = 3, ItemNames = true, Box = false, Vehicle = false, CardW = 28, CardH = 28, CardGap = 8, ItemTextSize = 14,
+        BarW = 90, BarH = 4.6, HpDrain = 4, HpRise = 8,
+        MaxItems = 4, ShowCount = 3, ItemNames = true, Box = false, Vehicle = false, CardW = 28, CardH = 28, CardGap = 8, ItemTextSize = 10,
         AvatarSize = 33, SkelThick = 1.5,
         TopOffset = 2.8,
         BottomOffset = 3.2,
@@ -2230,12 +2230,11 @@ do
         })
         new("UIStroke", o.boxIn, { Color = Color3.fromRGB(175, 85, 255), Thickness = 1 })
         o.hpSegs, o.hpSegBack = {}, {}
-        for i = 1, 8 do
+        for i = 1, 12 do
             o.hpSegBack[i] = new("Frame", gui, {
                 BorderSizePixel = 0, BackgroundColor3 = Color3.new(0, 0, 0),
-                BackgroundTransparency = 1, ZIndex = 2, Visible = false,
+                BackgroundTransparency = 0, ZIndex = 4, Visible = false,
             })
-            new("UIStroke", o.hpSegBack[i], { Color = Color3.new(0, 0, 0), Thickness = 1 })
             o.hpSegs[i] = new("Frame", gui, {
                 BorderSizePixel = 0, BackgroundColor3 = Color3.fromRGB(0, 220, 70), ZIndex = 3, Visible = false,
             })
@@ -2266,7 +2265,7 @@ do
             pcall(function() o[k]:Destroy() end)
         end
         for _, f in ipairs(o.bones) do pcall(function() f:Destroy() end) end
-        for i = 1, 8 do
+        for i = 1, 12 do
             pcall(function() o.hpSegs[i]:Destroy() end)
             pcall(function() o.hpSegBack[i]:Destroy() end)
         end
@@ -2527,7 +2526,7 @@ do
     local function hideSegs(o)
         if o.segsOn then
             o.segsOn = false
-            for i = 1, 8 do
+            for i = 1, 12 do
                 o.hpSegs[i].Visible = false
                 o.hpSegBack[i].Visible = false
             end
@@ -2633,29 +2632,33 @@ do
             o.hpFill.Position = UDim2.fromOffset(x0, y - CFG.BarH)
             o.hpFill.Size = UDim2.fromOffset(CFG.BarW * ratio, CFG.BarH)
             if CFG.HpSeg then
-                o.hpBack.Visible, o.hpFill.Visible = false, false
+                o.hpFill.Visible = false
                 o.segsOn = true
                 local mh = (maxH == maxH and maxH ~= math.huge and maxH > 0) and maxH or 100
-                local ns = math.clamp(math.ceil(mh / 50 - 0.0001), 1, 8)
+                local ns = math.clamp(math.ceil(mh / 25 - 0.0001), 1, 12)
                 local gap = 2
                 local segW = (CFG.BarW - gap * (ns - 1)) / ns
                 local hpNow = ratio * mh
                 local col = o.hpFill.BackgroundColor3
-                for i = 1, 8 do
-                    local sb, sf = o.hpSegBack[i], o.hpSegs[i]
+                for i = 1, 12 do
+                    local sd, sf = o.hpSegBack[i], o.hpSegs[i]
                     if i <= ns then
                         local sx = R(x0 + (i - 1) * (segW + gap))
-                        local len = math.min(50, mh - (i - 1) * 50)
-                        local frac = math.clamp((hpNow - (i - 1) * 50) / len, 0, 1)
-                        sb.Position = UDim2.fromOffset(sx, y - CFG.BarH)
-                        sb.Size = UDim2.fromOffset(R(segW), CFG.BarH)
-                        sb.Visible = true
+                        local len = math.min(25, mh - (i - 1) * 25)
+                        local frac = math.clamp((hpNow - (i - 1) * 25) / len, 0, 1)
                         sf.Position = UDim2.fromOffset(sx, y - CFG.BarH)
                         sf.Size = UDim2.fromOffset(R(segW * frac), CFG.BarH)
                         sf.BackgroundColor3 = col
                         sf.Visible = frac > 0
                     else
-                        sb.Visible, sf.Visible = false, false
+                        sf.Visible = false
+                    end
+                    if i < ns then
+                        sd.Position = UDim2.fromOffset(R(x0 + i * segW + (i - 1) * gap), y - CFG.BarH)
+                        sd.Size = UDim2.fromOffset(gap, CFG.BarH)
+                        sd.Visible = true
+                    else
+                        sd.Visible = false
                     end
                 end
             end
@@ -2765,7 +2768,7 @@ do
                 if i <= n then
                     local mid = R(x + widths[i] / 2)
                     it.card.Position = UDim2.fromOffset(mid, itemsY)
-                    it.label.Position = UDim2.fromOffset(mid, itemsY + CFG.CardH / 2 + 1)
+                    it.label.Position = UDim2.fromOffset(mid, itemsY + CFG.CardH / 2 + 5)
                     it.card.Visible = true
                     it.badge.Visible = CFG.HeldMark == true and it.held == true
                     it.label.Visible = CFG.ItemNames ~= false
