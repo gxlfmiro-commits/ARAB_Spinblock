@@ -91,41 +91,121 @@ local lockCard = saMain:AddCard({
 	Toggle = true, Default = false, Flag = "saLock", Column = "Right",
 })
 lockCard:AddSlider({ Name = "Camera Pull Strength", Min = 1, Max = 100, Step = 1, Default = 40, Suffix = "%", Flag = "saPull" })
-lockCard:AddToggle({ Name = "Hold Left Click to Lock", Default = true, Flag = "saLeftClick" })
+lockCard:AddToggle({ Name = "Hold Right Click to Lock (PC)", Default = true, Flag = "saRightClick" })
+lockCard:AddToggle({ Name = "Right Click = Toggle On/Off", Default = false, Flag = "saRightToggle" })
 lockCard:AddToggle({ Name = "Show Lock Button (Mobile)", Default = UserInputService.TouchEnabled, Flag = "saLockBtn" })
 
--- Exclude Players: ติ๊กได้หลายคน (toggle ต่อคน) คนที่ติ๊กจะไม่ถูกยิง/ไม่ถูกล็อก
+-- Exclude Players: dropdown เลือกได้หลายคน (กดเลือก/ยกเลิกได้ทีละคน) คนที่เลือกจะไม่ถูกยิง/ไม่ถูกล็อก
+-- หมายเหตุ: ค่าที่เลือกเก็บเฉพาะรอบนี้ (ไม่ผูก Flag) แต่คนที่ออกแล้วกลับเข้ามายังถูกยกเว้นอยู่
 local exCard = saMain:AddCard({
-	Title = "Exclude Players", Subtitle = "Tick = skip that player", Column = "Right",
+	Title = "Exclude Players", Subtitle = "Open the list and pick one or more players", Column = "Right",
 })
-local exAdded = {}
-local function exFlag(name) return "saEx_" .. name end
-local function exAdd(p)
-	if p == LocalPlayer then return end
-	local name = p.Name
-	if exAdded[name] then -- กลับเข้าเกมมาใหม่: ใช้ค่าที่ติ๊กไว้เดิม
-		SAenv.SA.excluded[name] = Window.Flags[exFlag(name)] and true or nil
-		return
-	end
-	exAdded[name] = true
-	pcall(function()
-		exCard:AddToggle({
-			Name = name, Default = false, Flag = exFlag(name),
-			Callback = function(v) SAenv.SA.excluded[name] = v and true or nil end,
-		})
-	end)
+local EX_OPEN_H, EX_CLOSED_H = 196, 30
+local EX_DARK, EX_GREEN = Color3.fromRGB(22, 22, 26), Color3.fromRGB(0, 170, 90)
+local exRow = exCard:AddCustom(EX_OPEN_H)
+local exOpen, exRows = false, {}
+
+local exHead = Instance.new("TextButton")
+exHead.Size = UDim2.new(1, 0, 0, 28)
+exHead.BackgroundColor3 = EX_DARK
+exHead.BorderSizePixel = 0
+exHead.AutoButtonColor = false
+exHead.Font = Enum.Font.GothamMedium
+exHead.TextSize = 12
+exHead.TextColor3 = Color3.fromRGB(240, 240, 244)
+exHead.TextXAlignment = Enum.TextXAlignment.Left
+exHead.Parent = exRow
+Instance.new("UICorner", exHead).CornerRadius = UDim.new(0, 6)
+Instance.new("UIPadding", exHead).PaddingLeft = UDim.new(0, 8)
+
+local exList = Instance.new("ScrollingFrame")
+exList.Position = UDim2.fromOffset(0, 32)
+exList.Size = UDim2.new(1, 0, 1, -32)
+exList.BackgroundColor3 = EX_DARK
+exList.BorderSizePixel = 0
+exList.ScrollBarThickness = 3
+exList.CanvasSize = UDim2.new()
+exList.AutomaticCanvasSize = Enum.AutomaticSize.Y
+exList.Visible = false
+exList.Parent = exRow
+Instance.new("UICorner", exList).CornerRadius = UDim.new(0, 6)
+local exLayout = Instance.new("UIListLayout", exList)
+exLayout.Padding = UDim.new(0, 2)
+exLayout.SortOrder = Enum.SortOrder.Name
+
+local function exApplySize()
+	exList.Visible = exOpen
+	pcall(function() exRow.Size = UDim2.new(1, 0, 0, exOpen and EX_OPEN_H or EX_CLOSED_H) end)
 end
+
+local function exRefresh() -- ข้อความหัว dropdown: สรุปคนที่เลือกไว้
+	local names = {}
+	for name in pairs(SAenv.SA.excluded) do names[#names + 1] = name end
+	table.sort(names)
+	local n, label = #names, "Select players..."
+	if n == 1 then label = names[1]
+	elseif n == 2 then label = names[1] .. ", " .. names[2]
+	elseif n > 2 then label = names[1] .. ", " .. names[2] .. " +" .. (n - 2) end
+	exHead.Text = label .. (exOpen and "   [-]" or "   [+]")
+end
+
+local function exSet(name, on)
+	SAenv.SA.excluded[name] = on and true or nil -- แก้ในตารางเดิม (ESP อ่านตารางเดียวกัน)
+	local r = exRows[name]
+	if r then r.box.BackgroundColor3 = on and EX_GREEN or EX_DARK end
+	exRefresh()
+end
+
+local function exAdd(p)
+	if p == LocalPlayer or exRows[p.Name] then return end
+	local name = p.Name
+	local btn = Instance.new("TextButton")
+	btn.Name = name:lower()
+	btn.Size = UDim2.new(1, -6, 0, 24)
+	btn.BackgroundTransparency = 1
+	btn.AutoButtonColor = false
+	btn.Font = Enum.Font.GothamMedium
+	btn.TextSize = 12
+	btn.TextColor3 = Color3.fromRGB(240, 240, 244)
+	btn.TextXAlignment = Enum.TextXAlignment.Left
+	btn.Text = (p.DisplayName ~= name) and (p.DisplayName .. " (@" .. name .. ")") or name
+	Instance.new("UIPadding", btn).PaddingLeft = UDim.new(0, 28)
+	local box = Instance.new("Frame")
+	box.AnchorPoint = Vector2.new(0, 0.5)
+	box.Position = UDim2.new(0, -20, 0.5, 0)
+	box.Size = UDim2.fromOffset(14, 14)
+	box.BackgroundColor3 = SAenv.SA.excluded[name] and EX_GREEN or EX_DARK
+	box.BorderSizePixel = 0
+	box.Parent = btn
+	Instance.new("UICorner", box).CornerRadius = UDim.new(0, 4)
+	local st = Instance.new("UIStroke", box)
+	st.Color, st.Transparency = Color3.new(1, 1, 1), 0.6
+	btn.Activated:Connect(function() exSet(name, not SAenv.SA.excluded[name]) end)
+	btn.Parent = exList
+	exRows[name] = { btn = btn, box = box }
+end
+
+exHead.Activated:Connect(function()
+	exOpen = not exOpen
+	exApplySize()
+	exRefresh()
+end)
 for _, p in ipairs(Players:GetPlayers()) do exAdd(p) end
 Players.PlayerAdded:Connect(exAdd)
+Players.PlayerRemoving:Connect(function(p) -- คนออก: ลบแถวทิ้ง แต่ยังจำว่าถูกยกเว้นไว้
+	local r = exRows[p.Name]
+	if r then r.btn:Destroy() exRows[p.Name] = nil end
+end)
+exApplySize()
+exRefresh()
 exCard:AddButton({ Name = "Exclude Current Target", Callback = function()
 	local p = SAenv.SA.plr
-	if not p then return end
-	SAenv.SA.excluded[p.Name] = true
-	pcall(function() Window:Set(exFlag(p.Name), true) end)
+	if p then exSet(p.Name, true) end
 end })
 exCard:AddButton({ Name = "Clear All", Callback = function()
 	table.clear(SAenv.SA.excluded)
-	for name in pairs(exAdded) do pcall(function() Window:Set(exFlag(name), false) end) end
+	for _, r in pairs(exRows) do r.box.BackgroundColor3 = EX_DARK end
+	exRefresh()
 end })
 
 ------------------------------------------------------------------
@@ -193,7 +273,7 @@ lineCard:AddToggle({ Name = "Ui Hit Damage", Default = true, Flag = "saHitGui" }
 		MinHealthSkip = 0, Lead = 0, LeadTime = 0.12, HitPercent = 100, AimPart = "Head", HitChance = 100,
 		FOV = 250, Shape = "Circle", FOVMode = "Center", ShowFOV = true, Rainbow = false, RainbowSpeed = 0.3,
 		HideLines = false, MarkerCircle = false, TracerEnabled = true, HitGui = true,
-		LockOn = false, Pull = 0.4, LeftClick = true, Exact = false,
+		LockOn = false, Pull = 0.4, RightClick = true, RightToggle = false, Exact = false,
 		FixVisual = true, RewriteHits = true, HitNames = { "hit", "damage" }, FirePattern = "Fire$", ExtraRemotes = {},
 	}
 	SA.cfg = C
@@ -227,7 +307,8 @@ lineCard:AddToggle({ Name = "Ui Hit Damage", Default = true, Flag = "saHitGui" }
 		C.HitGui = f.saHitGui ~= false
 		C.LockOn = f.saLock == true
 		C.Pull = math.clamp((f.saPull or 40) / 100, 0.01, 1)
-		C.LeftClick = f.saLeftClick ~= false
+		C.RightClick = f.saRightClick ~= false
+		C.RightToggle = f.saRightToggle == true
 	end
 
 	-- hook ทำงานเฉพาะตอนเปิด Silent Aim (Aim Lock ดึงกล้องอย่างเดียว ไม่แตะกระสุน)
@@ -528,6 +609,7 @@ lineCard:AddToggle({ Name = "Ui Hit Damage", Default = true, Flag = "saHitGui" }
 		if not okHook then warn("[SilentAim] ติดตั้ง hook ไม่ได้: " .. tostring(errHook)) end
 	end
 end)()
+
 -- SA_Part3_Visuals.lua  (~300 บรรทัด)
 -- วางต่อจาก Part 2 | ส่วนนี้: วง FOV (วงกลม/8 เหลี่ยม + รุ้ง), เส้นแดง + marker (สี่เหลี่ยม/วงกลม),
 -- เส้นกระสุน, Hit Damage + คอมโบ (ขาว-ดำ ไล่เป็นแดงอ่อนทุกครั้งที่ 6)
@@ -946,15 +1028,18 @@ end)()
 		if SA.lockWant then releaseLock() else SA.lockWant = true end
 	end)
 
-	-- กดคลิกซ้ายค้าง = ล็อก, ปล่อย = ปลด (ไม่นับคลิกที่โดนปุ่ม UI)
+	-- PC: คลิกขวาค้าง = ล็อก, ปล่อย = ปลด | ถ้าเปิด "Right Click = Toggle" กดครั้งเดียวเปิด/ปิด (ไม่นับคลิกที่โดนปุ่ม UI)
 	conns[#conns + 1] = UIS.InputBegan:Connect(function(input, processed)
-		if processed or input.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
-		if C.LockOn and C.LeftClick and not SA.lockWant then
+		if processed or input.UserInputType ~= Enum.UserInputType.MouseButton2 then return end
+		if not (C.LockOn and C.RightClick) then return end
+		if C.RightToggle then
+			if SA.lockWant then releaseLock() else SA.lockWant = true end
+		elseif not SA.lockWant then
 			SA.lockWant, SA.clickHold = true, true
 		end
 	end)
 	conns[#conns + 1] = UIS.InputEnded:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 and SA.clickHold then
+		if input.UserInputType == Enum.UserInputType.MouseButton2 and SA.clickHold then
 			releaseLock()
 		end
 	end)
@@ -1117,6 +1202,22 @@ end)()
 		end)
 	end
 end)()
+
+------------------------------------------------------------------
+-- TAB 3: AIM LOCK
+------------------------------------------------------------------
+local saLockTab = saPage:AddTab("Aim Lock", "aimbot")
+
+local lockCard = saLockTab:AddCard({
+	Title = "Aim Lock", Subtitle = "Hold right click on PC (or tap Lock on mobile) to stick to a target",
+	Toggle = true, Default = false, Flag = "saLock", Column = "Left",
+})
+-- Camera = ดึงจอไปที่เป้า | Bullet = ให้กระสุนไปที่เป้า (ล็อกเป้าไว้ ไม่ต้องอยู่ใน FOV)
+lockCard:AddDropdown({ Name = "Lock Mode", Options = { "Camera", "Bullet" }, Default = "Camera", Flag = "saLockMode" })
+lockCard:AddSlider({ Name = "Camera Pull Strength", Min = 1, Max = 100, Step = 1, Default = 40, Suffix = "%", Flag = "saPull" })
+lockCard:AddToggle({ Name = "Right Click Lock (PC)", Default = true, Flag = "saRightClick" })
+lockCard:AddToggle({ Name = "Right Click = Toggle On/Off", Default = false, Flag = "saRightToggle" })
+lockCard:AddToggle({ Name = "Show Lock Button (Mobile)", Default = UserInputService.TouchEnabled, Flag = "saLockBtn" })
 
 ------------------------------------------------------------------
 -- TAB 3: AIM LOCK
