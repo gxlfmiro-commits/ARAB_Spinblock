@@ -1,4 +1,4 @@
--- CCMenuLib part 1/8  (paste parts in order into ONE file named CCMenuLib.lua)
+-- CCMenuLib part 1/12  (paste parts in order into ONE file named CCMenuLib.lua)
 --[[
 	C.C. MENU  -  glass / monochrome UI for Roblox (Luau)
 
@@ -22,6 +22,7 @@ local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 local HttpService = game:GetService("HttpService")
 local RunService = game:GetService("RunService")
+local TextService = game:GetService("TextService")
 local MarketplaceService = game:GetService("MarketplaceService")
 local LocalPlayer = Players.LocalPlayer
 
@@ -39,6 +40,9 @@ local AUTO_X = Enum.AutomaticSize.X
 local AUTO_Y = Enum.AutomaticSize.Y
 local BY_ORDER = Enum.SortOrder.LayoutOrder
 local WHITE = Color3.new(1, 1, 1)
+
+-- brand logo (header + floating button). change the id here.
+local LOGO_ID = "rbxassetid://82974872482793"
 
 ------------------------------------------------------------------
 -- THEME  (change colors here)
@@ -76,10 +80,12 @@ local Icons = {
 	visuals = "", misc = "", exploits = "",
 	gear = "", settings = "", user = "", arrow = "", keyboard = "", info = "",
 	check = "", minus = "", plus = "", chevron = "",
+	cross = "", search = "",
 }
 
 local ShapeFor = {
 	check = "check", minus = "minus", plus = "plus", chevron = "chevron", dot = "dot",
+	cross = "cross", search = "search",
 	combat = "target", aimbot = "target", targeting = "target", targets = "target",
 	visuals = "rect", misc = "gear", gear = "gear", settings = "gear",
 	exploits = "plusCircle", triggerbot = "chevronR", response = "chevronR",
@@ -262,6 +268,17 @@ function Shapes.minus(root, S, parts)
 	bar(root, parts, 0.5, 0.5, S * 0.62, S * 0.17, 0)
 end
 
+function Shapes.cross(root, S, parts)
+	bar(root, parts, 0.5, 0.5, S * 0.74, S * 0.16, 45)
+	bar(root, parts, 0.5, 0.5, S * 0.74, S * 0.16, -45)
+end
+
+function Shapes.search(root, S, parts)
+	local th = math.max(1, S * 0.13)
+	ring(root, parts, 0.42, 0.42, S * 0.62, th)
+	bar(root, parts, 0.78, 0.78, S * 0.34, th, 45)
+end
+
 function Shapes.plus(root, S, parts)
 	bar(root, parts, 0.5, 0.5, S * 0.62, S * 0.17, 0)
 	bar(root, parts, 0.5, 0.5, S * 0.62, S * 0.17, 90)
@@ -379,7 +396,8 @@ local function makeIcon(parent, key, size, color, pos)
 	ic.SetColor(color)
 	return ic
 end
--- CCMenuLib part 2/8  (paste parts in order into ONE file named CCMenuLib.lua)
+
+-- CCMenuLib part 2/12  (paste parts in order into ONE file named CCMenuLib.lua)
 ------------------------------------------------------------------
 -- MOUNTING
 ------------------------------------------------------------------
@@ -406,6 +424,883 @@ end
 ------------------------------------------------------------------
 -- WINDOW
 ------------------------------------------------------------------
+------------------------------------------------------------------
+-- INPUT DISPLAY  (keyboard / mouse overlay, controlled from Settings > Display)
+------------------------------------------------------------------
+local InputDisplay = {}
+do
+	local TweenService = game:GetService("TweenService")
+	local cfg = {
+		Scale = 0.55,
+		PosX = 0.02,
+		PosY = 0.6,
+		Color = Color3.fromRGB(37, 68, 214),
+		Fill = Color3.fromRGB(30, 30, 30),
+		FillAlpha = 0.3,
+		Outline = Color3.fromRGB(255, 255, 255),
+		Stroke = 2.5,
+		Font = Enum.Font.GothamMedium,
+		FadeTime = 0.05,
+		ShowKeyboard = true,
+		ShowMouse = true,
+		FollowTool = true, -- phones: drive the mouse buttons from the equipped tool's attributes
+		-- a touch on a GUI object whose name contains one of these words lights that button
+		LeftNames = { "fire", "shoot", "attack", "trigger" },
+		RightNames = { "aim", "scope", "ads", "zoom", "sight" },
+		-- the two side buttons: a key, an on-screen button name, or a tool attribute that changes
+		SideButtons = {
+			{ keys = { Enum.KeyCode.R }, names = { "reload" }, attrs = { "MobileReload" } },
+			{ keys = { Enum.KeyCode.C }, names = { "crouch" }, attrs = {} },
+		},
+	}
+	local env = (getgenv and getgenv()) or _G
+	if env.KuolInputDisplayCleanup then
+		pcall(env.KuolInputDisplayCleanup)
+	end
+
+	local MW, MH = 220, 310
+	local MX = 650
+	local MY = 263 - MH / 2
+	local DIV = MH * 0.44
+	local GAP = 5
+	local cx = MW / 2
+	local R = MW / 2
+
+	local enabled, built = false, false
+	local gui, main, scaleObj, kbHolder, mouse, wheelIn
+	local wheelOn = false
+	local fills = {}
+	local connections = {}
+	local keyDown, heldCount, codeToFrame = {}, {}, {}
+	local btn = {}
+	local touches, touchBtn = {}, {}
+	local currentTool, toolConns = nil, {}
+	local pulseIds = {}
+	local wheelToken = 0
+	local wheelColor = Color3.fromRGB(40, 40, 40)
+
+	local function track(c)
+		connections[#connections + 1] = c
+		return c
+	end
+
+	local function addStroke(f)
+		local s = Instance.new("UIStroke")
+		s.Color = cfg.Outline
+		s.Thickness = cfg.Stroke
+		s.Parent = f
+	end
+
+	local function round(f, r)
+		local c = Instance.new("UICorner")
+		c.CornerRadius = r
+		c.Parent = f
+	end
+
+	local function box(parent, x, y, w, h, z)
+		local f = Instance.new("Frame")
+		f.Position = UDim2.fromOffset(x, y)
+		f.Size = UDim2.fromOffset(w, h)
+		f.BackgroundColor3 = cfg.Fill
+		f.BackgroundTransparency = cfg.FillAlpha
+		f.BorderSizePixel = 0
+		f.ZIndex = z or 1
+		f.Parent = parent
+		return f
+	end
+
+	local function setKey(f, on)
+		TweenService:Create(f, TweenInfo.new(cfg.FadeTime), {
+			BackgroundColor3 = on and cfg.Color or cfg.Fill,
+			BackgroundTransparency = on and 0 or cfg.FillAlpha,
+		}):Play()
+	end
+
+	local function keyEvent(code, on)
+		local f = codeToFrame[code]
+		if not f then
+			return
+		end
+		if (keyDown[code] == true) == on then
+			return
+		end
+		keyDown[code] = on or nil
+		heldCount[f] = math.max(0, (heldCount[f] or 0) + (on and 1 or -1))
+		setKey(f, heldCount[f] > 0)
+	end
+
+	-- every mouse button can be lit by several sources at once (mouse, touch, tool)
+	local function setSrc(b, name, on)
+		b.src[name] = on or nil
+		local lit = next(b.src) ~= nil
+		local goal
+		if b.side then
+			if lit then
+				goal = { BackgroundColor3 = cfg.Color, BackgroundTransparency = 0 }
+			else
+				goal = { BackgroundColor3 = cfg.Fill, BackgroundTransparency = cfg.FillAlpha }
+			end
+		else
+			goal = { BackgroundTransparency = lit and 0 or 1 }
+		end
+		TweenService:Create(b.fill, TweenInfo.new(cfg.FadeTime), goal):Play()
+	end
+
+	local function litWheel(on)
+		wheelOn = on
+		if wheelIn then
+			TweenService:Create(wheelIn, TweenInfo.new(cfg.FadeTime), {
+				BackgroundColor3 = on and cfg.Color or wheelColor,
+			}):Play()
+		end
+	end
+
+	local function flashWheel()
+		wheelToken = wheelToken + 1
+		local token = wheelToken
+		litWheel(true)
+		task.delay(0.12, function()
+			if token == wheelToken then
+				litWheel(false)
+			end
+		end)
+	end
+
+	local function pulseBtn(name)
+		pulseIds[name] = (pulseIds[name] or 0) + 1
+		local id = pulseIds[name]
+		setSrc(btn[name], "pulse", true)
+		task.delay(0.12, function()
+			if pulseIds[name] == id then
+				setSrc(btn[name], "pulse", false)
+			end
+		end)
+	end
+
+	local function nameMatches(name, list)
+		local l = string.lower(name)
+		for _, p in ipairs(list) do
+			if string.find(l, p, 1, true) then
+				return true
+			end
+		end
+		return false
+	end
+
+	-- which mouse button (if any) does the GUI object under this touch stand for?
+	local function classifyTouch(pos)
+		local pg = LocalPlayer:FindFirstChild("PlayerGui")
+		if not pg then
+			return nil
+		end
+		local okG, objs = pcall(pg.GetGuiObjectsAtPosition, pg, pos.X, pos.Y)
+		if not okG then
+			return nil
+		end
+		local side
+		for _, obj in ipairs(objs) do
+			if not obj:IsDescendantOf(gui) then
+				local inst = obj
+				while not side and inst and inst ~= pg do
+					if nameMatches(inst.Name, cfg.LeftNames) then
+						side = "left"
+					elseif nameMatches(inst.Name, cfg.RightNames) then
+						side = "right"
+					else
+						for i, s in ipairs(cfg.SideButtons) do
+							if s.names and #s.names > 0 and nameMatches(inst.Name, s.names) then
+								side = "side" .. i
+								break
+							end
+						end
+					end
+					inst = inst.Parent
+				end
+			end
+		end
+		return side
+	end
+
+	local function guiTouch(input, on)
+		if on then
+			local side = classifyTouch(input.Position)
+			touchBtn[input] = side or false
+			if side then
+				setSrc(btn[side], "gui", true)
+			end
+		else
+			local side = touchBtn[input]
+			touchBtn[input] = nil
+			if side then
+				local still = false
+				for _, s in pairs(touchBtn) do
+					if s == side then
+						still = true
+						break
+					end
+				end
+				setSrc(btn[side], "gui", still)
+			end
+		end
+	end
+
+	local function sideKey(code, on)
+		for i, s in ipairs(cfg.SideButtons) do
+			if s.keys and table.find(s.keys, code) then
+				setSrc(btn["side" .. i], "key:" .. tostring(code), on)
+			end
+		end
+	end
+
+	local mouseHandlers = {
+		[Enum.UserInputType.MouseButton1] = function(on)
+			setSrc(btn.left, "mouse", on)
+		end,
+		[Enum.UserInputType.MouseButton2] = function(on)
+			setSrc(btn.right, "mouse", on)
+		end,
+		[Enum.UserInputType.MouseButton3] = function(on)
+			litWheel(on)
+		end,
+	}
+
+	local function handle(input, on)
+		if not enabled then
+			return
+		end
+		local t = input.UserInputType
+		if t == Enum.UserInputType.Keyboard then
+			keyEvent(input.KeyCode, on)
+			sideKey(input.KeyCode, on)
+		elseif t == Enum.UserInputType.Touch then
+			guiTouch(input, on)
+		else
+			local fn = mouseHandlers[t]
+			if fn then
+				fn(on)
+			end
+		end
+	end
+
+	-- phones never send MouseButton1/2: follow the equipped gun's attributes instead
+	local function unbindTool()
+		for _, c in ipairs(toolConns) do
+			c:Disconnect()
+		end
+		table.clear(toolConns)
+		currentTool = nil
+		if btn.left then
+			setSrc(btn.left, "tool", false)
+			setSrc(btn.right, "tool", false)
+		end
+	end
+
+	local pulseId = 0
+	local function pulseLeft()
+		pulseId = pulseId + 1
+		local id = pulseId
+		setSrc(btn.left, "pulse", true)
+		task.delay(0.09, function()
+			if id == pulseId then
+				setSrc(btn.left, "pulse", false)
+			end
+		end)
+	end
+
+	local function bindTool(tool)
+		unbindTool()
+		currentTool = tool
+		local function syncHeld()
+			setSrc(btn.left, "tool", tool:GetAttribute("MobileFireHeld") == true)
+		end
+		local function syncAim()
+			setSrc(btn.right, "tool", tool:GetAttribute("AimWanted") == true)
+		end
+		table.insert(toolConns, tool:GetAttributeChangedSignal("MobileFireHeld"):Connect(syncHeld))
+		table.insert(toolConns, tool:GetAttributeChangedSignal("AimWanted"):Connect(syncAim))
+		table.insert(toolConns, tool:GetAttributeChangedSignal("MobileFire"):Connect(pulseLeft))
+		table.insert(toolConns, tool:GetAttributeChangedSignal("ShotFired"):Connect(pulseLeft))
+		for i, s in ipairs(cfg.SideButtons) do
+			for _, attr in ipairs(s.attrs or {}) do
+				table.insert(toolConns, tool:GetAttributeChangedSignal(attr):Connect(function()
+					pulseBtn("side" .. i)
+				end))
+			end
+		end
+		syncHeld()
+		syncAim()
+	end
+
+	local function watchCharacter(char)
+		unbindTool()
+		local function consider(child)
+			if child:IsA("Tool") then
+				bindTool(child)
+			end
+		end
+		for _, child in ipairs(char:GetChildren()) do
+			consider(child)
+		end
+		track(char.ChildAdded:Connect(function(child)
+			if enabled then
+				consider(child)
+			end
+		end))
+		track(char.ChildRemoved:Connect(function(child)
+			if child == currentTool then
+				unbindTool()
+			end
+		end))
+	end
+
+	local function releaseAll()
+		for code in pairs(keyDown) do
+			keyEvent(code, false)
+		end
+		touches, touchBtn = {}, {}
+		for _, b in pairs(btn) do
+			for name in pairs(b.src) do
+				setSrc(b, name, false)
+			end
+		end
+		litWheel(false)
+	end
+
+	local function applyLayout()
+		if not built then
+			return
+		end
+		main.Position = UDim2.fromScale(cfg.PosX, cfg.PosY)
+		scaleObj.Scale = cfg.Scale
+		kbHolder.Visible = cfg.ShowKeyboard
+		mouse.Visible = cfg.ShowMouse
+		mouse.Position = UDim2.fromOffset(cfg.ShowKeyboard and MX or 0, cfg.ShowKeyboard and MY or 0)
+	end
+
+	local function build()
+		built = true
+		local okH, root = pcall(function()
+			return gethui()
+		end)
+		if not okH or not root then
+			root = LocalPlayer:WaitForChild("PlayerGui")
+		end
+		local old = root:FindFirstChild("KuolInputDisplay")
+		if old then
+			old:Destroy()
+		end
+		gui = Instance.new("ScreenGui")
+		gui.Name = "KuolInputDisplay"
+		gui.ResetOnSpawn = false
+		gui.IgnoreGuiInset = true
+		gui.DisplayOrder = 100
+		gui.Parent = root
+
+-- CCMenuLib part 3/12  (paste parts in order into ONE file named CCMenuLib.lua)
+		-- display only: never Active, so it does not sink touches or clicks
+		main = Instance.new("Frame")
+		main.Size = UDim2.fromOffset(905, 480)
+		main.BackgroundTransparency = 1
+		main.BorderSizePixel = 0
+		main.Parent = gui
+		scaleObj = Instance.new("UIScale")
+		scaleObj.Parent = main
+
+		kbHolder = Instance.new("Frame")
+		kbHolder.Size = UDim2.fromScale(1, 1)
+		kbHolder.BackgroundTransparency = 1
+		kbHolder.BorderSizePixel = 0
+		kbHolder.Parent = main
+
+		local function makeKey(label, x, y, w)
+			local f = box(kbHolder, x, y, w, 74, 2)
+			round(f, UDim.new(0, 12))
+			addStroke(f)
+			local l = Instance.new("TextLabel")
+			l.Size = UDim2.fromScale(1, 1)
+			l.BackgroundTransparency = 1
+			l.Text = label
+			l.TextColor3 = cfg.Outline
+			l.Font = cfg.Font
+			l.TextSize = 30
+			l.ZIndex = 3
+			l.Parent = f
+			return f
+		end
+
+		local U = 72
+		local rows = {
+			{ y = 58, keys = {
+				{ "Esc", Enum.KeyCode.Escape, 24, U }, { "1", Enum.KeyCode.One, 108, U },
+				{ "2", Enum.KeyCode.Two, 192, U }, { "3", Enum.KeyCode.Three, 276, U },
+				{ "4", Enum.KeyCode.Four, 360, U }, { "5", Enum.KeyCode.Five, 444, U },
+			} },
+			{ y = 142, keys = {
+				{ "TAB", Enum.KeyCode.Tab, 24, 109 }, { "Q", Enum.KeyCode.Q, 145, U },
+				{ "W", Enum.KeyCode.W, 229, U }, { "E", Enum.KeyCode.E, 313, U },
+				{ "R", Enum.KeyCode.R, 397, U }, { "T", Enum.KeyCode.T, 481, U },
+			} },
+			{ y = 226, keys = {
+				{ "CAPS", Enum.KeyCode.CapsLock, 24, 141 }, { "A", Enum.KeyCode.A, 177, U },
+				{ "S", Enum.KeyCode.S, 261, U }, { "D", Enum.KeyCode.D, 345, U },
+				{ "F", Enum.KeyCode.F, 429, U }, { "G", Enum.KeyCode.G, 513, U },
+			} },
+			{ y = 310, keys = {
+				{ "SHIFT", Enum.KeyCode.LeftShift, 24, 168 }, { "Z", Enum.KeyCode.Z, 204, U },
+				{ "X", Enum.KeyCode.X, 288, U }, { "C", Enum.KeyCode.C, 372, U },
+				{ "V", Enum.KeyCode.V, 456, U }, { "B", Enum.KeyCode.B, 540, U },
+			} },
+			{ y = 394, keys = {
+				{ "CTRL", Enum.KeyCode.LeftControl, 24, 142 }, { "ALT", Enum.KeyCode.LeftAlt, 177, 90 },
+				{ "", Enum.KeyCode.Space, 277, 316 },
+			} },
+		}
+		for _, row in ipairs(rows) do
+			for _, k in ipairs(row.keys) do
+				codeToFrame[k[2]] = makeKey(k[1], k[3], row.y, k[4])
+			end
+		end
+		codeToFrame[Enum.KeyCode.RightShift] = codeToFrame[Enum.KeyCode.LeftShift]
+		codeToFrame[Enum.KeyCode.RightControl] = codeToFrame[Enum.KeyCode.LeftControl]
+		codeToFrame[Enum.KeyCode.RightAlt] = codeToFrame[Enum.KeyCode.LeftAlt]
+
+		-- mouse: every blue button is a full-size capsule copy clipped to its own region
+		mouse = Instance.new("Frame")
+		mouse.Size = UDim2.fromOffset(MW, MH)
+		mouse.BackgroundTransparency = 1
+		mouse.BorderSizePixel = 0
+		mouse.ZIndex = 2
+		mouse.Parent = main
+
+		local function capsule(parent, x, y, color, alpha, z)
+			local f = Instance.new("Frame")
+			f.Position = UDim2.fromOffset(x, y)
+			f.Size = UDim2.fromOffset(MW, MH)
+			f.BackgroundColor3 = color
+			f.BackgroundTransparency = alpha
+			f.BorderSizePixel = 0
+			f.ZIndex = z
+			f.Parent = parent
+			round(f, UDim.new(0, R))
+			return f
+		end
+		capsule(mouse, 0, 0, cfg.Fill, cfg.FillAlpha, 1)
+
+		local function buttonFill(x0, w)
+			local clip = Instance.new("Frame")
+			clip.Position = UDim2.fromOffset(x0, 0)
+			clip.Size = UDim2.fromOffset(w, DIV)
+			clip.BackgroundTransparency = 1
+			clip.BorderSizePixel = 0
+			clip.ClipsDescendants = true
+			clip.ZIndex = 2
+			clip.Parent = mouse
+			local f = capsule(clip, -x0, 0, cfg.Color, 1, 2)
+			fills[#fills + 1] = f
+			return f
+		end
+		btn.left = { fill = buttonFill(0, cx - GAP), src = {} }
+		btn.right = { fill = buttonFill(cx + GAP, MW - cx - GAP), src = {} }
+
+		local t = cfg.Stroke
+		local function line(x, y, w, h)
+			local f = Instance.new("Frame")
+			f.Position = UDim2.fromOffset(x, y)
+			f.Size = UDim2.fromOffset(w, h)
+			f.BackgroundColor3 = cfg.Outline
+			f.BorderSizePixel = 0
+			f.ZIndex = 3
+			f.Parent = mouse
+		end
+		line(0, DIV - t / 2, MW, t)
+		line(cx - GAP - t / 2, 0, t, DIV)
+		line(cx + GAP - t / 2, 0, t, DIV)
+
+		local outline = Instance.new("Frame")
+		outline.Size = UDim2.fromScale(1, 1)
+		outline.BackgroundTransparency = 1
+		outline.BorderSizePixel = 0
+		outline.ZIndex = 4
+		outline.Parent = mouse
+		round(outline, UDim.new(0, R))
+		addStroke(outline)
+
+		local wheel = Instance.new("Frame")
+		wheel.AnchorPoint = Vector2.new(0.5, 0.5)
+		wheel.Position = UDim2.fromOffset(cx, DIV)
+		wheel.Size = UDim2.fromOffset(28, 70)
+		wheel.BackgroundColor3 = wheelColor
+		wheel.BorderSizePixel = 0
+		wheel.ZIndex = 6
+		wheel.Parent = mouse
+		round(wheel, UDim.new(0.5, 0))
+		addStroke(wheel)
+		wheelIn = Instance.new("Frame")
+		wheelIn.AnchorPoint = Vector2.new(0.5, 0.5)
+		wheelIn.Position = UDim2.fromScale(0.5, 0.5)
+		wheelIn.Size = UDim2.fromScale(0.5, 0.62)
+		wheelIn.BackgroundColor3 = wheelColor
+		wheelIn.BorderSizePixel = 0
+		wheelIn.ZIndex = 7
+		wheelIn.Parent = wheel
+		round(wheelIn, UDim.new(0.5, 0))
+		addStroke(wheelIn)
+
+		local SIDE_W, SIDE_H, SIDE_GAP = 10, 24, 5
+		for i = 0, 1 do
+			local side = box(mouse, -SIDE_W + 1, DIV + 14 + i * (SIDE_H + SIDE_GAP), SIDE_W, SIDE_H, 5)
+			round(side, UDim.new(0, 4))
+			addStroke(side)
+			btn["side" .. (i + 1)] = { fill = side, src = {}, side = true }
+		end
+
+		track(UserInputService.InputBegan:Connect(function(input)
+			handle(input, true)
+		end))
+		track(UserInputService.InputEnded:Connect(function(input)
+			handle(input, false)
+		end))
+		track(UserInputService.InputChanged:Connect(function(input)
+			if enabled and input.UserInputType == Enum.UserInputType.MouseWheel then
+				flashWheel()
+			end
+		end))
+		track(UserInputService.WindowFocusReleased:Connect(releaseAll))
+		if cfg.FollowTool then
+			if LocalPlayer.Character then
+				watchCharacter(LocalPlayer.Character)
+			end
+			track(LocalPlayer.CharacterAdded:Connect(watchCharacter))
+		end
+		applyLayout()
+	end
+
+	function InputDisplay.setEnabled(on)
+		enabled = on and true or false
+		if enabled then
+			if not built then
+				build()
+			end
+			gui.Enabled = true
+			applyLayout()
+		else
+			if gui then
+				gui.Enabled = false
+			end
+			if built then
+				releaseAll()
+			end
+		end
+	end
+
+	function InputDisplay.setScale(s)
+		cfg.Scale = math.clamp(s, 0.2, 1.5)
+		applyLayout()
+	end
+
+	function InputDisplay.setPosition(x, y)
+		cfg.PosX, cfg.PosY = x, y
+		applyLayout()
+	end
+
+	function InputDisplay.setShow(kb, ms)
+		cfg.ShowKeyboard, cfg.ShowMouse = kb, ms
+		applyLayout()
+	end
+
+	-- the pressed colour (keys, mouse buttons, wheel) follows live
+	function InputDisplay.setColor(c)
+		cfg.Color = c
+		if not built then
+			return
+		end
+		for _, f in ipairs(fills) do
+			f.BackgroundColor3 = c
+		end
+		for f, n in pairs(heldCount) do
+			setKey(f, n > 0)
+		end
+		for _, b in pairs(btn) do
+			if b.side then
+				setSrc(b, "_refresh", false)
+			end
+		end
+		litWheel(wheelOn)
+	end
+
+	function InputDisplay.destroy()
+		for _, c in ipairs(connections) do
+			pcall(function()
+				c:Disconnect()
+			end)
+		end
+		table.clear(connections)
+		pcall(unbindTool)
+		if gui then
+			gui:Destroy()
+		end
+		built, enabled = false, false
+	end
+	env.KuolInputDisplayCleanup = InputDisplay.destroy
+end
+
+------------------------------------------------------------------
+-- FIX LAG  (remove shadows / textures, custom sky; Settings > Boost)
+-- start(cfg) applies, stop() puts everything back
+------------------------------------------------------------------
+local FpsBoost = {}
+do
+	local Workspace = game:GetService("Workspace")
+	local Lighting = game:GetService("Lighting")
+	local SKY_FACES = { "SkyboxBk", "SkyboxDn", "SkyboxFt", "SkyboxLf", "SkyboxRt", "SkyboxUp" }
+	local cfg = {}
+	local active = false
+	local gen = 0
+	local saved = setmetatable({}, { __mode = "k" }) -- instance -> prop -> { original }
+	local removed = {}                               -- instance -> original parent
+	local connections = {}
+	local guardedSky = setmetatable({}, { __mode = "k" })
+	local skyFaces = nil
+	local env = (getgenv and getgenv()) or _G
+
+	-- every property change goes through here so it can be restored later
+	local function set(inst, prop, value)
+		local rec = saved[inst]
+		if not rec then
+			rec = {}
+			saved[inst] = rec
+		end
+		if rec[prop] == nil then
+			local okR, old = pcall(function()
+				return inst[prop]
+			end)
+			if not okR then
+				return false
+			end
+			rec[prop] = { old }
+		end
+		return (pcall(function()
+			inst[prop] = value
+		end))
+	end
+
+	local function inCharacter(inst)
+		local m = inst:FindFirstAncestorWhichIsA("Model")
+		while m do
+			if m:FindFirstChildOfClass("Humanoid") then
+				return true
+			end
+			m = m:FindFirstAncestorWhichIsA("Model")
+		end
+		return false
+	end
+
+	local function resolveSkyFaces()
+		if skyFaces then
+			return skyFaces
+		end
+		local faces = {}
+		local ok, objs = pcall(function()
+			return game:GetObjects("rbxassetid://" .. tostring(cfg.SkyId))
+		end)
+		if ok and objs then
+			for _, ob in ipairs(objs) do
+				local src = ob:IsA("Sky") and ob or ob:FindFirstChildWhichIsA("Sky", true)
+				if src then
+					for _, face in ipairs(SKY_FACES) do
+						faces[face] = src[face]
+					end
+					break
+				end
+			end
+			for _, ob in ipairs(objs) do
+				pcall(function()
+					ob:Destroy()
+				end)
+			end
+		end
+		-- not a Sky asset: use the id as the picture on all six faces
+		if next(faces) == nil then
+			local url = "rbxassetid://" .. tostring(cfg.SkyId)
+			for _, face in ipairs(SKY_FACES) do
+				faces[face] = url
+			end
+		end
+		skyFaces = faces
+		return faces
+	end
+
+	-- overwrite the existing Sky (never creates one) and keep it from being changed back
+	local function applySky(sky)
+		local faces = resolveSkyFaces()
+		for _, face in ipairs(SKY_FACES) do
+			set(sky, face, faces[face])
+		end
+		if cfg.ClearSkyLeftovers then
+			set(sky, "CelestialBodiesShown", false)
+			set(sky, "StarCount", 0)
+		end
+		if guardedSky[sky] then
+			return
+		end
+		guardedSky[sky] = true
+		for _, face in ipairs(SKY_FACES) do
+			table.insert(connections, sky:GetPropertyChangedSignal(face):Connect(function()
+				if active and sky[face] ~= faces[face] then
+					set(sky, face, faces[face])
+				end
+			end))
+		end
+	end
+
+	local function apply(inst)
+		if inst:IsA("Terrain") then
+			return
+		end
+		if inst:IsA("BasePart") then
+			if cfg.DisableShadows then
+				set(inst, "CastShadow", false)
+			end
+			if cfg.KeepCharacters and inCharacter(inst) then
+				return
+			end
+			if cfg.StripTextures then
+				set(inst, "Material", Enum.Material.SmoothPlastic)
+				set(inst, "Reflectance", 0)
+				if inst:IsA("MeshPart") then
+					set(inst, "TextureID", "")
+				end
+			end
+		elseif cfg.CustomSky and inst:IsA("Sky") then
+			applySky(inst)
+		elseif cfg.StripTextures and inst:IsA("Decal") then -- Texture inherits from Decal
+			if not (cfg.KeepCharacters and inCharacter(inst)) then
+				set(inst, "Transparency", 1)
+			end
+		elseif cfg.StripTextures and inst:IsA("SurfaceAppearance") then
+			if not (cfg.KeepCharacters and inCharacter(inst)) then
+				removed[inst] = inst.Parent
+				inst.Parent = nil
+			end
+		elseif cfg.ClearSkyLeftovers and inst:IsA("Atmosphere") then
+			set(inst, "Density", 0)
+			set(inst, "Offset", 0)
+			set(inst, "Glare", 0)
+			set(inst, "Haze", 0)
+		elseif cfg.ClearSkyLeftovers and inst:IsA("Clouds") then
+			set(inst, "Enabled", false)
+		end
+	end
+
+
+-- CCMenuLib part 4/12  (paste parts in order into ONE file named CCMenuLib.lua)
+	local function applyLighting()
+		if cfg.DisableShadows then
+			set(Lighting, "GlobalShadows", false)
+			table.insert(connections, Lighting:GetPropertyChangedSignal("GlobalShadows"):Connect(function()
+				if active and Lighting.GlobalShadows then
+					set(Lighting, "GlobalShadows", false)
+				end
+			end))
+		end
+		if cfg.CustomSky then
+			for _, inst in ipairs(Lighting:GetDescendants()) do
+				if inst:IsA("Sky") then
+					applySky(inst)
+				end
+			end
+		end
+	end
+
+	local function restore()
+		for _, c in ipairs(connections) do
+			pcall(function()
+				c:Disconnect()
+			end)
+		end
+		table.clear(connections)
+		for inst, rec in pairs(saved) do
+			for prop, boxed in pairs(rec) do
+				pcall(function()
+					inst[prop] = boxed[1]
+				end)
+			end
+		end
+		for inst, parent in pairs(removed) do
+			pcall(function()
+				inst.Parent = parent
+			end)
+		end
+		table.clear(removed)
+		saved = setmetatable({}, { __mode = "k" })
+		guardedSky = setmetatable({}, { __mode = "k" })
+		skyFaces = nil
+	end
+
+	function FpsBoost.stop()
+		if not active then
+			return
+		end
+		active = false
+		gen = gen + 1
+		restore()
+	end
+
+	function FpsBoost.start(c)
+		if active then
+			FpsBoost.stop()
+		end
+		cfg = c
+		active = true
+		gen = gen + 1
+		local myGen = gen
+		applyLighting()
+		-- first pass in batches so the game does not freeze, then keep up with new instances
+		task.spawn(function()
+			local list = Workspace:GetDescendants()
+			local batch = math.max(50, math.floor(cfg.BatchSize or 400))
+			for i = 1, #list do
+				if myGen ~= gen then
+					return
+				end
+				local inst = list[i]
+				if inst.Parent then
+					pcall(apply, inst)
+				end
+				if i % batch == 0 then
+					task.wait()
+				end
+			end
+			for _, inst in ipairs(Lighting:GetDescendants()) do
+				pcall(apply, inst)
+			end
+		end)
+		table.insert(connections, Workspace.DescendantAdded:Connect(function(inst)
+			task.defer(function()
+				if myGen == gen and inst.Parent then
+					pcall(apply, inst)
+				end
+			end)
+		end))
+		table.insert(connections, Lighting.DescendantAdded:Connect(function(inst)
+			task.defer(function()
+				if myGen == gen then
+					pcall(apply, inst)
+				end
+			end)
+		end))
+	end
+
+	function FpsBoost.isActive()
+		return active
+	end
+
+	if env.KuolFpsBoostRestore then
+		pcall(env.KuolFpsBoostRestore)
+	end
+	env.KuolFpsBoostRestore = FpsBoost.stop
+end
+
 local function CreateWindow(opts)
 	opts = opts or {}
 	local W = { Flags = {}, Elements = {}, Connections = {}, Visible = false }
@@ -608,21 +1503,50 @@ local function CreateWindow(opts)
 		BackgroundTransparency = 1,
 		Parent = main,
 	})
+	-- brand: logo on the far left, hub name and owner to the right of it
+	local titleText = opts.Title or "NOVA"
+	local LOGO_SZ = 40
+	local TEXT_X = LOGO_SZ + 8
+	local titleSize = 22
+	local maxTitleW = SIDE_W - TEXT_X - 2
+	local function measureTitle(sz)
+		return TextService:GetTextSize(titleText, sz, Enum.Font.GothamBlack, Vector2.new(1000, 40)).X
+	end
+	local titleW = measureTitle(titleSize)
+	if titleW > maxTitleW then
+		titleSize = math.max(11, math.floor(titleSize * maxTitleW / titleW))
+	end
+	local logoBox = create("Frame", {
+		Name = "BrandLogoBox",
+		Size = UDim2.fromOffset(LOGO_SZ, LOGO_SZ),
+		BackgroundColor3 = Theme.Control,
+		BackgroundTransparency = 0.2,
+		Parent = sidebar,
+	})
+	corner(logoBox, 12)
+	stroke(logoBox, Theme.Line, 0.88)
+	create("ImageLabel", {
+		Name = "BrandLogo",
+		Position = UDim2.fromOffset(2, 2),
+		Size = UDim2.new(1, -4, 1, -4),
+		Image = LOGO_ID,
+		ScaleType = Enum.ScaleType.Fit,
+		Parent = logoBox,
+	})
 	local logo = create("TextLabel", {
-		Position = UDim2.fromOffset(6, 0),
-		Size = UDim2.new(1, -6, 0, 34),
-		Text = opts.Title or "NOVA",
+		Position = UDim2.fromOffset(TEXT_X, 2),
+		Size = UDim2.fromOffset(maxTitleW, 22),
+		Text = titleText,
 		Font = Enum.Font.GothamBlack,
-		TextScaled = true,
+		TextSize = titleSize,
 		TextXAlignment = LEFT,
 		TextColor3 = WHITE,
 		Parent = sidebar,
 	})
-	create("UITextSizeConstraint", { MaxTextSize = 28, MinTextSize = 14, Parent = logo })
 	brandGradient(logo)
 	local subLogo = create("TextLabel", {
-		Position = UDim2.fromOffset(8, 35),
-		Size = UDim2.new(1, -8, 0, 14),
+		Position = UDim2.fromOffset(TEXT_X + 1, 24),
+		Size = UDim2.new(1, -(TEXT_X + 1), 0, 14),
 		Text = opts.SubTitle or "",
 		Font = Enum.Font.GothamBold,
 		TextSize = 11,
@@ -633,14 +1557,15 @@ local function CreateWindow(opts)
 	brandGradient(subLogo)
 
 	local catList = create("ScrollingFrame", {
-		Position = UDim2.fromOffset(0, 66),
-		Size = UDim2.new(1, 0, 0, WIN_H - 28 - 66 - 58),
+		Position = UDim2.fromOffset(0, 44),
+		Size = UDim2.new(1, 0, 0, WIN_H - 28 - 44 - 58),
 		AutomaticCanvasSize = AUTO_Y,
 		ScrollBarThickness = 0,
 		Parent = sidebar,
 	})
 	create("UIListLayout", { Padding = UDim.new(0, 8), SortOrder = BY_ORDER, Parent = catList })
 
+-- CCMenuLib part 5/12  (paste parts in order into ONE file named CCMenuLib.lua)
 	-- user card
 	local user = opts.User or {}
 	local userCard = create("Frame", {
@@ -733,9 +1658,11 @@ local function CreateWindow(opts)
 		Parent = main,
 	})
 	local pillHolder = create("Frame", { Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, Parent = tabBar })
+	-- search button: finds any page / tab / card / control by name
+	W.SearchIndex = {}
 	local sBtn = create("TextButton", {
 		AnchorPoint = Vector2.new(1, 0.5),
-		Position = UDim2.new(1, -38, 0.5, 0),
+		Position = UDim2.new(1, -76, 0.5, 0),
 		Size = UDim2.fromOffset(30, 30),
 		BackgroundColor3 = Theme.Panel,
 		BackgroundTransparency = 0.3,
@@ -743,23 +1670,240 @@ local function CreateWindow(opts)
 	})
 	corner(sBtn, 15)
 	stroke(sBtn, Theme.Line, 0.92)
-	local sIcon = makeIcon(sBtn, "settings", 14, Theme.Sub)
+	local sIcon = makeIcon(sBtn, "search", 14, Theme.Sub)
 	sBtn.MouseEnter:Connect(function()
 		sIcon.Tint(Theme.Text, 0.15)
+		tween(sBtn, 0.15, { BackgroundTransparency = 0.05 })
 	end)
 	sBtn.MouseLeave:Connect(function()
 		sIcon.Tint(Theme.Sub, 0.15)
+		tween(sBtn, 0.15, { BackgroundTransparency = 0.3 })
 	end)
+
+	local SP_W, ROW_H, MAX_ROWS = 280, 40, 6
+	local searchPanel = create("Frame", {
+		Name = "SearchPanel",
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.fromOffset(WIN_W - 14, 14 + 32 + 8),
+		Size = UDim2.fromOffset(SP_W, 44),
+		BackgroundColor3 = Theme.Popup,
+		Visible = false,
+		ZIndex = 120,
+		Parent = main,
+	})
+	corner(searchPanel, 14)
+	stroke(searchPanel, Theme.Line, 0.86)
+	local searchBox = create("TextBox", {
+		Position = UDim2.fromOffset(14, 7),
+		Size = UDim2.new(1, -28, 0, 30),
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Text = "",
+		PlaceholderText = "Search functions...",
+		PlaceholderColor3 = Theme.Dim,
+		TextColor3 = Theme.Text,
+		Font = Enum.Font.GothamMedium,
+		TextSize = 12,
+		TextXAlignment = LEFT,
+		ClearTextOnFocus = false,
+		Parent = searchPanel,
+	})
+	local resultList = create("ScrollingFrame", {
+		Position = UDim2.fromOffset(6, 44),
+		Size = UDim2.new(1, -12, 0, 0),
+		AutomaticCanvasSize = AUTO_Y,
+		ScrollBarThickness = 2,
+		Parent = searchPanel,
+	})
+	create("UIListLayout", { Padding = UDim.new(0, 2), SortOrder = BY_ORDER, Parent = resultList })
+	local resultRows = {}
+
+	local function clearResults()
+		for _, r in ipairs(resultRows) do
+			r:Destroy()
+		end
+		table.clear(resultRows)
+	end
+
+	local function sizeSearch(n)
+		local h = math.min(n, MAX_ROWS) * (ROW_H + 2)
+		resultList.Size = UDim2.new(1, -12, 0, h)
+		searchPanel.Size = UDim2.fromOffset(SP_W, 44 + (n > 0 and h + 6 or 0))
+	end
+
+	local function closeSearch()
+		searchPanel.Visible = false
+		searchBox:ReleaseFocus()
+		searchBox.Text = ""
+		clearResults()
+		sizeSearch(0)
+	end
+
+	local function flashRow(row)
+		if not row or not row.Parent then
+			return
+		end
+		local f = create("Frame", {
+			Name = "SearchFlash",
+			Position = UDim2.fromOffset(-6, -4),
+			Size = UDim2.new(1, 12, 1, 8),
+			BackgroundColor3 = WHITE,
+			BackgroundTransparency = 0.78,
+			Parent = row,
+		})
+		corner(f, 8)
+		tween(f, 1.3, { BackgroundTransparency = 1 })
+		task.delay(1.4, function()
+			f:Destroy()
+		end)
+	end
+
+	local function goTo(e)
+		closeSearch()
+		if e.Page.Cat and not e.Page.Cat.Expanded then
+			e.Page.Cat.Expanded = true
+			e.Page.Cat:Refresh(true)
+		end
+		W:SelectPage(e.Page)
+		if e.Tab then
+			e.Page:SelectTab(e.Tab)
+		end
+		if e.Row and e.Tab and e.Tab.Scroll then
+			task.delay(0.5, function()
+				local sc = e.Tab.Scroll
+				if e.Row.Parent and sc.Parent then
+					local dy = (e.Row.AbsolutePosition.Y - sc.AbsolutePosition.Y) / math.max(uiScale.Scale, 0.01)
+					sc.CanvasPosition = Vector2.new(0, math.max(sc.CanvasPosition.Y + dy - 10, 0))
+					flashRow(e.Row)
+				end
+			end)
+		end
+	end
+
+	local function scoreOf(name, q)
+		local n = string.lower(name)
+		if n == q then
+			return 4
+		elseif string.sub(n, 1, #q) == q then
+			return 3
+		elseif string.find(n, " " .. q, 1, true) then
+			return 2
+		elseif string.find(n, q, 1, true) then
+			return 1
+		end
+		return 0
+	end
+
+	local function runSearch()
+		clearResults()
+		local q = string.lower((string.gsub(searchBox.Text, "^%s*(.-)%s*$", "%1")))
+		if q == "" then
+			sizeSearch(0)
+			return
+		end
+		local found = {}
+		for idx, e in ipairs(W.SearchIndex) do
+			local sc = scoreOf(e.Name, q)
+			if sc == 0 and e.Path then
+				if string.find(string.lower(e.Path), q, 1, true) then
+					sc = 0.5
+				end
+			end
+			if sc > 0 then
+				found[#found + 1] = { e = e, sc = sc, idx = idx }
+			end
+		end
+		table.sort(found, function(a, b)
+			if a.sc ~= b.sc then
+				return a.sc > b.sc
+			end
+			return a.idx < b.idx
+		end)
+		local n = math.min(#found, 30)
+		if n == 0 then
+			local empty = create("TextLabel", {
+				Size = UDim2.new(1, 0, 0, ROW_H),
+				Text = "No results",
+				TextColor3 = Theme.Dim,
+				Parent = resultList,
+			})
+			resultRows[#resultRows + 1] = empty
+			sizeSearch(1)
+			return
+		end
+		for i = 1, n do
+			local e = found[i].e
+			local row = create("TextButton", {
+				Size = UDim2.new(1, 0, 0, ROW_H),
+				BackgroundColor3 = WHITE,
+				BackgroundTransparency = 1,
+				LayoutOrder = i,
+				Parent = resultList,
+			})
+			corner(row, 10)
+			create("TextLabel", {
+				Position = UDim2.fromOffset(10, 4),
+				Size = UDim2.new(1, -20, 0, 16),
+				Text = e.Name,
+				Font = Enum.Font.GothamBold,
+				TextXAlignment = LEFT,
+				TextTruncate = Enum.TextTruncate.AtEnd,
+				Parent = row,
+			})
+			create("TextLabel", {
+				Position = UDim2.fromOffset(10, 21),
+				Size = UDim2.new(1, -20, 0, 13),
+				Text = e.Path or "",
+				TextSize = 10,
+				TextColor3 = Theme.Dim,
+				TextXAlignment = LEFT,
+				TextTruncate = Enum.TextTruncate.AtEnd,
+				Parent = row,
+			})
+			row.MouseEnter:Connect(function()
+				tween(row, 0.12, { BackgroundTransparency = 0.9 })
+			end)
+			row.MouseLeave:Connect(function()
+				tween(row, 0.12, { BackgroundTransparency = 1 })
+			end)
+			row.MouseButton1Click:Connect(function()
+				goTo(e)
+			end)
+			resultRows[#resultRows + 1] = row
+		end
+		sizeSearch(n)
+	end
+
+	searchBox:GetPropertyChangedSignal("Text"):Connect(runSearch)
 	sBtn.MouseButton1Click:Connect(function()
-		if opts.OnSettings then
-			opts.OnSettings()
+		if searchPanel.Visible then
+			closeSearch()
+		else
+			searchPanel.Visible = true
+			searchBox:CaptureFocus()
 		end
 	end)
--- CCMenuLib part 3/8  (paste parts in order into ONE file named CCMenuLib.lua)
-	-- hide button
+	connect(UserInputService.InputBegan, function(input)
+		if searchPanel.Visible and isPress(input) then
+			local p = input.Position
+			if not inside(searchPanel, p) and not inside(sBtn, p) then
+				closeSearch()
+			end
+		end
+	end)
+	-- hiding the menu also closes the finder
+	local prevOnHide = W.SetVisible
+	function W:SetVisible(v)
+		if not v and searchPanel.Visible then
+			closeSearch()
+		end
+		prevOnHide(W, v)
+	end
+
+	-- hide button (minus): only hides the menu, tap the floating button to bring it back
 	local hideBtn = create("TextButton", {
 		AnchorPoint = Vector2.new(1, 0.5),
-		Position = UDim2.new(1, 0, 0.5, 0),
+		Position = UDim2.new(1, -38, 0.5, 0),
 		Size = UDim2.fromOffset(30, 30),
 		BackgroundColor3 = Theme.Panel,
 		BackgroundTransparency = 0.3,
@@ -778,6 +1922,121 @@ local function CreateWindow(opts)
 	end)
 	hideBtn.MouseButton1Click:Connect(function()
 		W:SetVisible(false)
+	end)
+
+	-- close button (X): asks first, then unloads the whole menu
+	local closeBtn = create("TextButton", {
+		AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(1, 0, 0.5, 0),
+		Size = UDim2.fromOffset(30, 30),
+		BackgroundColor3 = Theme.Panel,
+		BackgroundTransparency = 0.3,
+		Parent = tabBar,
+	})
+	corner(closeBtn, 15)
+	stroke(closeBtn, Theme.Line, 0.92)
+	local closeIcon = makeIcon(closeBtn, "cross", 12, Theme.Sub)
+	local DANGER = Color3.fromRGB(255, 96, 96)
+	closeBtn.MouseEnter:Connect(function()
+		closeIcon.Tint(DANGER, 0.15)
+		tween(closeBtn, 0.15, { BackgroundTransparency = 0.05 })
+	end)
+	closeBtn.MouseLeave:Connect(function()
+		closeIcon.Tint(Theme.Sub, 0.15)
+		tween(closeBtn, 0.15, { BackgroundTransparency = 0.3 })
+	end)
+
+-- CCMenuLib part 6/12  (paste parts in order into ONE file named CCMenuLib.lua)
+	-- confirmation dialog (English)
+	local confirmLayer = create("TextButton", {
+		Name = "CloseConfirm",
+		Size = UDim2.fromScale(1, 1),
+		BackgroundColor3 = Color3.new(0, 0, 0),
+		BackgroundTransparency = 1,
+		Visible = false,
+		AutoButtonColor = false,
+		ZIndex = 200,
+		Parent = main,
+	})
+	corner(confirmLayer, 18)
+	local dlg = create("Frame", {
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.fromOffset(320, 150),
+		BackgroundColor3 = Theme.Popup,
+		Parent = confirmLayer,
+	})
+	corner(dlg, 16)
+	stroke(dlg, Theme.Line, 0.84)
+	local dlgScale = create("UIScale", { Scale = 0.9, Parent = dlg })
+	create("TextLabel", {
+		Position = UDim2.fromOffset(20, 16),
+		Size = UDim2.new(1, -40, 0, 20),
+		Text = "Close " .. tostring(opts.Title or "menu") .. "?",
+		Font = Enum.Font.GothamBold,
+		TextSize = 15,
+		TextXAlignment = LEFT,
+		Parent = dlg,
+	})
+	create("TextLabel", {
+		Position = UDim2.fromOffset(20, 42),
+		Size = UDim2.new(1, -40, 0, 48),
+		Text = "This will turn off all features and unload the menu completely. You will need to run the script again to open it. To just hide it, use the minus button instead.",
+		TextSize = 11,
+		TextColor3 = Theme.Sub,
+		TextXAlignment = LEFT,
+		TextYAlignment = Enum.TextYAlignment.Top,
+		TextWrapped = true,
+		Parent = dlg,
+	})
+	local function dlgButton(text, x, color, textColor)
+		local b = create("TextButton", {
+			Position = UDim2.new(x, x == 0 and 20 or 4, 1, -46),
+			Size = UDim2.new(0.5, -24, 0, 32),
+			BackgroundColor3 = color,
+			Text = text,
+			Font = Enum.Font.GothamBold,
+			TextSize = 12,
+			TextColor3 = textColor,
+			Parent = dlg,
+		})
+		corner(b, 10)
+		stroke(b, Theme.Line, 0.9)
+		return b
+	end
+	local cancelBtn = dlgButton("Cancel", 0, Theme.Control, Theme.Text)
+	local confirmBtn = dlgButton("Close", 0.5, Color3.fromRGB(150, 44, 44), WHITE)
+
+	local function showConfirm(v)
+		if v then
+			confirmLayer.Visible = true
+			tween(confirmLayer, 0.2, { BackgroundTransparency = 0.45 })
+			tween(dlgScale, 0.28, { Scale = 1 }, Enum.EasingStyle.Back)
+		else
+			tween(confirmLayer, 0.15, { BackgroundTransparency = 1 })
+			tween(dlgScale, 0.15, { Scale = 0.9 })
+			task.delay(0.15, function()
+				confirmLayer.Visible = false
+			end)
+		end
+	end
+	closeBtn.MouseButton1Click:Connect(function()
+		showConfirm(true)
+	end)
+	cancelBtn.MouseButton1Click:Connect(function()
+		showConfirm(false)
+	end)
+	confirmBtn.MouseButton1Click:Connect(function()
+		-- switch every toggle off first so features stop running
+		for _, e in pairs(W.Elements) do
+			if type(e) == "table" and e.State == true and type(e.Set) == "function" then
+				pcall(e.Set, e, false)
+			end
+		end
+		if opts.OnClose then
+			pcall(opts.OnClose)
+		end
+		W:Destroy()
 	end)
 
 	local pagesHolder = create("Frame", {
@@ -1073,6 +2332,7 @@ local function CreateWindow(opts)
 			Parent = row,
 		})
 
+-- CCMenuLib part 7/12  (paste parts in order into ONE file named CCMenuLib.lua)
 		local function stepper(anchorX, kind, delta)
 			local b = create("TextButton", {
 				AnchorPoint = Vector2.new(anchorX, 0.5),
@@ -1143,7 +2403,7 @@ local function CreateWindow(opts)
 			local a = math.clamp((x - track.AbsolutePosition.X) / math.max(track.AbsoluteSize.X, 1), 0, 1)
 			s:Set(min + a * (max - min))
 		end
--- CCMenuLib part 4/8  (paste parts in order into ONE file named CCMenuLib.lua)
+
 		local hit = create("TextButton", {
 			Position = UDim2.fromOffset(16, 0),
 			Size = UDim2.new(1, -32, 1, 0),
@@ -1375,7 +2635,7 @@ local function CreateWindow(opts)
 	end
 
 	function W:AddCategory(name, iconKey, expanded, flat)
-		local cat = { Pages = {}, Expanded = (flat or expanded) and true or false }
+		local cat = { Name = name, Pages = {}, Expanded = (flat or expanded) and true or false }
 		categories[#categories + 1] = cat
 
 		local frame = create("Frame", {
@@ -1383,7 +2643,7 @@ local function CreateWindow(opts)
 			BackgroundColor3 = Theme.Panel,
 			BackgroundTransparency = 0.5,
 			ClipsDescendants = true,
-			LayoutOrder = flat and 0 or #categories,
+			LayoutOrder = flat and (#categories - 100) or #categories,
 			Parent = catList,
 		})
 		corner(frame, 14)
@@ -1449,9 +2709,14 @@ local function CreateWindow(opts)
 		end
 
 		function cat:AddPage(pname, picon)
-			local page = { Name = pname, Tabs = {} }
+			local page = { Name = pname, Tabs = {}, Cat = cat }
 			cat.Pages[#cat.Pages + 1] = page
+			W.SearchIndex[#W.SearchIndex + 1] = {
+				Name = pname, Page = page,
+				Path = (cat.Name ~= pname) and (tostring(cat.Name) .. "  >  " .. pname) or pname,
+			}
 
+-- CCMenuLib part 8/12  (paste parts in order into ONE file named CCMenuLib.lua)
 			local item = create("TextButton", {
 				Size = UDim2.new(1, 0, 0, ITEM_H),
 				BackgroundColor3 = WHITE,
@@ -1537,8 +2802,11 @@ local function CreateWindow(opts)
 			function page:AddTab(tname, ticon)
 				local tab = { Name = tname }
 				page.Tabs[#page.Tabs + 1] = tab
+				W.SearchIndex[#W.SearchIndex + 1] = {
+					Name = tname, Page = page, Tab = tab,
+					Path = ((cat.Name ~= pname) and (tostring(cat.Name) .. "  >  ") or "") .. pname .. "  >  " .. tname,
+				}
 
--- CCMenuLib part 5/8  (paste parts in order into ONE file named CCMenuLib.lua)
 				local pill = create("TextButton", {
 					Size = UDim2.fromOffset(0, 30),
 					AutomaticSize = AUTO_X,
@@ -1593,6 +2861,7 @@ local function CreateWindow(opts)
 					Parent = tab.Root,
 				})
 				pad(scroll, 0, 0, 6, 6)
+				tab.Scroll = scroll
 				create("UIListLayout", { SortOrder = BY_ORDER, Parent = scroll })
 				local cols = create("Frame", {
 					Size = UDim2.new(1, 0, 0, 0),
@@ -1806,6 +3075,7 @@ local function CreateWindow(opts)
 						})
 					end
 
+-- CCMenuLib part 9/12  (paste parts in order into ONE file named CCMenuLib.lua)
 					-- tap the row = copy its value to the clipboard
 					function card:AddCopy(o)
 						local r = newRow(28)
@@ -1848,6 +3118,45 @@ local function CreateWindow(opts)
 								tween(val, 0.2, { TextColor3 = Theme.Text })
 							end)
 						end)
+					end
+
+					-- search index: the card title and every named control
+					local basePath = ((cat.Name ~= pname) and (tostring(cat.Name) .. "  >  ") or "") .. pname .. "  >  " .. tname
+					if copts.Title and copts.Title ~= "" then
+						W.SearchIndex[#W.SearchIndex + 1] = {
+							Name = copts.Title, Page = page, Tab = tab, Row = header, Path = basePath,
+						}
+					end
+					local function lastRow()
+						for _, c in ipairs(body:GetChildren()) do
+							if c:IsA("Frame") and c.LayoutOrder == order then
+								return c
+							end
+						end
+					end
+					local function addEntry(nm)
+						if nm and nm ~= "" then
+							W.SearchIndex[#W.SearchIndex + 1] = {
+								Name = tostring(nm), Page = page, Tab = tab, Row = lastRow(),
+								Path = basePath .. (copts.Title and copts.Title ~= "" and ("  >  " .. copts.Title) or ""),
+							}
+						end
+					end
+					for _, method in ipairs({ "AddToggle", "AddSlider", "AddDropdown", "AddKeybind", "AddInput", "AddButton", "AddCopy" }) do
+						local orig = card[method]
+						card[method] = function(self, o)
+							local res = orig(self, o)
+							addEntry(o and o.Name)
+							return res
+						end
+					end
+					local origButtons = card.AddButtons
+					card.AddButtons = function(self, list)
+						local res = origButtons(self, list)
+						for _, b in ipairs(list or {}) do
+							addEntry(b.Name)
+						end
+						return res
 					end
 
 					return card
@@ -1934,7 +3243,6 @@ local function CreateWindow(opts)
 		return true
 	end
 
--- CCMenuLib part 6/8  (paste parts in order into ONE file named CCMenuLib.lua)
 	local function readCfg(name)
 		if diskOK() then
 			if fileExists(cfgPath(name)) then
@@ -2108,8 +3416,7 @@ local function CreateWindow(opts)
 
 	------------------------------------------------------------------
 	-- SETTINGS CATEGORY  (configs / interface colors / secret key)
-	-- Call Window:BuildSettings() after all your own categories. It returns the Settings page,
-	-- so you can add your own tabs:  local p = Window:BuildSettings(); p:AddTab("Name", "gear")
+	-- Call Window:BuildSettings() after all your own categories.
 	------------------------------------------------------------------
 	local PresetOrder = { "Silver", "Crimson", "Ocean", "Mint", "Violet", "Amber", "Rose", "Cyan" }
 	local Presets = {
@@ -2124,17 +3431,17 @@ local function CreateWindow(opts)
 	}
 
 	function W:BuildSettings()
-		local cat = W:AddCategory("Settings", "settings", false)
+		-- one flat sidebar item (next to Info) and ONE tab: everything is on a single page
+		local cat = W:AddCategory("Settings", "settings", true, true)
 		local page = cat:AddPage("Settings", "settings")
-		local cfgTab = page:AddTab("Configs", "settings")
-		local uiTab = page:AddTab("Theme", "visuals")
-		local keyTab = page:AddTab("Keys", "keyboard")
+		local tab = page:AddTab("Settings", "settings")
+		local F = W.Flags
 
-		-- ================= CONFIGS TAB =================
-		local mgr = cfgTab:AddCard({
+		-- ================= LEFT: CONFIG MANAGER =================
+		local mgr = tab:AddCard({
 			Title = "Config Manager", Subtitle = "Name, save and load your setups", Column = "Left",
 		})
-		local info = cfgTab:AddCard({
+		local info = tab:AddCard({
 			Title = "Autoload", Subtitle = "Applied every time the menu starts", Column = "Right",
 		})
 
@@ -2163,6 +3470,7 @@ local function CreateWindow(opts)
 			Text = W.DiskStorage and ("Saved to: " .. Store.Dir) or "Memory only: this executor has no file access",
 		})
 
+-- CCMenuLib part 10/12  (paste parts in order into ONE file named CCMenuLib.lua)
 		local function refresh(pick)
 			local names = W:ListConfigs()
 			list:SetOptions(names)
@@ -2239,9 +3547,9 @@ local function CreateWindow(opts)
 			end },
 		})
 
-		-- ================= INTERFACE TAB =================
-		local thm = uiTab:AddCard({
-			Title = "Theme", Subtitle = "Pick a preset or mix your own color", Column = "Left",
+		-- ================= LEFT: UI COLOR =================
+		local thm = tab:AddCard({
+			Title = "UI Color", Subtitle = "Pick a preset or mix your own color", Column = "Left",
 		})
 		local sr, sg, sb, pd
 
@@ -2295,19 +3603,9 @@ local function CreateWindow(opts)
 		sg = thm:AddSlider({ Name = "Green", Min = 0, Max = 255, Default = 238, Flag = "ui_g", Callback = applyCustom })
 		sb = thm:AddSlider({ Name = "Blue", Min = 0, Max = 255, Default = 242, Flag = "ui_b", Callback = applyCustom })
 
-		local win = uiTab:AddCard({
-			Title = "Window", Subtitle = "Size of the menu", Column = "Right",
-		})
-		win:AddSlider({
-			Name = "Menu Scale", Min = 60, Max = 130, Default = 100, Suffix = "%", Flag = "ui_scale",
-			Callback = function(v)
-				W:SetScale(v / 100)
-			end,
-		})
-
-		-- ================= KEYS TAB (secret open key) =================
-		local acc = keyTab:AddCard({
-			Title = "Menu Access", Subtitle = "Open the menu with a key of your choice", Column = "Left",
+		-- ================= LEFT: MENU ACCESS (secret key) + WINDOW =================
+		local acc = tab:AddCard({
+			Title = "Menu Access", Subtitle = "Secret open key for PC and menu size", Column = "Left",
 		})
 		local function access()
 			local hide = W.Flags.ui_hideButton and UserInputService.KeyboardEnabled
@@ -2331,10 +3629,140 @@ local function CreateWindow(opts)
 			Name = "Hide Open Button", Default = false, Flag = "ui_hideButton",
 			Callback = access,
 		})
+		acc:AddSlider({
+			Name = "Menu Scale", Min = 60, Max = 130, Default = 100, Suffix = "%", Flag = "ui_scale",
+			Callback = function(v)
+				W:SetScale(v / 100)
+			end,
+		})
 		acc:AddLabel({ Text = "PC only. Button hidden = menu opens with the key only." })
-		acc:AddLabel({ Text = "Esc / Backspace on a key box resets the Menu Key." })
+		acc:AddLabel({ Text = "Esc / Backspace on the key box resets it to RightShift." })
 
--- CCMenuLib part 7/8  (paste parts in order into ONE file named CCMenuLib.lua)
+		-- ================= RIGHT: INPUT DISPLAY =================
+		local idCard = tab:AddCard({
+			Title = "Input Display", Subtitle = "Keyboard and mouse overlay on screen",
+			Toggle = true, Default = false, Flag = "idOn", Column = "Right",
+			Callback = function(v)
+				InputDisplay.setEnabled(v)
+			end,
+		})
+		local function showChanged()
+			InputDisplay.setShow(F.idKeyboard ~= false, F.idMouse ~= false)
+		end
+		local function posChanged()
+			InputDisplay.setPosition((F.idX or 2) / 100, (F.idY or 60) / 100)
+		end
+		idCard:AddToggle({ Name = "Show Keyboard", Default = true, Flag = "idKeyboard", Callback = showChanged })
+		idCard:AddToggle({ Name = "Show Mouse", Default = true, Flag = "idMouse", Callback = showChanged })
+		idCard:AddSlider({
+			Name = "Size", Min = 20, Max = 120, Step = 1, Default = 55, Suffix = "%", Flag = "idScale",
+			Callback = function(v)
+				InputDisplay.setScale(v / 100)
+			end,
+		})
+		idCard:AddSlider({ Name = "Position X", Min = 0, Max = 95, Step = 1, Default = 2, Suffix = "%", Flag = "idX", Callback = posChanged })
+		idCard:AddSlider({ Name = "Position Y", Min = 0, Max = 95, Step = 1, Default = 60, Suffix = "%", Flag = "idY", Callback = posChanged })
+
+		local colCard = tab:AddCard({
+			Title = "Pressed Color", Subtitle = "Key and button color while pressed", Column = "Right",
+		})
+		local cr, cg, cb
+		local function colorChanged()
+			InputDisplay.setColor(Color3.fromRGB(cr.Value, cg.Value, cb.Value))
+		end
+		local COLOR_PRESETS = {
+			Blue = { 37, 68, 214 }, Red = { 220, 48, 48 }, Green = { 40, 180, 90 }, Purple = { 140, 80, 230 },
+			Orange = { 240, 140, 30 }, Pink = { 236, 96, 160 }, Cyan = { 30, 190, 210 }, White = { 235, 235, 240 },
+		}
+		colCard:AddDropdown({
+			Name = "Preset", Options = { "Blue", "Red", "Green", "Purple", "Orange", "Pink", "Cyan", "White", "Custom" },
+			Default = "Blue",
+			Callback = function(v)
+				local p = COLOR_PRESETS[v]
+				if p then
+					cr:Set(p[1])
+					cg:Set(p[2])
+					cb:Set(p[3])
+				end
+			end,
+		})
+		cr = colCard:AddSlider({ Name = "Red", Min = 0, Max = 255, Step = 1, Default = 37, Flag = "idR", Callback = colorChanged })
+		cg = colCard:AddSlider({ Name = "Green", Min = 0, Max = 255, Step = 1, Default = 68, Flag = "idG", Callback = colorChanged })
+		cb = colCard:AddSlider({ Name = "Blue", Min = 0, Max = 255, Step = 1, Default = 214, Flag = "idB", Callback = colorChanged })
+
+		-- ================= RIGHT: FIX LAG =================
+		local fbToken = 0
+		local fbStatus
+		local function boostCfg()
+			return {
+				DisableShadows = F.fbShadow == true,
+				StripTextures = F.fbTex == true,
+				CustomSky = F.fbSky == true,
+				ClearSkyLeftovers = F.fbClear == true,
+				KeepCharacters = F.fbKeep == true,
+				SkyId = tonumber(F.fbSkyId) or 11457610429,
+				BatchSize = F.fbBatch or 400,
+			}
+		end
+		local function boostStatus()
+			if not fbStatus then
+				return
+			end
+			if not FpsBoost.isActive() then
+				fbStatus:Set("Status: off (nothing changed)")
+				return
+			end
+			local on = {}
+			if F.fbShadow == true then
+				on[#on + 1] = "shadows"
+			end
+			if F.fbTex == true then
+				on[#on + 1] = "textures"
+			end
+			if F.fbSky == true then
+				on[#on + 1] = "sky"
+			end
+			fbStatus:Set("Status: ON  (" .. (#on > 0 and table.concat(on, ", ") or "nothing selected") .. ")")
+		end
+		-- an option changed while the switch is on: re-apply once things settle
+		local function boostRefresh()
+			if F.fbOn ~= true then
+				return
+			end
+			fbToken = fbToken + 1
+			local my = fbToken
+			task.delay(0.4, function()
+				if my == fbToken and F.fbOn == true then
+					FpsBoost.start(boostCfg())
+					boostStatus()
+				end
+			end)
+		end
+
+		local fbCard = tab:AddCard({
+			Title = "Fix Lag", Subtitle = "Lower graphics for FPS. Switch off = restore",
+			Toggle = true, Default = false, Flag = "fbOn", Column = "Right",
+			Callback = function(v)
+				fbToken = fbToken + 1
+				if v then
+					FpsBoost.start(boostCfg())
+				else
+					FpsBoost.stop()
+				end
+				boostStatus()
+			end,
+		})
+		fbCard:AddToggle({ Name = "Remove Shadows", Default = true, Flag = "fbShadow", Callback = boostRefresh })
+		fbCard:AddToggle({ Name = "Remove Textures", Default = true, Flag = "fbTex", Callback = boostRefresh })
+		fbCard:AddToggle({ Name = "Custom Sky", Default = true, Flag = "fbSky", Callback = boostRefresh })
+		fbCard:AddToggle({ Name = "Keep Characters Intact", Default = true, Flag = "fbKeep", Callback = boostRefresh })
+		fbCard:AddToggle({ Name = "Clear Sky Leftovers", Default = true, Flag = "fbClear", Callback = boostRefresh })
+		fbCard:AddInput({
+			Placeholder = "Sky asset ID", Default = "11457610429", MaxLength = 20, Flag = "fbSkyId", Callback = boostRefresh,
+		})
+		fbCard:AddSlider({ Name = "Batch Size", Min = 100, Max = 1000, Step = 50, Default = 400, Flag = "fbBatch", Callback = boostRefresh })
+		fbStatus = fbCard:AddLabel({ Text = "Status: off (nothing changed)" })
+
 		-- ================= FINISH =================
 		refresh()
 		W.DefaultData = { Flags = W:Serialize() }
@@ -2349,7 +3777,6 @@ local function CreateWindow(opts)
 		end
 		return page
 	end
-
 
 	------------------------------------------------------------------
 	-- INFO PAGE  (flat sidebar item, not inside a group)
@@ -2412,6 +3839,7 @@ local function CreateWindow(opts)
 		-- ============ LEFT: live ping / fps (stock style) ============
 		local net = tab:AddCard({ Title = "Connection", Subtitle = "Live ping and frame rate", Column = "Left" })
 
+-- CCMenuLib part 11/12  (paste parts in order into ONE file named CCMenuLib.lua)
 		local function makeStat(card, label, unit, goodUp, minSpan)
 			local r = card:AddCustom(54)
 			local s = { Values = {}, Unit = unit, GoodUp = goodUp, MinSpan = minSpan, Segs = {} }
@@ -2715,8 +4143,6 @@ local function CreateWindow(opts)
 			{ Rotation = 360 }
 		):Play()
 
-
--- CCMenuLib part 8/8  (paste parts in order into ONE file named CCMenuLib.lua)
 		-- monogram badge
 		local badge = create("Frame", {
 			AnchorPoint = Vector2.new(0, 0.5),
@@ -2736,6 +4162,20 @@ local function CreateWindow(opts)
 			Parent = badge,
 		})
 		brandGradient(mono)
+		local badgeLogo = create("ImageLabel", {
+			Name = "BrandLogo",
+			Size = UDim2.fromScale(1, 1),
+			Image = LOGO_ID,
+			ScaleType = Enum.ScaleType.Crop,
+			Parent = badge,
+		})
+		corner(badgeLogo, 15)
+		-- the letter stays as a fallback until the image has really loaded
+		local function syncMono()
+			mono.Visible = not badgeLogo.IsLoaded
+		end
+		badgeLogo:GetPropertyChangedSignal("IsLoaded"):Connect(syncMono)
+		syncMono()
 
 		-- brand text: Kuol on top, Hub below
 		local bTop = create("TextLabel", {
@@ -2787,6 +4227,7 @@ local function CreateWindow(opts)
 			tween(glow, 0.2, { BackgroundTransparency = 0.92 })
 		end)
 
+-- CCMenuLib part 12/12  (paste parts in order into ONE file named CCMenuLib.lua)
 		-- tap = toggle menu, hold + move = drag the button
 		fb.InputBegan:Connect(function(input)
 			if not isPress(input) then
@@ -2833,10 +4274,8 @@ end
 -- LIBRARY EXPORT
 ------------------------------------------------------------------
 local CCMenu = {
-	Version = "1.1",
+	Version = "1.2",
 	CreateWindow = CreateWindow,
 }
 
 return CCMenu
-
-
