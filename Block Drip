@@ -319,9 +319,10 @@ local vCard = vTab:AddCard({
 vCard:AddToggle({ Name = "Show Names", Default = true, Flag = "showNames" })
 vCard:AddToggle({ Name = "Show Distance", Default = false, Flag = "showDistance" })
 
--- Visuals > ESP  (added tab: per-feature toggles, level filters, range sliders)
+-- Visuals > ESP  (added tab: per-feature toggles, colours, level filters, range sliders)
 do
 	local LEVELS = { "Omega", "Legendary", "Epic", "Rare", "Uncommon", "Common", "Ammo", "Other" }
+	local COLORS = { "White", "Red", "Green", "Blue", "Purple", "Pink", "Yellow", "Orange", "Cyan", "Black" }
 	local espPage = visuals:AddPage("ESP", "visuals")
 
 	-- Players ----------------------------------------------------------
@@ -331,10 +332,14 @@ do
 		Title = "Player Info", Subtitle = "Shown on every player, no distance limit", Column = "Left",
 	})
 	info:AddToggle({ Name = "Names", Default = false, Flag = "vName" })
+	info:AddDropdown({ Name = "Name Color", Options = COLORS, Default = "White", Flag = "vNameColor" })
 	info:AddToggle({ Name = "Health", Default = false, Flag = "vHealth" })
 	info:AddToggle({ Name = "Distance", Default = false, Flag = "vDistance" })
+	info:AddDropdown({ Name = "Distance Color", Options = COLORS, Default = "White", Flag = "vDistColor" })
 	info:AddToggle({ Name = "Skeleton", Default = false, Flag = "vSkeleton" })
+	info:AddToggle({ Name = "Box 2D", Default = false, Flag = "vBox" })
 	info:AddToggle({ Name = "Profile Picture", Default = false, Flag = "vProfile" })
+	info:AddDropdown({ Name = "Profile Border Color", Options = COLORS, Default = "White", Flag = "vProfileColor" })
 
 	local stat = pTab:AddCard({
 		Title = "Status", Subtitle = "Safe zone / downed tags", Column = "Right",
@@ -346,9 +351,16 @@ do
 		Title = "Held Items", Subtitle = "Weapons and items players carry",
 		Toggle = true, Default = false, Flag = "vHeld", Column = "Right",
 	})
+	held:AddSlider({ Name = "Items Shown", Min = 1, Max = 6, Step = 1, Default = 3, Suffix = " items", Flag = "vItemCount" })
+	held:AddToggle({ Name = "Item Names", Default = true, Flag = "vItemNames" })
 	for _, lv in ipairs(LEVELS) do
 		held:AddToggle({ Name = lv, Default = true, Flag = "vHeldLv_" .. lv })
 	end
+
+	local veh = pTab:AddCard({
+		Title = "Vehicle", Subtitle = "Car icon, name and rarity, same row as items", Column = "Right",
+	})
+	veh:AddToggle({ Name = "Show Vehicle", Default = false, Flag = "vVehicle" })
 
 	-- World ------------------------------------------------------------
 	local wTab = espPage:AddTab("World", "limits")
@@ -368,7 +380,6 @@ do
 	})
 	near:AddSlider({ Name = "Range", Min = 10, Max = 200, Step = 5, Default = 70, Suffix = " studs", Flag = "vNearRange" })
 end
-
 
 local misc = Window:AddCategory("Misc", "misc")
 local mPage = misc:AddPage("General", "misc")
@@ -1903,15 +1914,14 @@ do
         local ring = new("Frame", gui, {
             AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
             Size = UDim2.fromOffset(ITEM.RingSize, ITEM.RingSize),
-            BackgroundColor3 = Color3.fromRGB(175, 85, 255), BackgroundTransparency = 0.85, BorderSizePixel = 0,
+            BackgroundColor3 = Color3.fromRGB(175, 85, 255), BackgroundTransparency = 1, BorderSizePixel = 0,
         })
-        new("UICorner", ring, { CornerRadius = UDim.new(1, 0) })
-        local ringStroke = new("UIStroke", ring, { Color = Color3.new(1, 1, 1), Thickness = 2 })
+        local ringStroke = new("UIStroke", ring, { Color = Color3.fromRGB(175, 85, 255), Thickness = 2 })
         new("UIGradient", ringStroke, {
             Color = ColorSequence.new({
                 ColorSequenceKeypoint.new(0, Color3.fromRGB(175, 85, 255)),
                 ColorSequenceKeypoint.new(0.5, Color3.fromRGB(215, 170, 255)),
-                ColorSequenceKeypoint.new(1, Color3.new(1, 1, 1)),
+                ColorSequenceKeypoint.new(1, Color3.fromRGB(175, 85, 255)),
             }),
             Rotation = 45,
         })
@@ -1979,7 +1989,7 @@ do
         Name = FEAT, Health = FEAT, Distance = FEAT, Skeleton = FEAT, Profile = FEAT, Items = FEAT,
         NameSize = 11, DistSize = 9, HpTextSize = 9,
         BarW = 90, BarH = 6, HpDrain = 4, HpRise = 8,
-        MaxItems = 3, CardW = 28, CardH = 28, CardGap = 8, ItemTextSize = 14,
+        MaxItems = 6, ShowCount = 3, ItemNames = true, Box = false, Vehicle = false, CardW = 28, CardH = 28, CardGap = 8, ItemTextSize = 14,
         AvatarSize = 33, SkelThick = 1.5,
         TopOffset = 2.8,
         BottomOffset = 3.2,
@@ -2198,6 +2208,14 @@ do
             jitter = math.random() * 0.1,
         }
         o.hpText.TextColor3 = Color3.fromRGB(225, 255, 230)
+        o.boxOut = new("Frame", gui, {
+            AnchorPoint = Vector2.new(0.5, 0.5), BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 1, Visible = false,
+        })
+        new("UIStroke", o.boxOut, { Color = Color3.new(0, 0, 0), Thickness = 1 })
+        o.boxIn = new("Frame", gui, {
+            AnchorPoint = Vector2.new(0.5, 0.5), BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 1, Visible = false,
+        })
+        new("UIStroke", o.boxIn, { Color = Color3.fromRGB(175, 85, 255), Thickness = 1 })
         for i = 1, 18 do
             local f = new("Frame", gui, {
                 AnchorPoint = Vector2.new(0.5, 0.5), BorderSizePixel = 0, BackgroundColor3 = WHITE,
@@ -2220,7 +2238,7 @@ do
         local o = objs[p]
         if not o then return end
         objs[p] = nil
-        for _, k in ipairs({ "name", "dist", "hpText", "hpBack", "hpFill", "av", "safePill", "downPill" }) do
+        for _, k in ipairs({ "name", "dist", "hpText", "hpBack", "hpFill", "av", "safePill", "downPill", "boxOut", "boxIn", "veh" }) do
             pcall(function() o[k]:Destroy() end)
         end
         for _, f in ipairs(o.bones) do pcall(function() f:Destroy() end) end
@@ -2340,6 +2358,134 @@ do
             f.Visible = drawn
         end
     end
+    local VEH_NAME_ATTR = { "DisplayName", "VehicleName", "CarName", "Name" }
+    local VEH_RARITY_ATTR = { "RarityName", "Rarity", "VehicleRarity", "CarRarity" }
+    local VEH_IMAGE_ATTR = { "ImageId", "Image", "Icon", "Thumbnail" }
+    local VEH_MAX_PARTS = 1500
+    local vehTemplates = {}
+    local function vehAttr(list, insts)
+        for _, inst in ipairs(insts) do
+            for _, a in ipairs(list) do
+                local v = inst:GetAttribute(a)
+                if type(v) == "string" and v ~= "" then return v end
+            end
+        end
+        return nil
+    end
+    local function vehModelOf(seat)
+        local m = seat:FindFirstAncestorOfClass("Model")
+        if not m then return nil end
+        while m.Parent and m.Parent:IsA("Model") and m.Parent ~= workspace do m = m.Parent end
+        return m
+    end
+    local function vehTemplate(name, model)
+        local tpl = vehTemplates[name]
+        if tpl ~= nil then return tpl end
+        tpl = false
+        local okC, clone = pcall(function() return model:Clone() end)
+        if okC and clone then
+            local parts = 0
+            for _, d in ipairs(clone:GetDescendants()) do
+                if d:IsA("BasePart") then
+                    parts = parts + 1
+                    d.Anchored = true
+                elseif d:IsA("LuaSourceContainer") or d:IsA("Sound") or d:IsA("ParticleEmitter") or d:IsA("Light") then
+                    d:Destroy()
+                end
+            end
+            if parts > 0 and parts <= VEH_MAX_PARTS then tpl = clone else clone:Destroy() end
+        end
+        vehTemplates[name] = tpl
+        return tpl
+    end
+    local function fillVehIcon(icon, model, name, color)
+        local imgId = vehAttr(VEH_IMAGE_ATTR, { model })
+        if imgId then
+            new("ImageLabel", icon, {
+                BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), Image = imgId, ScaleType = Enum.ScaleType.Fit,
+            })
+            return
+        end
+        local tpl = vehTemplate(name, model)
+        if tpl then
+            local vp = new("ViewportFrame", icon, {
+                Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, BorderSizePixel = 0,
+                Ambient = Color3.fromRGB(200, 200, 200), LightColor = Color3.new(1, 1, 1),
+            })
+            local m = tpl:Clone()
+            m.Parent = vp
+            local cam = new("Camera", vp, {})
+            vp.CurrentCamera = cam
+            local cf, size = m:GetBoundingBox()
+            local dir = cf:VectorToWorldSpace(Vector3.new(1, 0.45, 1).Unit)
+            cam.CFrame = CFrame.lookAt(cf.Position + dir * (size.Magnitude * 0.87), cf.Position)
+            return
+        end
+        new("TextLabel", icon, {
+            BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), Text = string.upper(string.sub(name, 1, 1)),
+            TextColor3 = color, Font = Enum.Font.GothamBold, TextSize = 14,
+        })
+    end
+    local function buildVehPill(model, name, color)
+        local okT, ts = pcall(function()
+            return TextService:GetTextSize(name, 13, Enum.Font.GothamBold, Vector2.new(400, 40))
+        end)
+        local tw = okT and ts.X or (#name * 8)
+        local w = math.clamp(math.ceil(tw) + 52, 70, 300)
+        local f = new("Frame", gui, {
+            AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(w, 28),
+            BackgroundColor3 = Color3.fromRGB(12, 12, 16), BackgroundTransparency = 0.1,
+            BorderSizePixel = 0, Visible = false,
+        })
+        new("UICorner", f, { CornerRadius = UDim.new(1, 0) })
+        new("UIStroke", f, { Color = color, Thickness = 1.5 })
+        local icon = new("Frame", f, {
+            AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 3, 0.5, 0), Size = UDim2.fromOffset(22, 22),
+            BackgroundColor3 = Color3.fromRGB(28, 28, 32), BorderSizePixel = 0, ClipsDescendants = true,
+        })
+        new("UICorner", icon, { CornerRadius = UDim.new(1, 0) })
+        new("UIStroke", icon, { Color = color, Thickness = 1.5 })
+        fillVehIcon(icon, model, name, color)
+        local dot = new("Frame", f, {
+            AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0, 32, 0.5, 0), Size = UDim2.fromOffset(4, 4),
+            BackgroundColor3 = color, BorderSizePixel = 0,
+        })
+        new("UICorner", dot, { CornerRadius = UDim.new(1, 0) })
+        new("TextLabel", f, {
+            BackgroundTransparency = 1, Position = UDim2.new(0, 40, 0, 0), Size = UDim2.new(1, -48, 1, 0),
+            Text = name, TextColor3 = Color3.new(1, 1, 1), Font = Enum.Font.GothamBold, TextSize = 13,
+            TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
+        })
+        return f, w
+    end
+    local function vehicleUpdate(o, hum, now)
+        if now >= (o.vehT or 0) then
+            o.vehT = now + 0.5
+            local seat = hum.SeatPart
+            local model = (seat and seat:IsA("BasePart")) and vehModelOf(seat) or nil
+            local name, color
+            if model then
+                local rar = vehAttr(VEH_RARITY_ATTR, { model, seat })
+                local isVeh = seat:IsA("VehicleSeat") or rar ~= nil or model:FindFirstChild("Wheels", true) ~= nil
+                if not isVeh then
+                    model = nil
+                else
+                    name = vehAttr(VEH_NAME_ATTR, { model, seat }) or model.Name
+                    if rar then rar = string.upper(string.sub(rar, 1, 1)) .. string.lower(string.sub(rar, 2)) end
+                    color = (rar and RARITY_COLORS[rar]) or DEFAULT_COLOR
+                end
+            end
+            if model ~= o.vehModel then
+                o.vehModel = model
+                if o.veh then pcall(function() o.veh:Destroy() end) o.veh = nil end
+                if model then
+                    local okB, f, w = pcall(buildVehPill, model, name, color)
+                    if okB and f then o.veh, o.vehW = f, w end
+                end
+            end
+        end
+        return o.veh ~= nil and o.vehModel ~= nil
+    end
     local function hide(o)
         if not o.visible then return end
         o.visible = false
@@ -2347,6 +2493,8 @@ do
         o.hpBack.Visible, o.hpFill.Visible = false, false
         o.av.Visible = false
         o.safePill.Visible, o.downPill.Visible = false, false
+        o.boxOut.Visible, o.boxIn.Visible = false, false
+        if o.veh then o.veh.Visible = false end
         hideBones(o)
         o.shown = nil
         for _, it in ipairs(o.items) do it.card.Visible = false it.label.Visible = false end
@@ -2386,6 +2534,11 @@ do
         local y = R(top.Y) - 3
         o.dist.Visible = CFG.Distance
         if CFG.Distance then
+            local dc = CFG.DistColor or WHITE
+            if o.distCol ~= dc then
+                o.distCol = dc
+                o.dist.TextColor3 = dc
+            end
             local d = math.floor(dist)
             if o.lastDist ~= d then
                 o.lastDist = d
@@ -2438,7 +2591,7 @@ do
                 o.lastName = p.DisplayName
                 o.name.Text = p.DisplayName
             end
-            local nameCol = isLocked and NAME_RED or (isExcluded and EXCL_GREEN or WHITE)
+            local nameCol = isLocked and NAME_RED or (isExcluded and EXCL_GREEN or CFG.NameColor or WHITE)
             if o.nameCol ~= nameCol then
                 o.nameCol = nameCol
                 o.name.TextColor3 = nameCol
@@ -2448,7 +2601,7 @@ do
         if CFG.Profile then
             local ay = (CFG.Name and (y - 15) or (y - 2)) - CFG.AvatarSize / 2
             o.av.Position = UDim2.fromOffset(cx, R(ay))
-            local avCol = isLocked and AVATAR_RED or WHITE
+            local avCol = isLocked and AVATAR_RED or CFG.AvatarColor or WHITE
             if o.avCol ~= avCol then
                 o.avCol = avCol
                 o.avStroke.Color = avCol
@@ -2470,11 +2623,24 @@ do
         if isDown then
             o.downPill.Position = UDim2.fromOffset(tx, y - 6)
         end
+        if CFG.Box then
+            local bh = math.max(R(bot.Y) - R(top.Y), 8)
+            local bw = R(bh * 0.55)
+            local bcy = R((top.Y + bot.Y) / 2)
+            o.boxIn.Size = UDim2.fromOffset(bw, bh)
+            o.boxIn.Position = UDim2.fromOffset(cx, bcy)
+            o.boxOut.Size = UDim2.fromOffset(bw + 2, bh + 2)
+            o.boxOut.Position = UDim2.fromOffset(cx, bcy)
+            o.boxIn.Visible, o.boxOut.Visible = true, true
+        else
+            o.boxIn.Visible, o.boxOut.Visible = false, false
+        end
         if CFG.Skeleton then
             drawSkeleton(o, char, head, cam, isLocked and SKEL_RED or (isExcluded and EXCL_GREEN or WHITE), dist, now)
         else
             hideBones(o)
         end
+        local nItems = 0
         if CFG.Items then
             if now >= o.itemT then
                 o.itemT = now + CFG.ItemRefresh + o.jitter
@@ -2500,13 +2666,22 @@ do
                     end
                 end
             end
-            local n = o.itemN
+            nItems = o.itemN
+        end
+        local vehOn = false
+        if CFG.Vehicle then
+            vehOn = vehicleUpdate(o, hum, now)
+        end
+        if CFG.Items or vehOn then
+            local n = nItems
             local itemsY = R(bot.Y) + CFG.CardH / 2 + 2
             local widths, totalW = {}, 0
             for i = 1, n do
-                widths[i] = math.max(CFG.CardW, o.items[i].label.TextBounds.X)
+                widths[i] = CFG.ItemNames == false and CFG.CardW or math.max(CFG.CardW, o.items[i].label.TextBounds.X)
                 totalW = totalW + widths[i] + (i > 1 and CFG.CardGap or 0)
             end
+            local vehW = vehOn and o.vehW or 0
+            if vehOn then totalW = totalW + vehW + (n > 0 and CFG.CardGap or 0) end
             local x = cx - totalW / 2
             for i = 1, CFG.MaxItems do
                 local it = o.items[i]
@@ -2515,16 +2690,21 @@ do
                     it.card.Position = UDim2.fromOffset(mid, itemsY)
                     it.label.Position = UDim2.fromOffset(mid, itemsY + CFG.CardH / 2 + 1)
                     it.card.Visible = true
-                    it.label.Visible = true
+                    it.label.Visible = CFG.ItemNames ~= false
                     x = x + widths[i] + CFG.CardGap
                 else
                     it.card.Visible = false
                     it.label.Visible = false
                 end
             end
+            if vehOn then
+                o.veh.Position = UDim2.fromOffset(R(x + vehW / 2), itemsY)
+                o.veh.Visible = true
+            end
         else
             for _, it in ipairs(o.items) do it.card.Visible = false it.label.Visible = false end
         end
+        if not vehOn and o.veh then o.veh.Visible = false end
     end
     local NEAR = {
         Enabled = true,
@@ -2712,6 +2892,12 @@ do
             Basic = "Ammo", Advanced = "Ammo", Superior = "Ammo", Elite = "Ammo",
         }
         local LEVELS = { "Omega", "Legendary", "Epic", "Rare", "Uncommon", "Common", "Ammo", "Other" }
+        local COLOR = {
+            White = Color3.fromRGB(255, 255, 255), Red = Color3.fromRGB(255, 50, 50), Green = Color3.fromRGB(80, 255, 120),
+            Blue = Color3.fromRGB(60, 140, 255), Purple = Color3.fromRGB(175, 85, 255), Pink = Color3.fromRGB(255, 105, 180),
+            Yellow = Color3.fromRGB(255, 225, 60), Orange = Color3.fromRGB(255, 150, 40), Cyan = Color3.fromRGB(60, 230, 255),
+            Black = Color3.fromRGB(0, 0, 0),
+        }
         local function levelOf(name, attrRarity)
             local map = env.ItemRarityMap
             local r = (map and map[name]) or RARITY[name] or attrRarity
@@ -2727,13 +2913,14 @@ do
             local tmp = {}
             local saved = CFG.MaxItems
             CFG.MaxItems = 12
+            local limit = math.clamp(tonumber(FL.vItemCount) or CFG.ShowCount or 3, 1, MAX_SLOTS)
             local ok, n = pcall(baseCollect, char, player, tmp)
             CFG.MaxItems = saved
             if not ok then return 0 end
             local k = 0
             for i = 1, n do
                 local e = tmp[i]
-                if e and k < MAX_SLOTS and levelOn("vHeldLv_", levelOf(e.name)) then
+                if e and k < limit and levelOn("vHeldLv_", levelOf(e.name)) then
                     k = k + 1
                     out[k] = e
                 end
@@ -2748,6 +2935,13 @@ do
             CFG.Skeleton = FL.vSkeleton == true
             CFG.Profile = FL.vProfile == true
             CFG.Items = FL.vHeld == true
+            CFG.Box = FL.vBox == true
+            CFG.Vehicle = FL.vVehicle == true
+            CFG.ItemNames = FL.vItemNames ~= false
+            CFG.ShowCount = tonumber(FL.vItemCount) or 3
+            CFG.NameColor = COLOR[FL.vNameColor]
+            CFG.DistColor = COLOR[FL.vDistColor]
+            CFG.AvatarColor = COLOR[FL.vProfileColor]
             NEAR.Enabled = FL.vNear == true
             NEAR.Range = tonumber(FL.vNearRange) or 70
             ITEM.Enabled = FL.vDrop == true
@@ -2759,6 +2953,7 @@ do
             -- held-item level change -> force every player to re-collect
             local parts = {}
             for i, lv in ipairs(LEVELS) do parts[i] = tostring(FL["vHeldLv_" .. lv]) end
+            parts[#parts + 1] = tostring(FL.vItemCount)
             local sig = table.concat(parts, ",")
             if sig ~= heldSig then
                 heldSig = sig
