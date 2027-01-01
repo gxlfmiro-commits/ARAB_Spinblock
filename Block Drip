@@ -82,6 +82,7 @@ saCard:AddToggle({ Name = "Skip Downed Players", Default = false, Flag = "saSkip
 saCard:AddSlider({ Name = "Lock Range", Min = 100, Max = 1500, Step = 10, Default = 1500, Suffix = " st", Flag = "saRange" })
 -- ไล่ต่อเนื่อง 100 -> 1 : 100 = หัว, 80 = คอ, 50 = เอว, 1 = เท้า
 saCard:AddSlider({ Name = "Hit Height", Min = 1, Max = 100, Step = 1, Default = 100, Flag = "saHitPos" })
+saCard:AddToggle({ Name = "Lock Part Nearest Crosshair", Default = false, Flag = "saNearPart" })
 saCard:AddLabel({ Text = "100 Head | 80 Neck | 50 Waist | 1 Feet" })
 saCard:AddSlider({ Name = "Skip Low Health", Min = 0, Max = 30, Step = 1, Default = 0, Suffix = " HP", Flag = "saMinHp" })
 saCard:AddToggle({ Name = "Shotgun: Keep Pellet Spread", Default = true, Flag = "saKeepSpread" })
@@ -232,6 +233,8 @@ lineCard:AddToggle({ Name = "Hide Lines", Default = false, Flag = "saHideLines" 
 -- Marker ที่ปลายเส้นแดง: Square (เดิม) หรือ Circle
 lineCard:AddDropdown({ Name = "Line Marker", Options = { "Square", "Circle" }, Default = "Square", Flag = "saMarker" })
 lineCard:AddToggle({ Name = "Bullet Tracer", Default = true, Flag = "saTracer" })
+lineCard:AddToggle({ Name = "Hide Game Bullet Lines", Default = false, Flag = "saHideBullets" })
+lineCard:AddToggle({ Name = "Rainbow Lock Line", Default = false, Flag = "saLineRainbow" })
 lineCard:AddToggle({ Name = "Ui Hit Damage", Default = true, Flag = "saHitGui" })
 -- SA_Part2_Core.lua  (~350 บรรทัด)
 -- วางต่อท้ายไฟล์ UI (ท้ายสุดของสคริปต์ หลังบล็อก ESP)
@@ -294,6 +297,7 @@ lineCard:AddToggle({ Name = "Ui Hit Damage", Default = true, Flag = "saHitGui" }
 		C.SkipDowned = f.saSkipDowned == true
 		C.MaxDistance = f.saRange or 1500
 		C.HitPercent = f.saHitPos or 100
+		C.NearPart = f.saNearPart == true
 		C.MinHealthSkip = f.saMinHp or 0
 		C.ShowFOV = f.saShowFov ~= false
 		local shp = tostring(opt(f.saShape, "Circle"))
@@ -303,6 +307,8 @@ lineCard:AddToggle({ Name = "Ui Hit Damage", Default = true, Flag = "saHitGui" }
 		C.FOV = f.saFov or 250
 		C.FOVMode = (opt(f.saFovMode, "Center") == "Mouse") and "Mouse" or "Center"
 		C.HideLines = f.saHideLines == true
+		C.LineRainbow = f.saLineRainbow == true
+		C.HideBullets = f.saHideBullets == true
 		C.MarkerCircle = opt(f.saMarker, "Square") == "Circle"
 		C.TracerEnabled = f.saTracer ~= false
 		C.HitGui = f.saHitGui ~= false
@@ -391,6 +397,8 @@ lineCard:AddToggle({ Name = "Ui Hit Damage", Default = true, Flag = "saHitGui" }
 		return true
 	end
 
+	SA.blockedFrom = blockedFrom
+
 	local BODY = { "Head", "UpperTorso", "Torso", "LowerTorso", "HumanoidRootPart",
 		"LeftUpperLeg", "LeftLowerLeg", "LeftFoot", "RightUpperLeg", "RightLowerLeg", "RightFoot",
 		"Left Leg", "Right Leg" }
@@ -435,6 +443,10 @@ lineCard:AddToggle({ Name = "Ui Hit Damage", Default = true, Flag = "saHitGui" }
 			if ok and same == true then return nil end
 		end
 		local camPos = workspace.CurrentCamera.CFrame.Position
+		if C.NearPart and not C.Exact and SA.nearestToScreen then -- lock the part closest to the crosshair
+			local np, npos = SA.nearestToScreen(char, camPos)
+			if np then return np, npos end
+		end
 		local tries = {}
 		local main = bodyPoint(char)
 		if main then tries[1] = main end
@@ -537,23 +549,6 @@ lineCard:AddToggle({ Name = "Ui Hit Damage", Default = true, Flag = "saHitGui" }
 		return kind
 	end
 
-	-- Shotgun: rotate the whole pellet cone onto the target instead of collapsing every pellet into one ray
-	function SA.isShotgun()
-		local char = LP.Character
-		local tool = char and char:FindFirstChildOfClass("Tool")
-		if not tool then return false end
-		local n = tool:GetAttribute("Pellets") or tool:GetAttribute("PelletCount") or tool:GetAttribute("BulletsPerShot")
-		if type(n) == "number" and n > 1 then return true end
-		local g = C.Shotguns and C.Shotguns[tool.Name]
-		return type(g) == "number" and g > 1
-	end
-	function SA.spreadDir(orig, target)
-		local look = workspace.CurrentCamera.CFrame.LookVector
-		if orig.Magnitude < 0.01 or math.abs(look.Y) > 0.999 or math.abs(target.Y) > 0.999 then return target end
-		local rot = CFrame.lookAt(Vector3.zero, target) * CFrame.lookAt(Vector3.zero, look):Inverse()
-		return rot:VectorToWorldSpace(orig.Unit).Unit
-	end
-
 	local function rewriteHit(args, part)
 		local changed = false
 		local i = 1
@@ -604,7 +599,7 @@ lineCard:AddToggle({ Name = "Ui Hit Damage", Default = true, Flag = "saHitGui" }
 		if delta.Magnitude <= 0.1 then return nil end
 
 		local dir = delta.Unit
-		if C.KeepSpread and SA.isShotgun() then dir = SA.spreadDir(a1, dir) end
+		if C.KeepSpread and SA.isShotgun and SA.isShotgun() then dir = SA.spreadDir(a1, dir) end
 		args[1] = dir
 		args[2] = part
 		if typeof(a3) == "Vector3" and (a3 - camPos).Magnitude >= 50 then args[3] = aim end
@@ -784,7 +779,7 @@ end)()
 		line.Size = UDim2.fromOffset(math.ceil(len), C.LineThick)
 		line.Position = UDim2.fromOffset((a.X + e.X) / 2, (a.Y + e.Y) / 2)
 		line.Rotation = math.deg(math.atan2(w.Y, w.X))
-		line.BackgroundColor3 = C.LineColor
+		line.BackgroundColor3 = C.LineRainbow and Color3.fromHSV((os.clock() * C.RainbowSpeed) % 1, 1, 1) or C.LineColor
 		line.BackgroundTransparency = C.LineTransparency
 	end
 
@@ -817,6 +812,7 @@ end)()
 			beam.Transparency = NumberSequence.new(0)
 			beam.Width0, beam.Width1 = C.TracerWidth, C.TracerWidth
 			beam.Color = ColorSequence.new(C.TracerStartColor, C.TracerEndColor)
+			beam:SetAttribute("SA_Tracer", true)
 			beam.Parent = p0
 			Debris:AddItem(p0, C.TracerLife)
 			Debris:AddItem(p1, C.TracerLife)
@@ -1225,6 +1221,89 @@ end)()
 		end)
 	end
 end)()
+
+-- ===== extras: shotgun spread, nearest-part lock, hide game bullet lines =====
+;(function()
+	local Players = game:GetService("Players")
+	local LP = Players.LocalPlayer
+	local env = (typeof(getgenv) == "function" and getgenv()) or _G
+	local SA = env.SA
+	if not SA or not SA.active then return end
+	local C = SA.cfg
+
+	-- Shotgun: rotate the whole pellet cone onto the target instead of collapsing every pellet into one ray
+	function SA.isShotgun()
+		local char = LP.Character
+		local tool = char and char:FindFirstChildOfClass("Tool")
+		if not tool then return false end
+		local n = tool:GetAttribute("Pellets") or tool:GetAttribute("PelletCount") or tool:GetAttribute("BulletsPerShot")
+		if type(n) == "number" and n > 1 then return true end
+		local g = C.Shotguns and C.Shotguns[tool.Name]
+		return type(g) == "number" and g > 1
+	end
+	function SA.spreadDir(orig, target)
+		local look = workspace.CurrentCamera.CFrame.LookVector
+		if orig.Magnitude < 0.01 or math.abs(look.Y) > 0.999 or math.abs(target.Y) > 0.999 then return target end
+		local rot = CFrame.lookAt(Vector3.zero, target) * CFrame.lookAt(Vector3.zero, look):Inverse()
+		return rot:VectorToWorldSpace(orig.Unit).Unit
+	end
+
+	-- Lock Part Nearest Crosshair: the body part closest to the screen centre (or mouse) becomes the target
+	local NEAR = { "Head", "UpperTorso", "Torso", "LowerTorso", "HumanoidRootPart",
+		"LeftUpperArm", "LeftLowerArm", "LeftHand", "RightUpperArm", "RightLowerArm", "RightHand",
+		"LeftUpperLeg", "LeftLowerLeg", "LeftFoot", "RightUpperLeg", "RightLowerLeg", "RightFoot",
+		"Left Arm", "Right Arm", "Left Leg", "Right Leg" }
+	function SA.nearestToScreen(char, camPos)
+		local cam = workspace.CurrentCamera
+		local c, cand = SA.center(cam), {}
+		for _, n in ipairs(NEAR) do
+			local p = char:FindFirstChild(n)
+			if p and p:IsA("BasePart") then
+				local v, on = cam:WorldToViewportPoint(p.Position)
+				if on and v.Z > 0 then cand[#cand + 1] = { p, (v.X - c.X) ^ 2 + (v.Y - c.Y) ^ 2 } end
+			end
+		end
+		table.sort(cand, function(a, b) return a[2] < b[2] end)
+		for _, e in ipairs(cand) do
+			local pos = e[1].Position
+			if (pos - camPos).Magnitude <= C.MaxDistance and (not C.WallCheck or not SA.blockedFrom(camPos, pos, char)) then
+				return e[1], pos
+			end
+		end
+		return nil
+	end
+
+	-- Hide Game Bullet Lines: switch off Beams / Trails / tracer parts the game spawns (our own tracer has its own toggle)
+	local function kill(inst)
+		if not inst.Parent or inst:GetAttribute("SA_Tracer") then return end
+		if inst:IsA("Beam") or inst:IsA("Trail") then
+			inst.Enabled = false
+		elseif inst:IsA("BasePart") then
+			local nm = inst.Name:lower()
+			if nm:find("tracer", 1, true) or nm:find("bullet", 1, true) then inst.Transparency = 1 end
+		end
+	end
+	local function onAdded(inst)
+		if inst:IsA("Beam") or inst:IsA("Trail") or inst:IsA("BasePart") then
+			task.defer(kill, inst)
+			task.delay(0.1, kill, inst) -- the game may set properties after parenting
+		end
+	end
+	local conn
+	task.spawn(function()
+		while SA.alive do
+			if C.HideBullets and not conn then
+				conn = workspace.DescendantAdded:Connect(onAdded)
+				SA.conns[#SA.conns + 1] = conn
+			elseif not C.HideBullets and conn then
+				conn:Disconnect()
+				conn = nil
+			end
+			task.wait(0.5)
+		end
+	end)
+end)()
+
 
 -- Gun Mods ---------------------------------------------------------
 local gunPage = combat:AddPage("Gun Mods", "gear")
