@@ -1558,7 +1558,6 @@ local CCMenu = (function()
 				BackgroundTransparency = 1,
 				Parent = row,
 			})
-
 -- UI part 5/10  (paste parts in order into ONE file named UI.lua)
 			local function stepper(anchorX, kind, delta)
 				local b = create("TextButton", {
@@ -1942,6 +1941,7 @@ local CCMenu = (function()
 					Name = pname, Page = page,
 					Path = (cat.Name ~= pname) and (tostring(cat.Name) .. "  >  " .. pname) or pname,
 				}
+
 -- UI part 6/10  (paste parts in order into ONE file named UI.lua)
 				local item = create("TextButton", {
 					Size = UDim2.new(1, 0, 0, ITEM_H),
@@ -2740,7 +2740,6 @@ local CCMenu = (function()
 				corner(s.Dot, 4)
 				return s
 			end
-
 -- UI part 8/10  (paste parts in order into ONE file named UI.lua)
 			-- the chart zooms to the recent min/max, so small changes look big
 			local function draw(s)
@@ -3525,7 +3524,6 @@ heldCard:AddButtons({
 })
 heldCard:AddButton({ Name = "Dump Held Gun (for debugging)", Callback = function() GunActions.dump() end })
 GunUI.msg = heldCard:AddLabel({ Text = "Ready" })
-
 -- UI part 10/10  (paste parts in order into ONE file named UI.lua)
 local invCard = gunTab:AddCard({
 	Title = "Inventory", Subtitle = "Guns in your backpack and hands", Column = "Right",
@@ -3687,6 +3685,8 @@ if type(getgenv) == "function" then
 end
 
 return { Window = Window, CCMenu = CCMenu, GunUI = GunUI, GunActions = GunActions, SA = SA }
+
+
 
 
 
