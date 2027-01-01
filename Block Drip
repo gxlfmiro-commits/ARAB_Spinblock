@@ -52,6 +52,114 @@ local Window = CCMenu.CreateWindow({
 
 -- Combat ---------------------------------------------------------
 local combat = Window:AddCategory("Combat", "combat", true)
+-- CCMenu_script part 1/4  (paste parts in order into ONE script)
+--[[
+	KUOL HUB  -  your script  (uses the CCMenu library, WindUI style)
+
+	1) Host CCMenuLib.lua (GitHub raw / Pastebin raw)  ->  paste the link in LIB_URL
+	   OR save CCMenuLib.lua into your executor workspace and leave LIB_URL empty.
+	2) Build the menu below, then write your own functions in the
+	   "YOUR FUNCTIONS" section at the bottom of this file.
+	   (Gun Mods = Combat > Gun Mods. Settings, Input Display and Fix Lag are built into the library.)
+]]
+
+local LIB_URL = "https://raw.githubusercontent.com/gxlfmiro-commits/ARAB_Spinblock/refs/heads/main/CCMenu.testUi" -- e.g. "https://raw.githubusercontent.com/<you>/<repo>/main/CCMenuLib.lua"
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local LocalPlayer = Players.LocalPlayer
+
+local function loadLib()
+	local src
+	if LIB_URL ~= "" then
+		local ok, res = pcall(function()
+			return game:HttpGet(LIB_URL)
+		end)
+		if ok then
+			src = res
+		end
+	end
+	if not src and type(readfile) == "function" then
+		local ok, res = pcall(readfile, "CCMenuLib.lua")
+		if ok then
+			src = res
+		end
+	end
+	assert(src, "CCMenu library not found: set LIB_URL or save CCMenuLib.lua in the workspace")
+	local fn, err = loadstring(src)
+	assert(fn, "CCMenu library failed to compile: " .. tostring(err))
+	return fn()
+end
+local CCMenu = loadLib()
+
+------------------------------------------------------------------
+-- MENU
+------------------------------------------------------------------
+------------------------------------------------------------------
+local Window = CCMenu.CreateWindow({
+	Title = "AITRNBU Hub",
+	SubTitle = "By KONPOK8",
+	User = { Name = LocalPlayer.DisplayName, Sub = "Days left: 15", Badge = "Paid" },
+	ToggleKey = Enum.KeyCode.RightShift,
+})
+
+-- Combat ---------------------------------------------------------
+local combat = Window:AddCategory("Combat", "combat", true)
+-- CCMenu_script part 1/4  (paste parts in order into ONE script)
+--[[
+	KUOL HUB  -  your script  (uses the CCMenu library, WindUI style)
+
+	1) Host CCMenuLib.lua (GitHub raw / Pastebin raw)  ->  paste the link in LIB_URL
+	   OR save CCMenuLib.lua into your executor workspace and leave LIB_URL empty.
+	2) Build the menu below, then write your own functions in the
+	   "YOUR FUNCTIONS" section at the bottom of this file.
+	   (Gun Mods = Combat > Gun Mods. Settings, Input Display and Fix Lag are built into the library.)
+]]
+
+local LIB_URL = "https://raw.githubusercontent.com/gxlfmiro-commits/ARAB_Spinblock/refs/heads/main/CCMenu.testUi" -- e.g. "https://raw.githubusercontent.com/<you>/<repo>/main/CCMenuLib.lua"
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local LocalPlayer = Players.LocalPlayer
+
+local function loadLib()
+	local src
+	if LIB_URL ~= "" then
+		local ok, res = pcall(function()
+			return game:HttpGet(LIB_URL)
+		end)
+		if ok then
+			src = res
+		end
+	end
+	if not src and type(readfile) == "function" then
+		local ok, res = pcall(readfile, "CCMenuLib.lua")
+		if ok then
+			src = res
+		end
+	end
+	assert(src, "CCMenu library not found: set LIB_URL or save CCMenuLib.lua in the workspace")
+	local fn, err = loadstring(src)
+	assert(fn, "CCMenu library failed to compile: " .. tostring(err))
+	return fn()
+end
+local CCMenu = loadLib()
+
+------------------------------------------------------------------
+-- MENU
+------------------------------------------------------------------
+------------------------------------------------------------------
+local Window = CCMenu.CreateWindow({
+	Title = "AITRNBU Hub",
+	SubTitle = "By KONPOK8",
+	User = { Name = LocalPlayer.DisplayName, Sub = "Days left: 15", Badge = "Paid" },
+	ToggleKey = Enum.KeyCode.RightShift,
+})
+
+-- Combat ---------------------------------------------------------
+local combat = Window:AddCategory("Combat", "combat", true)
 -- SA_Part1_UI.lua  (~125 บรรทัด)  [v2]
 -- วางแทรก "ก่อน" บรรทัดนี้ในไฟล์ UI:   -- Other categories ----
 -- (ตรงนั้นตัวแปร `combat` และ `Window` มีแล้ว)
@@ -87,12 +195,11 @@ saCard:AddSlider({ Name = "Skip Low Health", Min = 0, Max = 30, Step = 1, Defaul
 
 -- Aim Lock = ดึงกล้องไปที่เป้า (ไม่เกี่ยวกับ Silent Aim เปิดแยกได้)
 local lockCard = saMain:AddCard({
-	Title = "Aim Lock", Subtitle = "Pull the camera to the target",
+	Title = "Aim Lock", Subtitle = "PC: press the lock key to lock / unlock | Mobile: Lock button",
 	Toggle = true, Default = false, Flag = "saLock", Column = "Right",
 })
 lockCard:AddSlider({ Name = "Camera Pull Strength", Min = 1, Max = 100, Step = 1, Default = 40, Suffix = "%", Flag = "saPull" })
-lockCard:AddToggle({ Name = "Hold Right Click to Lock (PC)", Default = true, Flag = "saRightClick" })
-lockCard:AddToggle({ Name = "Right Click = Toggle On/Off", Default = false, Flag = "saRightToggle" })
+lockCard:AddKeybind({ Name = "Lock Key (PC)", Default = Enum.KeyCode.F, Flag = "saLockKey" })
 lockCard:AddToggle({ Name = "Show Lock Button (Mobile)", Default = UserInputService.TouchEnabled, Flag = "saLockBtn" })
 
 -- Exclude Players: dropdown เลือกได้หลายคน (กดเลือก/ยกเลิกได้ทีละคน) คนที่เลือกจะไม่ถูกยิง/ไม่ถูกล็อก
@@ -217,8 +324,8 @@ local fovCard = saVis:AddCard({
 	Title = "FOV", Subtitle = "Targeting field and its shape", Column = "Left",
 })
 fovCard:AddToggle({ Name = "Show FOV", Default = true, Flag = "saShowFov" })
--- Circle = วงกลมเดิม | Octagon (8) = 8 เหลี่ยม (ใช้พื้นที่ 8 เหลี่ยมจริงในการเลือกเป้า)
-fovCard:AddDropdown({ Name = "FOV Shape", Options = { "Circle", "Octagon (8)" }, Default = "Circle", Flag = "saShape" })
+-- Circle = วงกลมเดิม | Decagon (10) = 10 เหลี่ยม (ใช้พื้นที่ 10 เหลี่ยมจริงในการเลือกเป้า)
+fovCard:AddDropdown({ Name = "FOV Shape", Options = { "Circle", "Decagon (10)" }, Default = "Circle", Flag = "saShape" })
 -- Rainbow: วงกลม = ไล่สีวิ่งวนเหมือนเดิม | 8 เหลี่ยม = แต่ละเหลี่ยมเปลี่ยนสีไปเรื่อยๆ
 fovCard:AddToggle({ Name = "FOV Rainbow", Default = false, Flag = "saRainbow" })
 fovCard:AddSlider({ Name = "Rainbow Speed", Min = 5, Max = 100, Step = 5, Default = 30, Suffix = "%", Flag = "saRainbowSpd" })
@@ -248,7 +355,7 @@ lineCard:AddToggle({ Name = "Ui Hit Damage", Default = true, Flag = "saHitGui" }
 
 	SA.alive = true
 	SA.conns, SA.restores = {}, {}
-	SA.POLY0 = -math.pi / 2 + math.pi / 8 -- มุมจุดยอดแรกของ 8 เหลี่ยม (ขอบบนแบนราบ) ใช้ร่วมกับตอนวาด
+	SA.POLY0 = -math.pi / 2 + math.pi / 10 -- มุมจุดยอดแรกของ 8 เหลี่ยม (ขอบบนแบนราบ) ใช้ร่วมกับตอนวาด
 	SA.lockWant, SA.lockActive = false, false
 	env.AimExcluded = SA.excluded -- ESP ในไฟล์ UI อ่านค่านี้
 	local Excluded = SA.excluded
@@ -273,7 +380,7 @@ lineCard:AddToggle({ Name = "Ui Hit Damage", Default = true, Flag = "saHitGui" }
 		MinHealthSkip = 0, Lead = 0, LeadTime = 0.12, HitPercent = 100, AimPart = "Head", HitChance = 100,
 		FOV = 250, Shape = "Circle", FOVMode = "Center", ShowFOV = true, Rainbow = false, RainbowSpeed = 0.3,
 		HideLines = false, MarkerCircle = false, TracerEnabled = true, HitGui = true,
-		LockOn = false, Pull = 0.4, RightClick = true, RightToggle = false, Exact = false,
+		LockOn = false, Pull = 0.4, LockKey = Enum.KeyCode.F, RightToggle = false, Exact = false,
 		FixVisual = true, RewriteHits = true, HitNames = { "hit", "damage" }, FirePattern = "Fire$", ExtraRemotes = {},
 	}
 	SA.cfg = C
@@ -296,7 +403,8 @@ lineCard:AddToggle({ Name = "Ui Hit Damage", Default = true, Flag = "saHitGui" }
 		C.HitPercent = f.saHitPos or 100
 		C.MinHealthSkip = f.saMinHp or 0
 		C.ShowFOV = f.saShowFov ~= false
-		C.Shape = tostring(opt(f.saShape, "Circle")):find("Octagon") and "Octagon" or "Circle"
+		local shp = tostring(opt(f.saShape, "Circle"))
+		C.Shape = (shp:find("Decagon") or shp:find("Octagon")) and "Decagon" or "Circle"
 		C.Rainbow = f.saRainbow == true
 		C.RainbowSpeed = (f.saRainbowSpd or 30) / 100
 		C.FOV = f.saFov or 250
@@ -307,7 +415,7 @@ lineCard:AddToggle({ Name = "Ui Hit Damage", Default = true, Flag = "saHitGui" }
 		C.HitGui = f.saHitGui ~= false
 		C.LockOn = f.saLock == true
 		C.Pull = math.clamp((f.saPull or 40) / 100, 0.01, 1)
-		C.RightClick = f.saRightClick ~= false
+		C.LockKey = f.saLockKey -- Enum.KeyCode, or nil when set to None
 		C.RightToggle = f.saRightToggle == true
 	end
 
@@ -469,8 +577,8 @@ lineCard:AddToggle({ Name = "Ui Hit Damage", Default = true, Flag = "saHitGui" }
 		local c = SA.center(cam)
 		local dx, dy = v.X - c.X, v.Y - c.Y
 		local d = math.sqrt(dx * dx + dy * dy)
-		if C.Shape == "Octagon" then
-			local n = 8
+		if C.Shape == "Decagon" then
+			local n = 10
 			local seg = 2 * math.pi / n
 			local a = (math.atan2(dy, dx) - SA.POLY0) % seg
 			local r = C.FOV * math.cos(math.pi / n) / math.cos(a - math.pi / n) -- รัศมีขอบ 8 เหลี่ยมที่มุมนั้น
@@ -609,7 +717,6 @@ lineCard:AddToggle({ Name = "Ui Hit Damage", Default = true, Flag = "saHitGui" }
 		if not okHook then warn("[SilentAim] ติดตั้ง hook ไม่ได้: " .. tostring(errHook)) end
 	end
 end)()
-
 -- SA_Part3_Visuals.lua  (~300 บรรทัด)
 -- วางต่อจาก Part 2 | ส่วนนี้: วง FOV (วงกลม/8 เหลี่ยม + รุ้ง), เส้นแดง + marker (สี่เหลี่ยม/วงกลม),
 -- เส้นกระสุน, Hit Damage + คอมโบ (ขาว-ดำ ไล่เป็นแดงอ่อนทุกครั้งที่ 6)
@@ -676,7 +783,7 @@ end)()
 	rsGrad.Parent = rs
 
 	-- แบบ 8 เหลี่ยม: เส้น 8 เส้น (Frame หมุน) แต่ละเส้นมีสีของตัวเอง
-	local NSIDES = 8
+	local NSIDES = 10
 	local edges = {}
 	for i = 1, NSIDES do
 		local e = Instance.new("Frame")
@@ -690,7 +797,7 @@ end)()
 
 	function SA.drawFov(center)
 		local on = C.ShowFOV and (C.Enabled or C.LockOn)
-		local poly = C.Shape == "Octagon"
+		local poly = C.Shape == "Decagon"
 		ring.Visible = on and not poly
 		if not on then
 			for _, e in ipairs(edges) do e.Visible = false end
@@ -1028,20 +1135,19 @@ end)()
 		if SA.lockWant then releaseLock() else SA.lockWant = true end
 	end)
 
-	-- PC: คลิกขวาค้าง = ล็อก, ปล่อย = ปลด | ถ้าเปิด "Right Click = Toggle" กดครั้งเดียวเปิด/ปิด (ไม่นับคลิกที่โดนปุ่ม UI)
-	conns[#conns + 1] = UIS.InputBegan:Connect(function(input, processed)
-		if processed or input.UserInputType ~= Enum.UserInputType.MouseButton2 then return end
-		if not (C.LockOn and C.RightClick) then return end
-		if C.RightToggle then
-			if SA.lockWant then releaseLock() else SA.lockWant = true end
-		elseif not SA.lockWant then
-			SA.lockWant, SA.clickHold = true, true
-		end
-	end)
-	conns[#conns + 1] = UIS.InputEnded:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton2 and SA.clickHold then
-			releaseLock()
-		end
+	-- PC: press the lock key once = lock, press again = unlock (no holding)
+	local function keyIsLock(input)
+		local k = C.LockKey
+		return k ~= nil and input.KeyCode == k
+	end
+	local function menuListening()
+		local ok, v = pcall(function() return Window.Listening end)
+		return ok and v ~= nil and v ~= false
+	end
+	conns[#conns + 1] = UIS.InputBegan:Connect(function(input)
+		if UIS:GetFocusedTextBox() or menuListening() then return end
+		if not (C.LockOn and keyIsLock(input)) then return end
+		if SA.lockWant then releaseLock() else SA.lockWant = true end
 	end)
 
 	------------------------------------------------------------------
@@ -1202,37 +1308,6 @@ end)()
 		end)
 	end
 end)()
-
-------------------------------------------------------------------
--- TAB 3: AIM LOCK
-------------------------------------------------------------------
-local saLockTab = saPage:AddTab("Aim Lock", "aimbot")
-
-local lockCard = saLockTab:AddCard({
-	Title = "Aim Lock", Subtitle = "Hold right click on PC (or tap Lock on mobile) to stick to a target",
-	Toggle = true, Default = false, Flag = "saLock", Column = "Left",
-})
--- Camera = ดึงจอไปที่เป้า | Bullet = ให้กระสุนไปที่เป้า (ล็อกเป้าไว้ ไม่ต้องอยู่ใน FOV)
-lockCard:AddDropdown({ Name = "Lock Mode", Options = { "Camera", "Bullet" }, Default = "Camera", Flag = "saLockMode" })
-lockCard:AddSlider({ Name = "Camera Pull Strength", Min = 1, Max = 100, Step = 1, Default = 40, Suffix = "%", Flag = "saPull" })
-lockCard:AddToggle({ Name = "Right Click Lock (PC)", Default = true, Flag = "saRightClick" })
-lockCard:AddToggle({ Name = "Right Click = Toggle On/Off", Default = false, Flag = "saRightToggle" })
-lockCard:AddToggle({ Name = "Show Lock Button (Mobile)", Default = UserInputService.TouchEnabled, Flag = "saLockBtn" })
-
-------------------------------------------------------------------
--- TAB 3: AIM LOCK
-------------------------------------------------------------------
-local saLockTab = saPage:AddTab("Aim Lock", "aimbot")
-
-local lockCard = saLockTab:AddCard({
-	Title = "Aim Lock", Subtitle = "Hold left click (or tap Lock) to stick to a target",
-	Toggle = true, Default = false, Flag = "saLock", Column = "Left",
-})
--- Camera = ดึงจอไปที่เป้า | Bullet = ให้กระสุนไปที่เป้า (ล็อกเป้าไว้ ไม่ต้องอยู่ใน FOV)
-lockCard:AddDropdown({ Name = "Lock Mode", Options = { "Camera", "Bullet" }, Default = "Camera", Flag = "saLockMode" })
-lockCard:AddSlider({ Name = "Camera Pull Strength", Min = 1, Max = 100, Step = 1, Default = 40, Suffix = "%", Flag = "saPull" })
-lockCard:AddToggle({ Name = "Left Click Lock", Default = true, Flag = "saLeftClick" })
-lockCard:AddToggle({ Name = "Show Lock Button (Mobile)", Default = UserInputService.TouchEnabled, Flag = "saLockBtn" })
 
 -- Gun Mods ---------------------------------------------------------
 local gunPage = combat:AddPage("Gun Mods", "gear")
