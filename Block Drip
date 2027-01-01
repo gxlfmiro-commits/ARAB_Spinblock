@@ -52,114 +52,6 @@ local Window = CCMenu.CreateWindow({
 
 -- Combat ---------------------------------------------------------
 local combat = Window:AddCategory("Combat", "combat", true)
--- CCMenu_script part 1/4  (paste parts in order into ONE script)
---[[
-	KUOL HUB  -  your script  (uses the CCMenu library, WindUI style)
-
-	1) Host CCMenuLib.lua (GitHub raw / Pastebin raw)  ->  paste the link in LIB_URL
-	   OR save CCMenuLib.lua into your executor workspace and leave LIB_URL empty.
-	2) Build the menu below, then write your own functions in the
-	   "YOUR FUNCTIONS" section at the bottom of this file.
-	   (Gun Mods = Combat > Gun Mods. Settings, Input Display and Fix Lag are built into the library.)
-]]
-
-local LIB_URL = "https://raw.githubusercontent.com/gxlfmiro-commits/ARAB_Spinblock/refs/heads/main/CCMenu.testUi" -- e.g. "https://raw.githubusercontent.com/<you>/<repo>/main/CCMenuLib.lua"
-
-local Players = game:GetService("Players")
-local RunService = game:GetService("RunService")
-local UserInputService = game:GetService("UserInputService")
-local LocalPlayer = Players.LocalPlayer
-
-local function loadLib()
-	local src
-	if LIB_URL ~= "" then
-		local ok, res = pcall(function()
-			return game:HttpGet(LIB_URL)
-		end)
-		if ok then
-			src = res
-		end
-	end
-	if not src and type(readfile) == "function" then
-		local ok, res = pcall(readfile, "CCMenuLib.lua")
-		if ok then
-			src = res
-		end
-	end
-	assert(src, "CCMenu library not found: set LIB_URL or save CCMenuLib.lua in the workspace")
-	local fn, err = loadstring(src)
-	assert(fn, "CCMenu library failed to compile: " .. tostring(err))
-	return fn()
-end
-local CCMenu = loadLib()
-
-------------------------------------------------------------------
--- MENU
-------------------------------------------------------------------
-------------------------------------------------------------------
-local Window = CCMenu.CreateWindow({
-	Title = "AITRNBU Hub",
-	SubTitle = "By KONPOK8",
-	User = { Name = LocalPlayer.DisplayName, Sub = "Days left: 15", Badge = "Paid" },
-	ToggleKey = Enum.KeyCode.RightShift,
-})
-
--- Combat ---------------------------------------------------------
-local combat = Window:AddCategory("Combat", "combat", true)
--- CCMenu_script part 1/4  (paste parts in order into ONE script)
---[[
-	KUOL HUB  -  your script  (uses the CCMenu library, WindUI style)
-
-	1) Host CCMenuLib.lua (GitHub raw / Pastebin raw)  ->  paste the link in LIB_URL
-	   OR save CCMenuLib.lua into your executor workspace and leave LIB_URL empty.
-	2) Build the menu below, then write your own functions in the
-	   "YOUR FUNCTIONS" section at the bottom of this file.
-	   (Gun Mods = Combat > Gun Mods. Settings, Input Display and Fix Lag are built into the library.)
-]]
-
-local LIB_URL = "https://raw.githubusercontent.com/gxlfmiro-commits/ARAB_Spinblock/refs/heads/main/CCMenu.testUi" -- e.g. "https://raw.githubusercontent.com/<you>/<repo>/main/CCMenuLib.lua"
-
-local Players = game:GetService("Players")
-local RunService = game:GetService("RunService")
-local UserInputService = game:GetService("UserInputService")
-local LocalPlayer = Players.LocalPlayer
-
-local function loadLib()
-	local src
-	if LIB_URL ~= "" then
-		local ok, res = pcall(function()
-			return game:HttpGet(LIB_URL)
-		end)
-		if ok then
-			src = res
-		end
-	end
-	if not src and type(readfile) == "function" then
-		local ok, res = pcall(readfile, "CCMenuLib.lua")
-		if ok then
-			src = res
-		end
-	end
-	assert(src, "CCMenu library not found: set LIB_URL or save CCMenuLib.lua in the workspace")
-	local fn, err = loadstring(src)
-	assert(fn, "CCMenu library failed to compile: " .. tostring(err))
-	return fn()
-end
-local CCMenu = loadLib()
-
-------------------------------------------------------------------
--- MENU
-------------------------------------------------------------------
-------------------------------------------------------------------
-local Window = CCMenu.CreateWindow({
-	Title = "AITRNBU Hub",
-	SubTitle = "By KONPOK8",
-	User = { Name = LocalPlayer.DisplayName, Sub = "Days left: 15", Badge = "Paid" },
-	ToggleKey = Enum.KeyCode.RightShift,
-})
-
--- Combat ---------------------------------------------------------
-local combat = Window:AddCategory("Combat", "combat", true)
 -- SA_Part1_UI.lua  (~125 บรรทัด)  [v2]
 -- วางแทรก "ก่อน" บรรทัดนี้ในไฟล์ UI:   -- Other categories ----
 -- (ตรงนั้นตัวแปร `combat` และ `Window` มีแล้ว)
@@ -192,6 +84,7 @@ saCard:AddSlider({ Name = "Lock Range", Min = 100, Max = 1500, Step = 10, Defaul
 saCard:AddSlider({ Name = "Hit Height", Min = 1, Max = 100, Step = 1, Default = 100, Flag = "saHitPos" })
 saCard:AddLabel({ Text = "100 Head | 80 Neck | 50 Waist | 1 Feet" })
 saCard:AddSlider({ Name = "Skip Low Health", Min = 0, Max = 30, Step = 1, Default = 0, Suffix = " HP", Flag = "saMinHp" })
+saCard:AddToggle({ Name = "Shotgun: Keep Pellet Spread", Default = true, Flag = "saKeepSpread" })
 
 -- Aim Lock = ดึงกล้องไปที่เป้า (ไม่เกี่ยวกับ Silent Aim เปิดแยกได้)
 local lockCard = saMain:AddCard({
@@ -380,7 +273,7 @@ lineCard:AddToggle({ Name = "Ui Hit Damage", Default = true, Flag = "saHitGui" }
 		MinHealthSkip = 0, Lead = 0, LeadTime = 0.12, HitPercent = 100, AimPart = "Head", HitChance = 100,
 		FOV = 250, Shape = "Circle", FOVMode = "Center", ShowFOV = true, Rainbow = false, RainbowSpeed = 0.3,
 		HideLines = false, MarkerCircle = false, TracerEnabled = true, HitGui = true,
-		LockOn = false, Pull = 0.4, LockKey = Enum.KeyCode.F, RightToggle = false, Exact = false,
+		LockOn = false, Pull = 0.4, LockKey = Enum.KeyCode.F, RightToggle = false, Exact = false, KeepSpread = true,
 		FixVisual = true, RewriteHits = true, HitNames = { "hit", "damage" }, FirePattern = "Fire$", ExtraRemotes = {},
 	}
 	SA.cfg = C
@@ -417,6 +310,7 @@ lineCard:AddToggle({ Name = "Ui Hit Damage", Default = true, Flag = "saHitGui" }
 		C.Pull = math.clamp((f.saPull or 40) / 100, 0.01, 1)
 		C.LockKey = f.saLockKey -- Enum.KeyCode, or nil when set to None
 		C.RightToggle = f.saRightToggle == true
+		C.KeepSpread = f.saKeepSpread ~= false
 	end
 
 	-- hook ทำงานเฉพาะตอนเปิด Silent Aim (Aim Lock ดึงกล้องอย่างเดียว ไม่แตะกระสุน)
@@ -643,6 +537,23 @@ lineCard:AddToggle({ Name = "Ui Hit Damage", Default = true, Flag = "saHitGui" }
 		return kind
 	end
 
+	-- Shotgun: rotate the whole pellet cone onto the target instead of collapsing every pellet into one ray
+	function SA.isShotgun()
+		local char = LP.Character
+		local tool = char and char:FindFirstChildOfClass("Tool")
+		if not tool then return false end
+		local n = tool:GetAttribute("Pellets") or tool:GetAttribute("PelletCount") or tool:GetAttribute("BulletsPerShot")
+		if type(n) == "number" and n > 1 then return true end
+		local g = C.Shotguns and C.Shotguns[tool.Name]
+		return type(g) == "number" and g > 1
+	end
+	function SA.spreadDir(orig, target)
+		local look = workspace.CurrentCamera.CFrame.LookVector
+		if orig.Magnitude < 0.01 or math.abs(look.Y) > 0.999 or math.abs(target.Y) > 0.999 then return target end
+		local rot = CFrame.lookAt(Vector3.zero, target) * CFrame.lookAt(Vector3.zero, look):Inverse()
+		return rot:VectorToWorldSpace(orig.Unit).Unit
+	end
+
 	local function rewriteHit(args, part)
 		local changed = false
 		local i = 1
@@ -692,7 +603,9 @@ lineCard:AddToggle({ Name = "Ui Hit Damage", Default = true, Flag = "saHitGui" }
 		local delta = aim - origin
 		if delta.Magnitude <= 0.1 then return nil end
 
-		args[1] = delta.Unit
+		local dir = delta.Unit
+		if C.KeepSpread and SA.isShotgun() then dir = SA.spreadDir(a1, dir) end
+		args[1] = dir
 		args[2] = part
 		if typeof(a3) == "Vector3" and (a3 - camPos).Magnitude >= 50 then args[3] = aim end
 		if args.n < 3 then args.n = 3 end
@@ -1250,7 +1163,11 @@ end)()
 			and (origin - workspace.CurrentCamera.CFrame.Position).Magnitude < 20 then
 			local delta = SA.aimPoint(SA.part) - origin
 			if delta.Magnitude > 0.1 then
-				return delta.Unit * math.max(vector.Magnitude, delta.Magnitude + 1)
+				local dir = delta.Unit
+				if C.KeepSpread and SA.isShotgun and SA.isShotgun() and vector.Magnitude > 0 then
+					dir = SA.spreadDir(vector.Unit, dir)
+				end
+				return dir * math.max(vector.Magnitude, delta.Magnitude + 1)
 			end
 		end
 		return vector
