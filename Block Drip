@@ -2335,11 +2335,13 @@ eTab:AddCard({
 	Toggle = true, Default = false, Flag = "experimental", Column = "Left",
 })
 
+-- ==== VEHICLE UI START (v3) ====
 -- ============================================================
--- VEHICLE | PART 1/5 : UI  (เมนู Exploits > Vehicle)
+-- VEHICLE v3 | PART 1/6 : UI  (เมนู Exploits > Vehicle)
 -- วางที่: "ก่อน" บรรทัด  -- Info page: flat item at the top of the sidebar...
---         (บรรทัด 2339 ใน Block_Drip__7_.txt, ต่อจากการ์ด "Experimental" ของหมวด Exploits)
--- ตรงนั้นมีตัวแปร `exploits` กับ `Window` อยู่แล้ว | ลอจิกอยู่ Part 2-5 (วางท้ายไฟล์)
+--         (ต่อจากการ์ด "Experimental" ของหมวด Exploits)
+-- ตรงนั้นมีตัวแปร `exploits` กับ `Window` อยู่แล้ว | ลอจิกอยู่ Part 2-6 (วางท้ายไฟล์)
+-- ถ้าเคยวางชุดเก่าไว้: ลบบล็อก UI เก่า (header "PART 1/5" จนถึง end ท้ายบล็อก) ก่อน
 -- ============================================================
 do
 	local vgenv = (typeof(getgenv) == "function" and getgenv()) or _G
@@ -2367,8 +2369,14 @@ do
 		Callback = veh(function(V, cfg, v) cfg.speed = tonumber(v) or cfg.speed end) })
 	flyCard:AddSlider({ Name = "Fly Height (0-5)", Min = 0, Max = 5, Step = 1, Default = 0, Flag = "cvLevel",
 		Callback = veh(function(V, cfg, v) cfg.level = rnd(v) end) })
+	flyCard:AddSlider({ Name = "Smoothness (accel limit)", Min = 40, Max = 300, Step = 5, Default = 140, Flag = "cvAccel",
+		Callback = veh(function(V, cfg, v) cfg.accelLimit = tonumber(v) or cfg.accelLimit end) })
+	flyCard:AddLabel({ Text = "Low = soft, the car does not break. High = fast but can break." })
 	flyCard:AddToggle({ Name = "Auto Climb", Default = true, Flag = "cvClimb",
 		Callback = veh(function(V, cfg, v) cfg.climb = v == true end) })
+	flyCard:AddSlider({ Name = "Max Climb Height", Min = 3, Max = 30, Step = 1, Default = 10, Suffix = " st", Flag = "cvMaxClimb",
+		Callback = veh(function(V, cfg, v) cfg.maxClimb = rnd(v) end) })
+	flyCard:AddLabel({ Text = "Solid things only. Taller than this = not climbed (10 st is about 3 m)." })
 
 	local snapCard = flyTab:AddCard({
 		Title = "Snap Down", Subtitle = "Dive underground by the Y Offset | PC: Z",
@@ -2400,10 +2408,17 @@ do
 	------------------------------------------------------------------
 	-- TAB: CAR
 	------------------------------------------------------------------
-	carTab:AddCard({
-		Title = "Auto Repair", Subtitle = "Keep car health full, flip it upright, block touch damage",
+	local repCard = carTab:AddCard({
+		Title = "Auto Repair", Subtitle = "Hold car health at full and flip the car upright",
 		Toggle = true, Default = false, Flag = "cvRepair", Column = "Left",
 		Callback = veh(function(V, cfg, v) cfg.repair = v == true end),
+	})
+	repCard:AddButton({ Name = "Dump Car Values (F9)", Callback = veh(function(V) V.dumpCar() end) })
+	repCard:AddLabel({ Text = "Repair finds health by name. Press Dump and read F9 if it finds nothing." })
+	carTab:AddCard({
+		Title = "Anti Break", Subtitle = "Crash = touch damage: turn touch off on the car, hold health, clear broken flags",
+		Toggle = true, Default = true, Flag = "cvAntiBreak", Column = "Left",
+		Callback = veh(function(V, cfg, v) cfg.antiBreak = v == true end),
 	})
 	carTab:AddCard({
 		Title = "NoClip Car", Subtitle = "Car and character pass through everything",
@@ -2449,10 +2464,12 @@ do
 		end
 	end) })
 end
+-- ==== VEHICLE UI END ====
+-- ==== VEHICLE LOGIC START (v3) ====
 -- ============================================================
--- VEHICLE | PART 2/5 : State + car helpers + mobile joystick
+-- VEHICLE v3 | PART 2/6 : State + car lookup + helpers + mobile joystick
 -- วางที่: ต่อท้ายสุดของไฟล์ (หลังบรรทัดสุดท้ายของ Block_Drip) | ต้องวางก่อน Part 3
--- แก้แล้ว: V.active ชนกันระหว่างจอยสติ๊กกับฟังก์ชันจูน (ทำให้สไลเดอร์ Speed/Agility/Brake พังบนมือถือ)
+-- ถ้าเคยวางชุดเก่า: ลบตั้งแต่ header "PART 2/5" หรือ "PART 2/6" จนจบไฟล์ แล้ววางชุดนี้ Part 2 -> 6 แทน
 -- ============================================================
 do
 local Players = game:GetService("Players")
@@ -2477,6 +2494,8 @@ local V = {
         noClip = false,
         repair = false,
         climb = true,
+        maxClimb = 10,
+        antiBreak = true,
         jumpOn = true,
         jumpHeight = 15,
         accelLimit = 140,
@@ -2534,42 +2553,54 @@ local function matchesMe(v)
     return type(v) == "string" and (v == tostring(lp.UserId) or v:lower() == lp.Name:lower())
 end
 
+-- the game has used two layouts: workspace.PlayerCars (owner) and workspace.Vehicles (OwnerUserId); both are tried
+V.sets = {
+    { folder = cfg.folder, field = cfg.ownerField },
+    { folder = "Vehicles", field = "OwnerUserId" },
+}
+
+local function ownedBy(m, field)
+    if matchesMe(m:GetAttribute(field)) then
+        return true
+    end
+    local c = m:FindFirstChild(field)
+    return c ~= nil and c:IsA("ValueBase") and matchesMe(c.Value)
+end
+
 function V.carOf(seat)
-    local folder = workspace:FindFirstChild(cfg.folder)
-    if not (folder and seat) then
+    if not seat then
         return nil
     end
-    local m = seat
-    while m and m.Parent ~= folder do
-        m = m.Parent
+    for _, s in ipairs(V.sets) do
+        local folder = workspace:FindFirstChild(s.folder)
+        if folder and seat:IsDescendantOf(folder) then
+            local m = seat
+            while m and m.Parent ~= folder do
+                m = m.Parent
+            end
+            if m and m:IsA("Model") and (not cfg.ownOnly or ownedBy(m, s.field)) then
+                return m
+            end
+            return nil
+        end
     end
-    if not (m and m:IsA("Model")) then
-        return nil
-    end
-    if cfg.ownOnly and not matchesMe(m:GetAttribute(cfg.ownerField)) then
-        return nil
-    end
-    return m
+    return nil
 end
 
 function V.findMine()
-    local f = workspace:FindFirstChild(cfg.folder)
-    if not f then
-        return nil
-    end
-    for _, m in ipairs(f:GetChildren()) do
-        if m:IsA("Model") then
-            if matchesMe(m:GetAttribute(cfg.ownerField)) then
-                return m
-            end
-            local c = m:FindFirstChild(cfg.ownerField)
-            if c and c:IsA("ValueBase") and matchesMe(c.Value) then
-                return m
+    for _, s in ipairs(V.sets) do
+        local f = workspace:FindFirstChild(s.folder)
+        if f then
+            for _, m in ipairs(f:GetChildren()) do
+                if m:IsA("Model") and ownedBy(m, s.field) then
+                    return m
+                end
             end
         end
     end
     return nil
 end
+
 
 local seenRoots = {}
 
@@ -2654,7 +2685,7 @@ function V.clipStep()
     local car = V.car
     local live = car ~= nil and car.Parent ~= nil
     local wantClip = live and (cfg.noClip or V.needClip)
-    local wantTouch = live and cfg.repair
+    local wantTouch = live and (cfg.repair or cfg.antiBreak)
     if not wantClip and next(V.nc) ~= nil then
         V.restoreClip()
     end
@@ -2802,7 +2833,7 @@ function V.buildJoy()
 end
 end
 -- ============================================================
--- VEHICLE | PART 3/5 : Repair + tune + gc scan + suspension + seat binding
+-- VEHICLE v3 | PART 3/6 : Auto Repair + Anti Break + tune + gc scan
 -- วางที่: ต่อจาก Part 2 (ท้ายไฟล์)
 -- ============================================================
 do
@@ -2810,39 +2841,138 @@ local env = (typeof(getgenv) == "function" and getgenv()) or _G
 local V = env.CCV
 local cfg = V.cfg
 
-local HEALTH = { "health", "durab", "integrity", "condition" }
+local HEALTH = { "health", "durab", "integrity", "condition", "hitpoint" }
+local BROKEN = { "broke", "destroy", "crash", "wreck", "explod", "totaled" }
 
-local function healthName(n)
-    local l = string.lower(n)
-    for _, k in ipairs(HEALTH) do
+local function hasAny(l, list)
+    for _, k in ipairs(list) do
         if string.find(l, k, 1, true) then
-            return true
+            return k
         end
     end
-    return false
+    return nil
+end
+
+-- which health key a name carries ("max..." names are limits, not the value to hold)
+local function healthKey(name)
+    local l = string.lower(name)
+    if string.find(l, "max", 1, true) or string.find(l, "total", 1, true) or string.find(l, "default", 1, true) then
+        return nil
+    end
+    if l == "hp" then
+        return "hp"
+    end
+    return hasAny(l, HEALTH)
+end
+
+local function brokenName(name)
+    return hasAny(string.lower(name), BROKEN) ~= nil
+end
+
+-- highest "Max<key>" number next to the value (attribute, or a sibling value)
+local function limitFor(inst, key)
+    local best
+    local function look(n, v)
+        if type(v) == "number" then
+            local l = string.lower(n)
+            if string.find(l, "max", 1, true) and string.find(l, key, 1, true) then
+                best = math.max(best or 0, v)
+            end
+        end
+    end
+    for k, v in pairs(inst:GetAttributes()) do
+        look(k, v)
+    end
+    local par = inst:IsA("ValueBase") and inst.Parent
+    if par then
+        for k, v in pairs(par:GetAttributes()) do
+            look(k, v)
+        end
+        for _, c in ipairs(par:GetChildren()) do
+            if c ~= inst and (c:IsA("NumberValue") or c:IsA("IntValue")) then
+                look(c.Name, c.Value)
+            end
+        end
+    end
+    return best
 end
 
 local function consider(d)
-    if (d:IsA("NumberValue") or d:IsA("IntValue")) and healthName(d.Name) then
+    if d:IsA("NumberValue") or d:IsA("IntValue") then
+        if healthKey(d.Name) then
+            table.insert(V.hpList, d)
+            return
+        end
+    elseif d:IsA("BoolValue") and brokenName(d.Name) then
         table.insert(V.hpList, d)
         return
     end
     for k, v in pairs(d:GetAttributes()) do
-        if type(v) == "number" and healthName(k) then
+        if (type(v) == "number" and healthKey(k)) or (type(v) == "boolean" and brokenName(k)) then
             table.insert(V.hpList, d)
             return
         end
     end
 end
 
+-- put one value back to full (and clear "broken" flags when anti break is on)
+local function hold(d, antiBreak)
+    if d:IsA("NumberValue") or d:IsA("IntValue") then
+        local key = healthKey(d.Name)
+        if key then
+            local m = V.hpMax[d]
+            local lim = limitFor(d, key)
+            if lim and (not m or lim > m) then
+                m = lim
+            end
+            if not m or d.Value > m then
+                m = d.Value
+            end
+            V.hpMax[d] = m
+            if d.Value < m then
+                d.Value = m
+            end
+        end
+    elseif antiBreak and d:IsA("BoolValue") and brokenName(d.Name) and d.Value then
+        d.Value = false
+    end
+    for k, v in pairs(d:GetAttributes()) do
+        if type(v) == "number" then
+            local key = healthKey(k)
+            if key then
+                local t = V.hpAttr[d]
+                if not t then
+                    t = {}
+                    V.hpAttr[d] = t
+                end
+                local m = t[k]
+                local lim = limitFor(d, key)
+                if lim and (not m or lim > m) then
+                    m = lim
+                end
+                if not m or v > m then
+                    m = v
+                end
+                t[k] = m
+                if v < m then
+                    d:SetAttribute(k, m)
+                end
+            end
+        elseif antiBreak and v == true and brokenName(k) then
+            d:SetAttribute(k, false)
+        end
+    end
+end
+
 function V.repairStep(dt)
+    local step = cfg.antiBreak and 0.05 or 0.25
     V.repAcc += dt
-    if V.repAcc < 0.25 then
+    if V.repAcc < step then
         return
     end
     V.repAcc = 0
     local car = V.car
-    if not (cfg.repair and car and car.Parent) then
+    if not ((cfg.repair or cfg.antiBreak) and car and car.Parent) then
         return
     end
     local now = os.clock()
@@ -2856,29 +2986,7 @@ function V.repairStep(dt)
     end
     for _, d in ipairs(V.hpList) do
         if d.Parent then
-            if d:IsA("ValueBase") then
-                local m = V.hpMax[d]
-                if not m or d.Value > m then
-                    V.hpMax[d] = d.Value
-                elseif d.Value < m then
-                    d.Value = m
-                end
-            end
-            for k, v in pairs(d:GetAttributes()) do
-                if type(v) == "number" and healthName(k) then
-                    local t = V.hpAttr[d]
-                    if not t then
-                        t = {}
-                        V.hpAttr[d] = t
-                    end
-                    local m = t[k]
-                    if not m or v > m then
-                        t[k] = v
-                    elseif v < m then
-                        d:SetAttribute(k, m)
-                    end
-                end
-            end
+            pcall(hold, d, cfg.antiBreak)
         end
     end
     local seat = V.seat
@@ -2886,7 +2994,7 @@ function V.repairStep(dt)
         local root = seat.AssemblyRootPart or seat
         local up = root.CFrame:VectorToWorldSpace(V.localUp or Vector3.yAxis)
         if up.Y < 0.25 then
-            V.flipT += 0.25
+            V.flipT += step
             if V.flipT > 1 then
                 V.flipT = 0
                 V.unflip()
@@ -2896,6 +3004,43 @@ function V.repairStep(dt)
         end
     end
 end
+
+-- prints every value / attribute on the car (F9 console): use it to find what the game calls its car health
+function V.dumpCar()
+    local car = V.car or V.findMine()
+    if not car then
+        warn("[CCV] no car found: sit in your own car first")
+        return
+    end
+    local n = 0
+    local function line(s)
+        n += 1
+        if n <= 120 then
+            print("[CCV] " .. s)
+        end
+    end
+    local function dump(d)
+        local path = d:GetFullName()
+        if d:IsA("ValueBase") then
+            local ok, v = pcall(function()
+                return d.Value
+            end)
+            line(d.ClassName .. " " .. path .. " = " .. tostring(ok and v or "?"))
+        end
+        for k, v in pairs(d:GetAttributes()) do
+            line("attr " .. path .. " [" .. k .. "] = " .. tostring(v))
+        end
+    end
+    dump(car)
+    for _, d in ipairs(car:GetDescendants()) do
+        dump(d)
+    end
+    line(string.format("matched as health/broken: %d (list refreshes every 2s)", #V.hpList))
+    if n > 120 then
+        print(string.format("[CCV] %d lines found, first 120 shown", n))
+    end
+end
+
 
 local GROUPS = {
     speed = { "forwardMaxSpeed", "reverseMaxSpeed", "maxSpeedTorque" },
@@ -3035,7 +3180,10 @@ function V.scanGc(car)
     end
 end
 end
-
+-- ============================================================
+-- VEHICLE v3 | PART 4/6 : Suspension + seat binding + solid raycast + main loop
+-- วางที่: ต่อจาก Part 3 (ท้ายไฟล์)
+-- ============================================================
 do
 local Players = game:GetService("Players")
 local lp = Players.LocalPlayer
@@ -3129,7 +3277,51 @@ function V.rayParams()
     pcall(function()
         rp.RespectCanCollide = true
     end)
+    rp.IgnoreWater = true
     return rp
+end
+
+-- solid only (CanCollide, no water), and not players / other cars
+local function skipOf(part)
+    if not part.CanCollide then
+        return part
+    end
+    local a = part.Parent
+    while a and a ~= workspace do
+        if a:FindFirstChildOfClass("Humanoid") then
+            return a
+        end
+        a = a.Parent
+    end
+    for _, s in ipairs(V.sets) do
+        local folder = workspace:FindFirstChild(s.folder)
+        if folder and part:IsDescendantOf(folder) then
+            local m = part
+            while m.Parent and m.Parent ~= folder do
+                m = m.Parent
+            end
+            return m
+        end
+    end
+    return nil
+end
+
+function V.solidCast(origin, dir)
+    local rp = V.rayParams()
+    local ex = rp.FilterDescendantsInstances
+    for _ = 1, 8 do
+        local r = workspace:Raycast(origin, dir, rp)
+        if not r then
+            return nil
+        end
+        local skip = skipOf(r.Instance)
+        if not skip then
+            return r
+        end
+        ex[#ex + 1] = skip
+        rp.FilterDescendantsInstances = ex
+    end
+    return nil
 end
 
 function V.syncCons(car)
@@ -3183,234 +3375,6 @@ function V.unflip()
     local pivot = car:GetPivot()
     car:PivotTo(CFrame.new(pivot.Position + Vector3.new(0, 3, 0)) * CFrame.fromAxisAngle(axis, angle) * pivot.Rotation)
     root.AssemblyAngularVelocity = Vector3.zero
-end
-end
--- ============================================================
--- VEHICLE | PART 4/5 : Movement helpers + main loop
--- วางที่: ต่อจาก Part 3 (ท้ายไฟล์)
--- ============================================================
-do
-local Players = game:GetService("Players")
-local lp = Players.LocalPlayer
-local env = (typeof(getgenv) == "function" and getgenv()) or _G
-local V = env.CCV
-local cfg = V.cfg
-
-function V.targetY()
-    return cfg.baseY + cfg.level * cfg.levelStep - (V.under and cfg.depth or 0)
-end
-
-function V.obstacle(P, dt)
-    if V.under then
-        V.lift = 0
-        return
-    end
-    if not cfg.climb then
-        V.lift = math.max(0, V.lift - 60 * dt)
-        return
-    end
-    local rp = V.rayParams()
-    local pos = P.Position
-    local flat = Vector3.new(V.vel.X, 0, V.vel.Z)
-    local blocked = false
-    if flat.Magnitude > 3 then
-        local d = flat.Unit
-        local dist = math.clamp(flat.Magnitude * 0.6, 14, 70)
-        local offs = { 4, 0, -V.lift * 0.5, -V.lift }
-        for _, o in ipairs(offs) do
-            if workspace:Raycast(pos + Vector3.new(0, o, 0), d * dist, rp) then
-                blocked = true
-                break
-            end
-        end
-    end
-    local minLift = 0
-    local g = workspace:Raycast(pos + Vector3.new(0, 3, 0), Vector3.new(0, -60, 0), rp)
-    if g then
-        local need = g.Position.Y + 7 - (cfg.baseY + cfg.level * cfg.levelStep)
-        if need > 0 then
-            minLift = need
-        end
-    end
-    if blocked then
-        V.lift = math.min(V.lift + 80 * dt, 400)
-    else
-        V.lift = math.max(0, V.lift - 45 * dt)
-    end
-    if minLift > V.lift then
-        V.lift = math.min(minLift, 400)
-    end
-end
-
-function V.jumpTick(dt)
-    if V.jumpOff > 0 or V.jumpVel > 0 then
-        V.jumpVel = V.jumpVel - V.G * dt
-        V.jumpOff = V.jumpOff + V.jumpVel * dt
-        if V.jumpOff <= 0 then
-            V.jumpOff, V.jumpVel = 0, 0
-        end
-    end
-end
-
-function V.jump()
-    if not (cfg.jumpOn and V.car and V.seat) then
-        return
-    end
-    local v = math.sqrt(2 * V.G * cfg.jumpHeight)
-    if cfg.fly and V.ctl then
-        if V.jumpOff <= 0.05 and not V.under then
-            V.jumpVel = v
-        end
-        return
-    end
-    local root = V.seat.AssemblyRootPart or V.seat
-    if workspace:Raycast(root.Position, Vector3.new(0, -8, 0), V.rayParams()) then
-        root.AssemblyLinearVelocity = root.AssemblyLinearVelocity + Vector3.new(0, v, 0)
-    end
-end
-
-function V.zero(model)
-    for _, p in ipairs(model:GetDescendants()) do
-        if p:IsA("BasePart") then
-            p.AssemblyLinearVelocity = Vector3.zero
-            p.AssemblyAngularVelocity = Vector3.zero
-        end
-    end
-end
-
-function V.bring()
-    if V.bringBusy then
-        return
-    end
-    V.bringBusy = true
-    local ok, err = pcall(function()
-        local ch = lp.Character
-        local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
-        local hum = ch and ch:FindFirstChildOfClass("Humanoid")
-        if not (hrp and hum and hum.Health > 0) then
-            return
-        end
-        local car = V.findMine()
-        if not car then
-            warn("[CCV] no own car found")
-            return
-        end
-        local driver = car:FindFirstChildWhichIsA("VehicleSeat", true) or car:FindFirstChildWhichIsA("Seat", true)
-        if not driver then
-            warn("[CCV] no driver seat")
-            return
-        end
-        if hum.SeatPart == driver then
-            return
-        end
-        local origin = hrp.CFrame
-        V.zero(car)
-        car:PivotTo(origin * CFrame.new(0, cfg.bringLift, 0) * driver.CFrame:ToObjectSpace(car:GetPivot()))
-        V.zero(car)
-        for n = 1, 3 do
-            if n > 1 then
-                hrp.CFrame = driver.CFrame * CFrame.new(0, 2.5, 0)
-            end
-            pcall(driver.Sit, driver, hum)
-            local t0 = os.clock()
-            while hum.SeatPart ~= driver and os.clock() - t0 < 0.6 do
-                task.wait(0.05)
-            end
-            if hum.SeatPart == driver then
-                break
-            end
-        end
-    end)
-    V.bringBusy = false
-    if not ok then
-        warn("[CCV] bring error: " .. tostring(err))
-    end
-end
-
-V.refreshPanel = function() end
-
-function V.clipNow(car)
-    local function cut(p)
-        if p:IsA("BasePart") and p.CanCollide then
-            V.nc[p] = true
-            p.CanCollide = false
-        end
-    end
-    for _, d in ipairs(car:GetDescendants()) do
-        cut(d)
-    end
-    local ch = lp.Character
-    if ch then
-        for _, d in ipairs(ch:GetDescendants()) do
-            cut(d)
-        end
-    end
-end
-
-local function moveChar(dy)
-    local ch = lp.Character
-    local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
-    local root = V.ctl and V.ctl.root
-    if hrp and root and hrp.AssemblyRootPart ~= root then
-        ch:PivotTo(ch:GetPivot() + Vector3.new(0, dy, 0))
-    end
-end
-
-function V.teleport()
-    local car = V.car
-    if not (cfg.fly and car and car.Parent and V.ctl) then
-        return
-    end
-    local P = car:GetPivot()
-    local dy = V.targetY() - P.Position.Y
-    if math.abs(dy) < 0.05 then
-        return
-    end
-    V.clipNow(car)
-    car:PivotTo(P + Vector3.new(0, dy, 0))
-    moveChar(dy)
-    V.vy = 0
-    V.refreshParts(car, true)
-    V.drive(Vector3.new(V.vel.X, 0, V.vel.Z))
-end
-
-function V.surface()
-    local car = V.car
-    if V.under and car and car.Parent then
-        pcall(function()
-            local P = car:GetPivot()
-            local dy = cfg.baseY - P.Position.Y
-            if math.abs(dy) > 0.5 then
-                car:PivotTo(P + Vector3.new(0, dy, 0))
-                moveChar(dy)
-            end
-        end)
-    end
-    V.under = false
-    V.refreshPanel()
-end
-
-function V.setSnap(on)
-    on = on and true or false
-    if not (cfg.fly and V.ctl) then
-        if on and V.onSnap then
-            V.onSnap(false)
-        end
-        return
-    end
-    if V.under == on then
-        return
-    end
-    V.under = on
-    if on then
-        V.needClip = true
-    end
-    V.refreshPanel()
-    V.teleport()
-end
-
-function V.toggleSnap()
-    V.setSnap(not V.under)
 end
 end
 
@@ -3584,8 +3548,250 @@ table.insert(V.conns, UIS.InputBegan:Connect(function(i)
 end))
 end
 -- ============================================================
--- VEHICLE | PART 5/5 : Y-Offset panel + bridge to the menu
--- วางที่: ต่อจาก Part 4 (ท้ายสุดของไฟล์)
+-- VEHICLE v3 | PART 5/6 : Climb limit + jump + bring car + snap down
+-- วางที่: ต่อจาก Part 4 (ท้ายไฟล์)
+-- ============================================================
+do
+local Players = game:GetService("Players")
+local lp = Players.LocalPlayer
+local env = (typeof(getgenv) == "function" and getgenv()) or _G
+local V = env.CCV
+local cfg = V.cfg
+
+function V.targetY()
+    return cfg.baseY + cfg.level * cfg.levelStep - (V.under and cfg.depth or 0)
+end
+
+function V.obstacle(P, dt)
+    if V.under then
+        V.lift = 0
+        return
+    end
+    if not cfg.climb then
+        V.lift = math.max(0, V.lift - 60 * dt)
+        return
+    end
+    local pos = P.Position
+    local base = cfg.baseY + cfg.level * cfg.levelStep
+    local flat = Vector3.new(V.vel.X, 0, V.vel.Z)
+    local blocked, cap = false, 0
+    if flat.Magnitude > 3 then
+        local d = flat.Unit
+        local dist = math.clamp(flat.Magnitude * 0.6, 14, 70)
+        local hit
+        for _, o in ipairs({ 4, 0, -V.lift * 0.5, -V.lift }) do
+            hit = V.solidCast(pos + Vector3.new(0, o, 0), d * dist)
+            if hit then
+                break
+            end
+        end
+        if hit then
+            -- ground at the foot of the obstacle; anything taller than maxClimb is not climbed
+            local foot = V.solidCast(hit.Position - d * 1.5 + Vector3.new(0, 3, 0), Vector3.new(0, -80, 0))
+            local footY = foot and foot.Position.Y or (hit.Position.Y - 3)
+            local reach = Vector3.new(hit.Position.X - pos.X, 0, hit.Position.Z - pos.Z).Magnitude
+            local tall = V.solidCast(Vector3.new(pos.X, footY + cfg.maxClimb, pos.Z), d * (reach + 4))
+            if not tall then
+                blocked = true
+                cap = math.max(footY + cfg.maxClimb + 6 - base, 0)
+            end
+        end
+    end
+    local minLift = 0
+    local g = V.solidCast(pos + Vector3.new(0, 3, 0), Vector3.new(0, -60, 0))
+    if g then
+        local need = g.Position.Y + 7 - base
+        if need > 0 then
+            minLift = need
+        end
+    end
+    if blocked then
+        if V.lift < cap then
+            V.lift = math.min(V.lift + 80 * dt, cap)
+        end
+    else
+        V.lift = math.max(0, V.lift - 45 * dt)
+    end
+    if minLift > V.lift then
+        V.lift = math.min(minLift, 400)
+    end
+end
+
+function V.jumpTick(dt)
+    if V.jumpOff > 0 or V.jumpVel > 0 then
+        V.jumpVel = V.jumpVel - V.G * dt
+        V.jumpOff = V.jumpOff + V.jumpVel * dt
+        if V.jumpOff <= 0 then
+            V.jumpOff, V.jumpVel = 0, 0
+            V.vy = 0 -- landed: drop the fall speed so the car does not sink into the ground
+        end
+    end
+end
+
+function V.jump()
+    if not (cfg.jumpOn and V.car and V.seat) then
+        return
+    end
+    local v = math.sqrt(2 * V.G * cfg.jumpHeight)
+    if cfg.fly and V.ctl then
+        if V.jumpOff <= 0.05 and not V.under then
+            V.jumpVel = v
+        end
+        return
+    end
+    local root = V.seat.AssemblyRootPart or V.seat
+    if workspace:Raycast(root.Position, Vector3.new(0, -8, 0), V.rayParams()) then
+        root.AssemblyLinearVelocity = root.AssemblyLinearVelocity + Vector3.new(0, v, 0)
+    end
+end
+
+function V.zero(model)
+    for _, p in ipairs(model:GetDescendants()) do
+        if p:IsA("BasePart") then
+            p.AssemblyLinearVelocity = Vector3.zero
+            p.AssemblyAngularVelocity = Vector3.zero
+        end
+    end
+end
+
+function V.bring()
+    if V.bringBusy then
+        return
+    end
+    V.bringBusy = true
+    local ok, err = pcall(function()
+        local ch = lp.Character
+        local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+        local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+        if not (hrp and hum and hum.Health > 0) then
+            return
+        end
+        local car = V.findMine()
+        if not car then
+            warn("[CCV] no own car found")
+            return
+        end
+        local driver = car:FindFirstChildWhichIsA("VehicleSeat", true) or car:FindFirstChildWhichIsA("Seat", true)
+        if not driver then
+            warn("[CCV] no driver seat")
+            return
+        end
+        if hum.SeatPart == driver then
+            return
+        end
+        local origin = hrp.CFrame
+        V.zero(car)
+        car:PivotTo(origin * CFrame.new(0, cfg.bringLift, 0) * driver.CFrame:ToObjectSpace(car:GetPivot()))
+        V.zero(car)
+        for n = 1, 3 do
+            if n > 1 then
+                hrp.CFrame = driver.CFrame * CFrame.new(0, 2.5, 0)
+            end
+            pcall(driver.Sit, driver, hum)
+            local t0 = os.clock()
+            while hum.SeatPart ~= driver and os.clock() - t0 < 0.6 do
+                task.wait(0.05)
+            end
+            if hum.SeatPart == driver then
+                break
+            end
+        end
+    end)
+    V.bringBusy = false
+    if not ok then
+        warn("[CCV] bring error: " .. tostring(err))
+    end
+end
+
+V.refreshPanel = function() end
+
+function V.clipNow(car)
+    local function cut(p)
+        if p:IsA("BasePart") and p.CanCollide then
+            V.nc[p] = true
+            p.CanCollide = false
+        end
+    end
+    for _, d in ipairs(car:GetDescendants()) do
+        cut(d)
+    end
+    local ch = lp.Character
+    if ch then
+        for _, d in ipairs(ch:GetDescendants()) do
+            cut(d)
+        end
+    end
+end
+
+local function moveChar(dy)
+    local ch = lp.Character
+    local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+    local root = V.ctl and V.ctl.root
+    if hrp and root and hrp.AssemblyRootPart ~= root then
+        ch:PivotTo(ch:GetPivot() + Vector3.new(0, dy, 0))
+    end
+end
+
+function V.teleport()
+    local car = V.car
+    if not (cfg.fly and car and car.Parent and V.ctl) then
+        return
+    end
+    local P = car:GetPivot()
+    local dy = V.targetY() - P.Position.Y
+    if math.abs(dy) < 0.05 then
+        return
+    end
+    V.clipNow(car)
+    car:PivotTo(P + Vector3.new(0, dy, 0))
+    moveChar(dy)
+    V.vy = 0
+    V.refreshParts(car, true)
+    V.drive(Vector3.new(V.vel.X, 0, V.vel.Z))
+end
+
+function V.surface()
+    local car = V.car
+    if V.under and car and car.Parent then
+        pcall(function()
+            local P = car:GetPivot()
+            local dy = cfg.baseY - P.Position.Y
+            if math.abs(dy) > 0.5 then
+                car:PivotTo(P + Vector3.new(0, dy, 0))
+                moveChar(dy)
+            end
+        end)
+    end
+    V.under = false
+    V.refreshPanel()
+end
+
+function V.setSnap(on)
+    on = on and true or false
+    if not (cfg.fly and V.ctl) then
+        if on and V.onSnap then
+            V.onSnap(false)
+        end
+        return
+    end
+    if V.under == on then
+        return
+    end
+    V.under = on
+    if on then
+        V.needClip = true
+    end
+    V.refreshPanel()
+    V.teleport()
+end
+
+function V.toggleSnap()
+    V.setSnap(not V.under)
+end
+end
+-- ============================================================
+-- VEHICLE v3 | PART 6/6 : Y-Offset panel + bridge to the menu
+-- วางที่: ต่อจาก Part 5 (ท้ายสุดของไฟล์)
 -- ============================================================
 do
 local RunService = game:GetService("RunService")
@@ -3912,7 +4118,9 @@ do -- bridge: menu <-> vehicle logic (Window / Flags come from the main script)
 		if F[flag] ~= nil then apply(F[flag] == true) end
 	end
 	num("cvSpeed", function(n) cfg.speed = n end)
+	num("cvAccel", function(n) cfg.accelLimit = n end)
 	num("cvLevel", function(n) cfg.level = math.floor(n + 0.5) end)
+	num("cvMaxClimb", function(n) cfg.maxClimb = math.floor(n + 0.5) end)
 	num("cvDepth", function(n) cfg.depth = math.floor(n + 0.5) end)
 	num("cvJumpH", function(n) cfg.jumpHeight = n end)
 	num("cvWheel", function(n) cfg.wheel = n end)
@@ -3923,10 +4131,12 @@ do -- bridge: menu <-> vehicle logic (Window / Flags come from the main script)
 	bool("cvClimb", function(b) cfg.climb = b end)
 	bool("cvJumpOn", function(b) cfg.jumpOn = b end)
 	bool("cvRepair", function(b) cfg.repair = b end)
+	bool("cvAntiBreak", function(b) cfg.antiBreak = b end)
 	bool("cvNoClip", function(b) cfg.noClip = b end)
 	V.refreshPanel()
 	if F.cvFly == true then V.setFly(true) end
 end
+-- ==== VEHICLE LOGIC END ====
 
 -- Info page: flat item at the top of the sidebar. Fill in your own text / handles.
 Window:BuildInfo({
