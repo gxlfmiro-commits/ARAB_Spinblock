@@ -2335,14 +2335,9 @@ eTab:AddCard({
 	Toggle = true, Default = false, Flag = "experimental", Column = "Left",
 })
 
--- ==== VEHICLE UI START (v3) ====
--- ============================================================
--- VEHICLE v3 | PART 1/6 : UI  (เมนู Exploits > Vehicle)
--- วางที่: "ก่อน" บรรทัด  -- Info page: flat item at the top of the sidebar...
---         (ต่อจากการ์ด "Experimental" ของหมวด Exploits)
--- ตรงนั้นมีตัวแปร `exploits` กับ `Window` อยู่แล้ว | ลอจิกอยู่ Part 2-6 (วางท้ายไฟล์)
--- ถ้าเคยวางชุดเก่าไว้: ลบบล็อก UI เก่า (header "PART 1/5" จนถึง end ท้ายบล็อก) ก่อน
--- ============================================================
+-- VEHICLE v4 | PART 1/7 | paste in order 1 -> 7, right after the previous part
+-- replace the whole old block: from "VEHICLE UI START" to "VEHICLE LOGIC END"
+-- ==== VEHICLE UI START (v4) ====
 do
 	local vgenv = (typeof(getgenv) == "function" and getgenv()) or _G
 	local function veh(fn) -- callback ที่รันเมื่อลอจิกโหลดแล้วเท่านั้น (ไม่ error ถ้ายังไม่มี)
@@ -2367,7 +2362,7 @@ do
 	})
 	flyCard:AddSlider({ Name = "Fly Speed", Min = 50, Max = 200, Step = 1, Default = 100, Flag = "cvSpeed",
 		Callback = veh(function(V, cfg, v) cfg.speed = tonumber(v) or cfg.speed end) })
-	flyCard:AddSlider({ Name = "Fly Height (0-5)", Min = 0, Max = 5, Step = 1, Default = 0, Flag = "cvLevel",
+	flyCard:AddSlider({ Name = "Fly Height (0-5)", Min = 0, Max = 5, Step = 1, Default = 0, Suffix = " st", Flag = "cvLevel",
 		Callback = veh(function(V, cfg, v) cfg.level = rnd(v) end) })
 	flyCard:AddSlider({ Name = "Smoothness (accel limit)", Min = 40, Max = 300, Step = 5, Default = 140, Flag = "cvAccel",
 		Callback = veh(function(V, cfg, v) cfg.accelLimit = tonumber(v) or cfg.accelLimit end) })
@@ -2377,6 +2372,9 @@ do
 	flyCard:AddSlider({ Name = "Max Climb Height", Min = 3, Max = 30, Step = 1, Default = 10, Suffix = " st", Flag = "cvMaxClimb",
 		Callback = veh(function(V, cfg, v) cfg.maxClimb = rnd(v) end) })
 	flyCard:AddLabel({ Text = "Solid things only. Taller than this = not climbed (10 st is about 3 m)." })
+	flyCard:AddSlider({ Name = "Skip Height (low things)", Min = 0, Max = 10, Step = 0.1, Default = 3.6, Suffix = " st", Flag = "cvSkipH",
+		Callback = veh(function(V, cfg, v) cfg.skipH = tonumber(v) or cfg.skipH end) })
+	flyCard:AddLabel({ Text = "Things this low are driven over, the car is not lifted (3.6 st = 1 m). Fly Height: 1 step = 1 stud." })
 
 	local snapCard = flyTab:AddCard({
 		Title = "Snap Down", Subtitle = "Dive underground by the Y Offset | PC: Z",
@@ -2409,11 +2407,13 @@ do
 	-- TAB: CAR
 	------------------------------------------------------------------
 	local repCard = carTab:AddCard({
-		Title = "Auto Repair", Subtitle = "Hold car health at full and flip the car upright",
-		Toggle = true, Default = false, Flag = "cvRepair", Column = "Left",
+		Title = "Auto Repair", Subtitle = "Automatic on every car you own: health held at full, car flipped upright",
+		Toggle = true, Default = true, Flag = "cvRepair", Column = "Left",
 		Callback = veh(function(V, cfg, v) cfg.repair = v == true end),
 	})
 	repCard:AddButton({ Name = "Dump Car Values (F9)", Callback = veh(function(V) V.dumpCar() end) })
+	repCard:AddToggle({ Name = "All My Cars", Default = true, Flag = "cvRepairAll",
+		Callback = veh(function(V, cfg, v) cfg.repairAll = v == true end) })
 	repCard:AddLabel({ Text = "Repair finds health by name. Press Dump and read F9 if it finds nothing." })
 	carTab:AddCard({
 		Title = "Anti Break", Subtitle = "Crash = touch damage: turn touch off on the car, hold health, clear broken flags",
@@ -2465,12 +2465,8 @@ do
 	end) })
 end
 -- ==== VEHICLE UI END ====
--- ==== VEHICLE LOGIC START (v3) ====
--- ============================================================
--- VEHICLE v3 | PART 2/6 : State + car lookup + helpers + mobile joystick
--- วางที่: ต่อท้ายสุดของไฟล์ (หลังบรรทัดสุดท้ายของ Block_Drip) | ต้องวางก่อน Part 3
--- ถ้าเคยวางชุดเก่า: ลบตั้งแต่ header "PART 2/5" หรือ "PART 2/6" จนจบไฟล์ แล้ววางชุดนี้ Part 2 -> 6 แทน
--- ============================================================
+-- ==== VEHICLE LOGIC START (v4) ====
+-- VEHICLE v4 | PART 2/7 | paste in order 1 -> 7, right after the previous part
 do
 local Players = game:GetService("Players")
 local lp = Players.LocalPlayer
@@ -2484,15 +2480,18 @@ local V = {
     cfg = {
         folder = "PlayerCars",
         ownerField = "owner",
-        ownOnly = true,
+        ownOnly = true, -- only cars you own
+        anyCar = false, -- true = a VehicleSeat outside the car folders also counts as a car
+        repairAll = true, -- auto repair looks after every car you own, seated or not
+        skipH = 3.6, -- 1 m is about 3.57 st: anything this low is driven over without a lift
         speed = 100,
         level = 0,
-        levelStep = 20,
+        levelStep = 1, -- 1 fly level = 1 stud
         baseY = 833,
         depth = 10,
         fly = false,
         noClip = false,
-        repair = false,
+        repair = true,
         climb = true,
         maxClimb = 10,
         antiBreak = true,
@@ -2542,6 +2541,12 @@ local V = {
     consOn = false,
     under = false,
     G = 196.2,
+    rideH = 3, -- height of the car pivot above the ground when it sits normally
+    carHp = setmetatable({}, { __mode = "k" }),
+    carAt = setmetatable({}, { __mode = "k" }),
+    tgt = {},
+    tgtAt = 0,
+    scanAt = 0,
 }
 env.CCV = V
 local cfg = V.cfg
@@ -2567,6 +2572,8 @@ local function ownedBy(m, field)
     return c ~= nil and c:IsA("ValueBase") and matchesMe(c.Value)
 end
 
+V.ownedBy = ownedBy
+
 function V.carOf(seat)
     if not seat then
         return nil
@@ -2583,6 +2590,13 @@ function V.carOf(seat)
             end
             return nil
         end
+    end
+    if cfg.anyCar and seat:IsA("VehicleSeat") then
+        local m = seat:FindFirstAncestorOfClass("Model")
+        while m and m.Parent and m.Parent ~= workspace and m.Parent:IsA("Model") do
+            m = m.Parent
+        end
+        return m
     end
     return nil
 end
@@ -2618,7 +2632,7 @@ function V.refreshParts(car, force)
     end
 end
 
-function V.drive(v)
+function V.drive(v, keepY)
     table.clear(seenRoots)
     for i = 1, #V.parts do
         local p = V.parts[i]
@@ -2626,7 +2640,11 @@ function V.drive(v)
         if not seenRoots[r] then
             seenRoots[r] = true
             if not r.Anchored then
-                r.AssemblyLinearVelocity = v
+                if keepY then
+                    r.AssemblyLinearVelocity = Vector3.new(v.X, r.AssemblyLinearVelocity.Y, v.Z)
+                else
+                    r.AssemblyLinearVelocity = v
+                end
                 r.AssemblyAngularVelocity = Vector3.zero
             end
         end
@@ -2832,10 +2850,7 @@ function V.buildJoy()
     end))
 end
 end
--- ============================================================
--- VEHICLE v3 | PART 3/6 : Auto Repair + Anti Break + tune + gc scan
--- วางที่: ต่อจาก Part 2 (ท้ายไฟล์)
--- ============================================================
+-- VEHICLE v4 | PART 3/7 | paste in order 1 -> 7, right after the previous part
 do
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 local V = env.CCV
@@ -2964,6 +2979,55 @@ local function hold(d, antiBreak)
     end
 end
 
+-- every car the repair looks after: the one you sit in and (repairAll) every car you own in the car folders
+function V.repTargets()
+    local now = os.clock()
+    if now - V.tgtAt < 1 then
+        return V.tgt
+    end
+    V.tgtAt = now
+    local list, seen = {}, {}
+    local function add(m)
+        if m and m.Parent and not seen[m] then
+            seen[m] = true
+            list[#list + 1] = m
+        end
+    end
+    add(V.car)
+    add(V.findMine())
+    if cfg.repairAll then
+        for _, st in ipairs(V.sets) do
+            local f = workspace:FindFirstChild(st.folder)
+            if f then
+                for _, m in ipairs(f:GetChildren()) do
+                    if m:IsA("Model") and V.ownedBy(m, st.field) then
+                        add(m)
+                    end
+                end
+            end
+        end
+    end
+    V.tgt = list
+    return list
+end
+
+-- collect the health / broken holders of one car (consider() fills V.hpList, so it is swapped for the scan)
+local function scanCar(car)
+    local list = {}
+    local saved = V.hpList
+    V.hpList = list
+    pcall(function()
+        consider(car)
+        for _, d in ipairs(car:GetDescendants()) do
+            consider(d)
+        end
+    end)
+    V.hpList = saved
+    V.carHp[car] = list
+    V.carAt[car] = os.clock()
+    return list
+end
+
 function V.repairStep(dt)
     local step = cfg.antiBreak and 0.05 or 0.25
     V.repAcc += dt
@@ -2971,26 +3035,44 @@ function V.repairStep(dt)
         return
     end
     V.repAcc = 0
-    local car = V.car
-    if not ((cfg.repair or cfg.antiBreak) and car and car.Parent) then
+    if not (cfg.repair or cfg.antiBreak) then
         return
     end
+    local cars = V.tgt
+    if cfg.repair then
+        cars = V.repTargets()
+    else
+        cars = (V.car and V.car.Parent) and { V.car } or {}
+    end
     local now = os.clock()
-    if now - V.hpAt > 2 then
-        V.hpAt = now
-        V.hpList = {}
-        consider(car)
-        for _, d in ipairs(car:GetDescendants()) do
-            consider(d)
+    local scanned = false
+    for _, car in ipairs(cars) do
+        if car.Parent then
+            local list = V.carHp[car]
+            local seated = car == V.car
+            local due = not list or now - (V.carAt[car] or 0) > 2
+            -- the car you sit in is always scanned at once; the others one car per 0.25 s so nothing hitches
+            if due and (seated or (not scanned and now - V.scanAt > 0.25)) then
+                if not seated then
+                    scanned = true
+                    V.scanAt = now
+                end
+                list = scanCar(car)
+            end
+            if list then
+                for _, d in ipairs(list) do
+                    if d.Parent then
+                        pcall(hold, d, cfg.antiBreak)
+                    end
+                end
+            end
         end
     end
-    for _, d in ipairs(V.hpList) do
-        if d.Parent then
-            pcall(hold, d, cfg.antiBreak)
-        end
+    if V.car and V.carHp[V.car] then
+        V.hpList = V.carHp[V.car]
     end
     local seat = V.seat
-    if seat and V.unflip then
+    if seat and V.car and V.unflip then
         local root = seat.AssemblyRootPart or seat
         local up = root.CFrame:VectorToWorldSpace(V.localUp or Vector3.yAxis)
         if up.Y < 0.25 then
@@ -3041,6 +3123,13 @@ function V.dumpCar()
     end
 end
 
+
+end
+-- VEHICLE v4 | PART 4/7 | paste in order 1 -> 7, right after the previous part
+do
+local env = (typeof(getgenv) == "function" and getgenv()) or _G
+local V = env.CCV
+local cfg = V.cfg
 
 local GROUPS = {
     speed = { "forwardMaxSpeed", "reverseMaxSpeed", "maxSpeedTorque" },
@@ -3180,10 +3269,6 @@ function V.scanGc(car)
     end
 end
 end
--- ============================================================
--- VEHICLE v3 | PART 4/6 : Suspension + seat binding + solid raycast + main loop
--- วางที่: ต่อจาก Part 3 (ท้ายไฟล์)
--- ============================================================
 do
 local Players = game:GetService("Players")
 local lp = Players.LocalPlayer
@@ -3254,6 +3339,9 @@ function V.setCar(seat)
     end
     V.hpList = {}
     V.hpAt = 0
+    if V.car then
+        V.carAt[V.car] = nil -- scan the new car at once
+    end
 end
 
 function V.resetTune()
@@ -3342,14 +3430,16 @@ end
 
 function V.attachFly(root, seat, car)
     V.detach()
-    if not V.under then
-        pcall(function()
-            local P0 = car:GetPivot()
-            if workspace:Raycast(P0.Position, Vector3.new(0, -10, 0), V.rayParams()) then
-                cfg.baseY = P0.Position.Y
-            end
-        end)
-    end
+    V.surfY = nil
+    pcall(function()
+        local P0 = car:GetPivot()
+        V.gy, V.lastBase = nil, P0.Position.Y
+        local g = V.solidCast(P0.Position + Vector3.new(0, 3, 0), Vector3.new(0, -15, 0))
+        if g then
+            V.rideH = math.clamp(P0.Position.Y - g.Position.Y, 0.5, 12)
+            V.gy, V.lastBase = g.Position.Y, g.Position.Y + V.rideH
+        end
+    end)
     V.ctl = { root = root, car = car, noseLocal = root.CFrame:VectorToObjectSpace(seat.CFrame.LookVector) }
     V.rot = root.CFrame.Rotation
     V.refreshParts(car, true)
@@ -3377,7 +3467,7 @@ function V.unflip()
     root.AssemblyAngularVelocity = Vector3.zero
 end
 end
-
+-- VEHICLE v4 | PART 5/7 | paste in order 1 -> 7, right after the previous part
 do
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -3469,14 +3559,25 @@ function V.tick(dt)
         V.rot = CFrame.fromAxisAngle(axis.Unit, tilt * math.min(1, cfg.levelRate * dt)) * V.rot
     end
 
+    if not V.under then
+        V.ground(P)
+    end
     V.obstacle(P, dt)
     V.jumpTick(dt)
-    local ty = V.targetY() + V.lift + V.jumpOff
-    V.needClip = V.under or (P.Position.Y < ty - 1 and P.Position.Y < cfg.baseY - 0.5)
-    local vyT = math.clamp((ty - P.Position.Y) * cfg.vGain, -cfg.vSpeed, cfg.vSpeed) + V.jumpVel
-    local stepV = (V.jumpOff > 0 and 3000 or cfg.vAccel) * dt
-    V.vy = V.vy + math.clamp(vyT - V.vy, -stepV, stepV)
-    V.drive(Vector3.new(V.vel.X, V.vy, V.vel.Z))
+    V.needClip = V.under
+    if V.under or cfg.level * cfg.levelStep > 0 or V.lift > 0.05 or V.jumpOff > 0 or V.jumpVel > 0 then
+        -- height is driven: ground + ride height + fly level + lift + jump (follows the ground, never a fixed height)
+        local ty = V.targetY() + V.lift + V.jumpOff
+        local vyT = math.clamp((ty - P.Position.Y) * cfg.vGain, -cfg.vSpeed, cfg.vSpeed) + V.jumpVel
+        local stepV = (V.jumpOff > 0 and 3000 or cfg.vAccel) * dt
+        V.vy = V.vy + math.clamp(vyT - V.vy, -stepV, stepV)
+        V.drive(Vector3.new(V.vel.X, V.vy, V.vel.Z))
+    else
+        -- level 0 and nothing to climb: gravity does the vertical part, so the car falls and follows slopes
+        V.vy = root.AssemblyLinearVelocity.Y
+        V.trackRide(P)
+        V.drive(Vector3.new(V.vel.X, 0, V.vel.Z), true)
+    end
 
     local cur = root.CFrame
     local _, angDiff = (cur.Rotation:Inverse() * V.rot):ToAxisAngle()
@@ -3547,10 +3648,7 @@ table.insert(V.conns, UIS.InputBegan:Connect(function(i)
     end
 end))
 end
--- ============================================================
--- VEHICLE v3 | PART 5/6 : Climb limit + jump + bring car + snap down
--- วางที่: ต่อจาก Part 4 (ท้ายไฟล์)
--- ============================================================
+-- VEHICLE v4 | PART 6/7 | paste in order 1 -> 7, right after the previous part
 do
 local Players = game:GetService("Players")
 local lp = Players.LocalPlayer
@@ -3558,8 +3656,36 @@ local env = (typeof(getgenv) == "function" and getgenv()) or _G
 local V = env.CCV
 local cfg = V.cfg
 
+-- solid ground under the car (nil over a void)
+function V.ground(P)
+    local g = V.solidCast(P.Position + Vector3.new(0, 3, 0), Vector3.new(0, -150, 0))
+    V.gy = g and g.Position.Y or nil
+end
+
+-- pivot height at level 0: follows the ground, so going down a hill or off an edge is not locked to the old height
+function V.base()
+    if V.gy then
+        V.lastBase = V.gy + V.rideH
+    end
+    return V.lastBase or cfg.baseY
+end
+
+-- learn the normal ride height of this car while it rests on the ground (slow, ignores jumps and falls)
+function V.trackRide(P)
+    local g = V.gy
+    if g and math.abs(V.vy) < 4 then
+        local h = P.Position.Y - g
+        if h > 0.3 and h < 12 then
+            V.rideH = V.rideH + (h - V.rideH) * 0.05
+        end
+    end
+end
+
 function V.targetY()
-    return cfg.baseY + cfg.level * cfg.levelStep - (V.under and cfg.depth or 0)
+    if V.under then
+        return (V.surfY or V.base()) - cfg.depth
+    end
+    return V.base() + cfg.level * cfg.levelStep
 end
 
 function V.obstacle(P, dt)
@@ -3572,7 +3698,7 @@ function V.obstacle(P, dt)
         return
     end
     local pos = P.Position
-    local base = cfg.baseY + cfg.level * cfg.levelStep
+    local base = V.base() + cfg.level * cfg.levelStep
     local flat = Vector3.new(V.vel.X, 0, V.vel.Z)
     local blocked, cap = false, 0
     if flat.Magnitude > 3 then
@@ -3590,19 +3716,15 @@ function V.obstacle(P, dt)
             local foot = V.solidCast(hit.Position - d * 1.5 + Vector3.new(0, 3, 0), Vector3.new(0, -80, 0))
             local footY = foot and foot.Position.Y or (hit.Position.Y - 3)
             local reach = Vector3.new(hit.Position.X - pos.X, 0, hit.Position.Z - pos.Z).Magnitude
-            local tall = V.solidCast(Vector3.new(pos.X, footY + cfg.maxClimb, pos.Z), d * (reach + 4))
-            if not tall then
-                blocked = true
-                cap = math.max(footY + cfg.maxClimb + 6 - base, 0)
+            -- only things taller than skipH (about 1 m) count; lower ones are driven over with no lift
+            local low = V.solidCast(Vector3.new(pos.X, footY + cfg.skipH, pos.Z), d * (reach + 4))
+            if low then
+                local tall = V.solidCast(Vector3.new(pos.X, footY + cfg.maxClimb, pos.Z), d * (reach + 4))
+                if not tall then
+                    blocked = true
+                    cap = math.max(footY + cfg.maxClimb + 6 - base, 0)
+                end
             end
-        end
-    end
-    local minLift = 0
-    local g = V.solidCast(pos + Vector3.new(0, 3, 0), Vector3.new(0, -60, 0))
-    if g then
-        local need = g.Position.Y + 7 - base
-        if need > 0 then
-            minLift = need
         end
     end
     if blocked then
@@ -3611,9 +3733,6 @@ function V.obstacle(P, dt)
         end
     else
         V.lift = math.max(0, V.lift - 45 * dt)
-    end
-    if minLift > V.lift then
-        V.lift = math.min(minLift, 400)
     end
 end
 
@@ -3755,7 +3874,7 @@ function V.surface()
     if V.under and car and car.Parent then
         pcall(function()
             local P = car:GetPivot()
-            local dy = cfg.baseY - P.Position.Y
+            local dy = (V.surfY or V.base()) - P.Position.Y
             if math.abs(dy) > 0.5 then
                 car:PivotTo(P + Vector3.new(0, dy, 0))
                 moveChar(dy)
@@ -3763,6 +3882,7 @@ function V.surface()
         end)
     end
     V.under = false
+    V.surfY = nil
     V.refreshPanel()
 end
 
@@ -3777,6 +3897,15 @@ function V.setSnap(on)
     if V.under == on then
         return
     end
+    if on and V.car and V.car.Parent then
+        V.surfY = V.car:GetPivot().Position.Y
+    elseif not on and V.car and V.car.Parent then
+        -- coming up: read the ground at the spot where the car is now, not where it dived
+        local g = V.solidCast(V.car:GetPivot().Position + Vector3.new(0, 400, 0), Vector3.new(0, -800, 0))
+        if g then
+            V.gy = g.Position.Y
+        end
+    end
     V.under = on
     if on then
         V.needClip = true
@@ -3789,10 +3918,7 @@ function V.toggleSnap()
     V.setSnap(not V.under)
 end
 end
--- ============================================================
--- VEHICLE v3 | PART 6/6 : Y-Offset panel + bridge to the menu
--- วางที่: ต่อจาก Part 5 (ท้ายสุดของไฟล์)
--- ============================================================
+-- VEHICLE v4 | PART 7/7 | paste in order 1 -> 7, right after the previous part
 do
 local RunService = game:GetService("RunService")
 local UIS = game:GetService("UserInputService")
@@ -4123,6 +4249,7 @@ do -- bridge: menu <-> vehicle logic (Window / Flags come from the main script)
 	num("cvMaxClimb", function(n) cfg.maxClimb = math.floor(n + 0.5) end)
 	num("cvDepth", function(n) cfg.depth = math.floor(n + 0.5) end)
 	num("cvJumpH", function(n) cfg.jumpHeight = n end)
+	num("cvSkipH", function(n) cfg.skipH = n end)
 	num("cvWheel", function(n) cfg.wheel = n end)
 	num("cvBounce", function(n) cfg.bounce = n end)
 	num("cvSpeedX", function(n) V.mult.speed = n end)
@@ -4131,12 +4258,14 @@ do -- bridge: menu <-> vehicle logic (Window / Flags come from the main script)
 	bool("cvClimb", function(b) cfg.climb = b end)
 	bool("cvJumpOn", function(b) cfg.jumpOn = b end)
 	bool("cvRepair", function(b) cfg.repair = b end)
+	bool("cvRepairAll", function(b) cfg.repairAll = b end)
 	bool("cvAntiBreak", function(b) cfg.antiBreak = b end)
 	bool("cvNoClip", function(b) cfg.noClip = b end)
 	V.refreshPanel()
 	if F.cvFly == true then V.setFly(true) end
 end
 -- ==== VEHICLE LOGIC END ====
+
 
 -- Info page: flat item at the top of the sidebar. Fill in your own text / handles.
 Window:BuildInfo({
