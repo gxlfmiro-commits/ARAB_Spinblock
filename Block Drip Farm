@@ -14,9 +14,9 @@ if not ok or not WindUI then
     return
 end
 local Window = WindUI:CreateWindow({
-    Title = "DEKHOI Hub",
-    Icon = "door-open",
+    Title = "ตินไอ้พวกขี้ขอไม่ยอมหาฟาร์มเองเอง",
     Author = "by KONPOK8",
+    Icon = "door-open",
     Folder = "MyKonxHub",
     Size = UDim2.fromOffset(580, 460),
     MinSize = Vector2.new(560, 350),
