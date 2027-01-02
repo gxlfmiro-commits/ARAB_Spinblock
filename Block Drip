@@ -2406,15 +2406,64 @@ do
 	------------------------------------------------------------------
 	-- TAB: CAR
 	------------------------------------------------------------------
+	-- Current Car: the car you sit in, its HP and whether it is modded (same idea as Held Gun)
+	local CarUI = {}
+	vgenv.CCVUI = CarUI
+	local CDIM = Color3.fromRGB(120, 120, 130)
+	local function clbl(parent, props)
+		local t = Instance.new("TextLabel")
+		t.BackgroundTransparency = 1
+		t.Font = Enum.Font.GothamMedium
+		t.TextSize = 11
+		t.TextColor3 = Color3.fromRGB(240, 240, 244)
+		t.TextXAlignment = Enum.TextXAlignment.Left
+		for k, v in pairs(props) do
+			t[k] = v
+		end
+		t.Parent = parent
+		return t
+	end
+	local curCard = carTab:AddCard({
+		Title = "Current Car", Subtitle = "The car you sit in, its HP and mod status", Column = "Left",
+	})
+	local carRow = curCard:AddCustom(52)
+	clbl(carRow, { Size = UDim2.new(1, 0, 0, 10), Text = "CAR", TextSize = 9, TextColor3 = CDIM })
+	CarUI.name = clbl(carRow, {
+		Position = UDim2.fromOffset(0, 11), Size = UDim2.new(1, -92, 0, 20), Text = "No car",
+		Font = Enum.Font.GothamBold, TextSize = 15, TextTruncate = Enum.TextTruncate.AtEnd,
+	})
+	CarUI.id = clbl(carRow, {
+		Position = UDim2.fromOffset(0, 34), Size = UDim2.new(1, -92, 0, 14), Text = "HP  -",
+		TextSize = 10, TextColor3 = CDIM, TextTruncate = Enum.TextTruncate.AtEnd,
+	})
+	CarUI.chip = Instance.new("Frame")
+	CarUI.chip.AnchorPoint = Vector2.new(1, 0.5)
+	CarUI.chip.Position = UDim2.new(1, 0, 0.5, 0)
+	CarUI.chip.Size = UDim2.fromOffset(84, 22)
+	CarUI.chip.BackgroundColor3 = CDIM
+	CarUI.chip.BackgroundTransparency = 0.75
+	CarUI.chip.BorderSizePixel = 0
+	CarUI.chip.Parent = carRow
+	Instance.new("UICorner", CarUI.chip).CornerRadius = UDim.new(0, 11)
+	CarUI.chipStroke = Instance.new("UIStroke", CarUI.chip)
+	CarUI.chipStroke.Color = CDIM
+	CarUI.chipStroke.Transparency = 0.4
+	CarUI.chipText = clbl(CarUI.chip, {
+		Size = UDim2.fromScale(1, 1), Text = "No car", Font = Enum.Font.GothamBold,
+		TextSize = 10, TextXAlignment = Enum.TextXAlignment.Center,
+	})
+	curCard:AddButton({ Name = "Apply Car", Callback = veh(function(V) V.applyCar() end) })
+	CarUI.tune = curCard:AddLabel({ Text = "Tune: -" })
+	CarUI.msg = curCard:AddLabel({ Text = "Sit in your car" })
+
 	local repCard = carTab:AddCard({
-		Title = "Auto Repair", Subtitle = "Automatic on every car you own: health held at full, car flipped upright",
+		Title = "Auto Repair", Subtitle = "Uses the game repair on the car you sit in, flips it upright",
 		Toggle = true, Default = true, Flag = "cvRepair", Column = "Left",
 		Callback = veh(function(V, cfg, v) cfg.repair = v == true end),
 	})
-	repCard:AddButton({ Name = "Dump Car Values (F9)", Callback = veh(function(V) V.dumpCar() end) })
-	repCard:AddToggle({ Name = "All My Cars", Default = true, Flag = "cvRepairAll",
-		Callback = veh(function(V, cfg, v) cfg.repairAll = v == true end) })
-	repCard:AddLabel({ Text = "Repair finds health by name. Press Dump and read F9 if it finds nothing." })
+	repCard:AddSlider({ Name = "Repair Below", Min = 10, Max = 100, Step = 5, Default = 95, Suffix = "%", Flag = "cvRepairAt",
+		Callback = veh(function(V, cfg, v) cfg.repairAt = (tonumber(v) or 95) / 100 end) })
+	repCard:AddLabel({ Text = "Pays the repair cost from your cash. Needs enough money." })
 	carTab:AddCard({
 		Title = "Anti Break", Subtitle = "Crash = touch damage: turn touch off on the car, hold health, clear broken flags",
 		Toggle = true, Default = true, Flag = "cvAntiBreak", Column = "Left",
@@ -2482,7 +2531,7 @@ local V = {
         ownerField = "owner",
         ownOnly = true, -- only cars you own
         anyCar = false, -- true = a VehicleSeat outside the car folders also counts as a car
-        repairAll = true, -- auto repair looks after every car you own, seated or not
+        repairAt = 0.95, -- auto repair fires when car HP < this fraction of max
         skipH = 3.6, -- 1 m is about 3.57 st: anything this low is driven over without a lift
         speed = 100,
         level = 0,
@@ -2979,39 +3028,46 @@ local function hold(d, antiBreak)
     end
 end
 
--- every car the repair looks after: the one you sit in and (repairAll) every car you own in the car folders
-function V.repTargets()
-    local now = os.clock()
-    if now - V.tgtAt < 1 then
-        return V.tgt
+local LP = game:GetService("Players").LocalPlayer
+
+-- the game's own repair: player attributes CarHP_<car> / CarMax_<car> / CarRepairCost_<car> + remote CarAction("repair", car)
+function V.autoRepair(car, now)
+    local name = car.Name
+    local hp = LP:GetAttribute("CarHP_" .. name)
+    local max = LP:GetAttribute("CarMax_" .. name)
+    if type(hp) ~= "number" or type(max) ~= "number" or max <= 0 then
+        V.repInfo = "no HP data for this car"
+        return
     end
-    V.tgtAt = now
-    local list, seen = {}, {}
-    local function add(m)
-        if m and m.Parent and not seen[m] then
-            seen[m] = true
-            list[#list + 1] = m
-        end
+    if hp >= max * cfg.repairAt then
+        V.repPending = nil
+        V.repInfo = "HP ok"
+        return
     end
-    add(V.car)
-    add(V.findMine())
-    if cfg.repairAll then
-        for _, st in ipairs(V.sets) do
-            local f = workspace:FindFirstChild(st.folder)
-            if f then
-                for _, m in ipairs(f:GetChildren()) do
-                    if m:IsA("Model") and V.ownedBy(m, st.field) then
-                        add(m)
-                    end
-                end
-            end
-        end
+    local pend = V.repPending
+    if pend and now - pend.t < 5 and hp <= pend.hp then
+        return
     end
-    V.tgt = list
-    return list
+    if now - (V.repAt or 0) < 2 then
+        return
+    end
+    local cost = tonumber(LP:GetAttribute("CarRepairCost_" .. name)) or 0
+    if (tonumber(LP:GetAttribute("Money")) or 0) < cost then
+        V.repInfo = "not enough money: repair $" .. math.floor(cost)
+        return
+    end
+    local action = game:GetService("ReplicatedStorage"):FindFirstChild("CarAction")
+    if not action then
+        V.repInfo = "CarAction remote not found"
+        return
+    end
+    V.repAt = now
+    V.repPending = { t = now, hp = hp }
+    V.repInfo = "repairing $" .. math.floor(cost)
+    action:FireServer("repair", name)
 end
 
--- collect the health / broken holders of one car (consider() fills V.hpList, so it is swapped for the scan)
+-- Anti Break: collect the broken-flag / health values that sit on the car itself (consider() fills V.hpList)
 local function scanCar(car)
     local list = {}
     local saved = V.hpList
@@ -3023,8 +3079,6 @@ local function scanCar(car)
         end
     end)
     V.hpList = saved
-    V.carHp[car] = list
-    V.carAt[car] = os.clock()
     return list
 end
 
@@ -3035,44 +3089,27 @@ function V.repairStep(dt)
         return
     end
     V.repAcc = 0
-    if not (cfg.repair or cfg.antiBreak) then
+    local car = V.car
+    if not (car and car.Parent) then
         return
     end
-    local cars = V.tgt
-    if cfg.repair then
-        cars = V.repTargets()
-    else
-        cars = (V.car and V.car.Parent) and { V.car } or {}
-    end
     local now = os.clock()
-    local scanned = false
-    for _, car in ipairs(cars) do
-        if car.Parent then
-            local list = V.carHp[car]
-            local seated = car == V.car
-            local due = not list or now - (V.carAt[car] or 0) > 2
-            -- the car you sit in is always scanned at once; the others one car per 0.25 s so nothing hitches
-            if due and (seated or (not scanned and now - V.scanAt > 0.25)) then
-                if not seated then
-                    scanned = true
-                    V.scanAt = now
-                end
-                list = scanCar(car)
-            end
-            if list then
-                for _, d in ipairs(list) do
-                    if d.Parent then
-                        pcall(hold, d, cfg.antiBreak)
-                    end
-                end
+    if cfg.repair then
+        V.autoRepair(car, now)
+    end
+    if cfg.antiBreak then
+        if now - V.hpAt > 2 then
+            V.hpAt = now
+            V.hpList = scanCar(car)
+        end
+        for _, d in ipairs(V.hpList) do
+            if d.Parent then
+                pcall(hold, d, true)
             end
         end
     end
-    if V.car and V.carHp[V.car] then
-        V.hpList = V.carHp[V.car]
-    end
     local seat = V.seat
-    if seat and V.car and V.unflip then
+    if cfg.repair and seat and V.unflip then
         local root = seat.AssemblyRootPart or seat
         local up = root.CFrame:VectorToWorldSpace(V.localUp or Vector3.yAxis)
         if up.Y < 0.25 then
@@ -3086,43 +3123,6 @@ function V.repairStep(dt)
         end
     end
 end
-
--- prints every value / attribute on the car (F9 console): use it to find what the game calls its car health
-function V.dumpCar()
-    local car = V.car or V.findMine()
-    if not car then
-        warn("[CCV] no car found: sit in your own car first")
-        return
-    end
-    local n = 0
-    local function line(s)
-        n += 1
-        if n <= 120 then
-            print("[CCV] " .. s)
-        end
-    end
-    local function dump(d)
-        local path = d:GetFullName()
-        if d:IsA("ValueBase") then
-            local ok, v = pcall(function()
-                return d.Value
-            end)
-            line(d.ClassName .. " " .. path .. " = " .. tostring(ok and v or "?"))
-        end
-        for k, v in pairs(d:GetAttributes()) do
-            line("attr " .. path .. " [" .. k .. "] = " .. tostring(v))
-        end
-    end
-    dump(car)
-    for _, d in ipairs(car:GetDescendants()) do
-        dump(d)
-    end
-    line(string.format("matched as health/broken: %d (list refreshes every 2s)", #V.hpList))
-    if n > 120 then
-        print(string.format("[CCV] %d lines found, first 120 shown", n))
-    end
-end
-
 
 end
 -- VEHICLE v4 | PART 4/7 | paste in order 1 -> 7, right after the previous part
@@ -3268,7 +3268,78 @@ function V.scanGc(car)
         end
     end
 end
+
+local LPC = game:GetService("Players").LocalPlayer
+local GREEN, RED, AMBER, GRAY = Color3.fromRGB(70, 190, 110), Color3.fromRGB(220, 75, 75), Color3.fromRGB(230, 165, 55), Color3.fromRGB(120, 120, 130)
+
+-- modded = a tune / suspension value is set AND this car's values were found and changed
+function V.modState()
+    local car = V.car
+    if not (car and car.Parent) then
+        return "No car", GRAY
+    end
+    local wantSpeed = V.mult.speed ~= 1 or V.mult.agility ~= 1 or V.mult.brake ~= 1
+    local wantSus = cfg.wheel ~= 0 or cfg.bounce ~= 1
+    if not (wantSpeed or wantSus) then
+        return "Not modded", RED
+    end
+    if (wantSpeed and #V.active() > 0) or (wantSus and #V.springs > 0) then
+        return "Modded", GREEN
+    end
+    return "Not found", AMBER
 end
+
+function V.refreshCard(dt, force)
+    local ui = env.CCVUI
+    if not ui then
+        return
+    end
+    V.cardAcc = (V.cardAcc or 0) + (dt or 0)
+    if not force and V.cardAcc < 0.3 then
+        return
+    end
+    V.cardAcc = 0
+    pcall(function()
+        local car = V.car
+        local has = car ~= nil and car.Parent ~= nil
+        local text, col = V.modState()
+        ui.name.Text = has and car.Name or "No car"
+        local hp = has and LPC:GetAttribute("CarHP_" .. car.Name)
+        local max = has and LPC:GetAttribute("CarMax_" .. car.Name)
+        if type(hp) == "number" and type(max) == "number" then
+            ui.id.Text = string.format("HP  %d / %d", math.floor(hp), math.floor(max))
+        else
+            ui.id.Text = "HP  -"
+        end
+        ui.chipText.Text = text
+        ui.chipText.TextColor3 = col:Lerp(Color3.new(1, 1, 1), 0.35)
+        ui.chip.BackgroundColor3 = col
+        ui.chipStroke.Color = col
+        ui.tune:Set(string.format("Speed x%.2f  Agility x%.2f  Brake x%.2f  Wheel %.2f  Bounce x%.2f",
+            V.mult.speed, V.mult.agility, V.mult.brake, cfg.wheel, cfg.bounce))
+        local rep = cfg.repair and (V.repInfo or "Auto repair on") or "Auto repair off"
+        if text == "Not found" then
+            rep = "Tune set, no values found on this car. Press Apply Car"
+        end
+        ui.msg:Set(has and rep or "Sit in your car")
+    end)
+end
+
+-- re-scan the car you sit in and push the tune + suspension onto it again
+function V.applyCar()
+    local car = V.car
+    if not (car and car.Parent and V.seat) then
+        V.repInfo = "Sit in your car first"
+        V.refreshCard(0, true)
+        return
+    end
+    V.scanGc(car)
+    V.applySprings()
+    V.reapplyTune()
+    V.refreshCard(0, true)
+end
+end
+-- VEHICLE v4 | PART 5/7 | paste in order 1 -> 7, right after the previous part
 do
 local Players = game:GetService("Players")
 local lp = Players.LocalPlayer
@@ -3339,9 +3410,8 @@ function V.setCar(seat)
     end
     V.hpList = {}
     V.hpAt = 0
-    if V.car then
-        V.carAt[V.car] = nil -- scan the new car at once
-    end
+    V.repPending, V.repInfo = nil, nil
+    V.refreshCard(0, true)
 end
 
 function V.resetTune()
@@ -3467,7 +3537,7 @@ function V.unflip()
     root.AssemblyAngularVelocity = Vector3.zero
 end
 end
--- VEHICLE v4 | PART 5/7 | paste in order 1 -> 7, right after the previous part
+
 do
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -3491,6 +3561,7 @@ function V.tick(dt)
     local car = V.car
     V.clipStep()
     V.repairStep(dt)
+    V.refreshCard(dt)
     if not (car and car.Parent and seat) then
         V.needClip = false
         V.setUi(false)
@@ -4258,13 +4329,15 @@ do -- bridge: menu <-> vehicle logic (Window / Flags come from the main script)
 	bool("cvClimb", function(b) cfg.climb = b end)
 	bool("cvJumpOn", function(b) cfg.jumpOn = b end)
 	bool("cvRepair", function(b) cfg.repair = b end)
-	bool("cvRepairAll", function(b) cfg.repairAll = b end)
+	num("cvRepairAt", function(n) cfg.repairAt = n / 100 end)
 	bool("cvAntiBreak", function(b) cfg.antiBreak = b end)
 	bool("cvNoClip", function(b) cfg.noClip = b end)
 	V.refreshPanel()
 	if F.cvFly == true then V.setFly(true) end
 end
 -- ==== VEHICLE LOGIC END ====
+
+
 
 
 -- Info page: flat item at the top of the sidebar. Fill in your own text / handles.
