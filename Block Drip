@@ -2426,6 +2426,34 @@ do
 	local curCard = carTab:AddCard({
 		Title = "Current Car", Subtitle = "The car you sit in, its HP and mod status", Column = "Left",
 	})
+	-- car picture: a 3D render of the car model you sit in
+	local imgRow = curCard:AddCustom(96)
+	CarUI.imgBox = Instance.new("Frame")
+	CarUI.imgBox.Size = UDim2.fromScale(1, 1)
+	CarUI.imgBox.BackgroundColor3 = Color3.fromRGB(22, 22, 26)
+	CarUI.imgBox.BorderSizePixel = 0
+	CarUI.imgBox.ClipsDescendants = true
+	CarUI.imgBox.Parent = imgRow
+	Instance.new("UICorner", CarUI.imgBox).CornerRadius = UDim.new(0, 10)
+	local imgStroke = Instance.new("UIStroke", CarUI.imgBox)
+	imgStroke.Color = Color3.fromRGB(255, 255, 255)
+	imgStroke.Transparency = 0.9
+	CarUI.placeholder = clbl(CarUI.imgBox, {
+		Size = UDim2.fromScale(1, 1), Text = "No car", TextColor3 = CDIM,
+		TextXAlignment = Enum.TextXAlignment.Center,
+	})
+	CarUI.viewport = Instance.new("ViewportFrame")
+	CarUI.viewport.BackgroundTransparency = 1
+	CarUI.viewport.Size = UDim2.fromScale(1, 1)
+	CarUI.viewport.Ambient = Color3.fromRGB(190, 190, 190)
+	CarUI.viewport.LightColor = Color3.fromRGB(255, 255, 255)
+	CarUI.viewport.Visible = false
+	CarUI.viewport.Parent = CarUI.imgBox
+	CarUI.cam = Instance.new("Camera")
+	CarUI.cam.FieldOfView = 35
+	CarUI.cam.Parent = CarUI.viewport
+	CarUI.viewport.CurrentCamera = CarUI.cam
+
 	local carRow = curCard:AddCustom(52)
 	clbl(carRow, { Size = UDim2.new(1, 0, 0, 10), Text = "CAR", TextSize = 9, TextColor3 = CDIM })
 	CarUI.name = clbl(carRow, {
@@ -3125,6 +3153,7 @@ function V.repairStep(dt)
 end
 
 end
+
 -- VEHICLE v4 | PART 4/7 | paste in order 1 -> 7, right after the previous part
 do
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
@@ -3325,6 +3354,60 @@ function V.refreshCard(dt, force)
     end)
 end
 
+-- picture of the car: a clone with scripts / constraints / sounds removed, drawn in the card's viewport
+function V.setPreview(car)
+    local ui = env.CCVUI
+    if not (ui and ui.viewport) then
+        return
+    end
+    if ui.world then
+        ui.world:Destroy()
+        ui.world = nil
+    end
+    ui.viewport.Visible = false
+    ui.placeholder.Visible = true
+    ui.placeholder.Text = "No car"
+    ui.shown = car
+    if not (car and car.Parent) then
+        return
+    end
+    ui.placeholder.Text = "Loading..."
+    task.spawn(function()
+        local ok, err = pcall(function()
+            local m = car:Clone()
+            if not m then
+                error("car is not clonable")
+            end
+            for _, d in ipairs(m:GetDescendants()) do
+                if d:IsA("BasePart") then
+                    d.Anchored = true
+                    d.CanCollide = false
+                elseif d:IsA("LuaSourceContainer") or d:IsA("Constraint") or d:IsA("Sound")
+                    or d:IsA("ProximityPrompt") or d:IsA("ParticleEmitter") or d:IsA("Humanoid") then
+                    d:Destroy()
+                end
+            end
+            if ui.shown ~= car then
+                m:Destroy()
+                return
+            end
+            local cf, size = m:GetBoundingBox()
+            m:PivotTo(CFrame.new() * cf:ToObjectSpace(m:GetPivot()))
+            m.Parent = ui.viewport
+            ui.world = m
+            local r = math.max(size.Magnitude / 2, 1)
+            local dist = r / math.tan(math.rad(ui.cam.FieldOfView / 2)) * 1.05
+            ui.cam.CFrame = CFrame.lookAt(Vector3.new(0.8, 0.4, 1).Unit * dist, Vector3.zero)
+            ui.viewport.Visible = true
+            ui.placeholder.Visible = false
+        end)
+        if not ok then
+            ui.placeholder.Text = "No preview"
+            warn("[CCV] car preview: " .. tostring(err))
+        end
+    end)
+end
+
 -- re-scan the car you sit in and push the tune + suspension onto it again
 function V.applyCar()
     local car = V.car
@@ -3412,6 +3495,7 @@ function V.setCar(seat)
     V.hpAt = 0
     V.repPending, V.repInfo = nil, nil
     V.refreshCard(0, true)
+    V.setPreview(V.car)
 end
 
 function V.resetTune()
@@ -3696,6 +3780,7 @@ function V.shutdown()
         V.gui:Destroy()
         V.gui = nil
     end
+    pcall(V.setPreview, nil)
     if V.depthGui then
         V.depthGui:Destroy()
         V.depthGui = nil
@@ -4336,9 +4421,6 @@ do -- bridge: menu <-> vehicle logic (Window / Flags come from the main script)
 	if F.cvFly == true then V.setFly(true) end
 end
 -- ==== VEHICLE LOGIC END ====
-
-
-
 
 -- Info page: flat item at the top of the sidebar. Fill in your own text / handles.
 Window:BuildInfo({
