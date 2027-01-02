@@ -1305,6 +1305,526 @@ end)()
 	end)
 end)()
 
+-- CHARACTER TAB | PART 1/2 : UI ทั้งหมด + Speed&Jump / Infinite Stamina / Hide Name / Auto Respawn
+-- วางก่อนบรรทัด:  -- Gun Mods ------...   (saPage ต้องอยู่ใน scope = ตรงนั้นใช้ได้)
+-- ลบก้อน Character อันเก่า (Category "Character") ทิ้งก่อน แล้ววาง Part 1 ตามด้วย Part 2 ต่อกัน
+do
+-- แท็บ Character อยู่ในหมวด Combat (หน้า Silent Aim ข้างแท็บ Main)
+-- อยากยัดลงแท็บ Main เลย: เปลี่ยนบรรทัดล่างเป็น  local cgTab = saMain
+local cgTab = saPage:AddTab("Character", "user")
+
+-- Speed + Jump อยู่ปุ่มเดียวกัน
+local mvCard = cgTab:AddCard({
+	Title = "Speed & Jump", Subtitle = "Walk x1.0-1.5 + hold jump to float",
+	Toggle = true, Default = false, Flag = "cgMoveOn", Column = "Left",
+})
+mvCard:AddSlider({ Name = "Speed", Min = 1, Max = 1.5, Step = 0.05, Default = 1.2, Suffix = "x", Flag = "cgSpeed" })
+mvCard:AddSlider({ Name = "Jump Power", Min = 30, Max = 50, Step = 1, Default = 35, Flag = "cgJump" })
+
+local ugCard = cgTab:AddCard({
+	Title = "Underground", Subtitle = "Sink below (or rise above) the ground",
+	Toggle = true, Default = false, Flag = "cgUgOn", Column = "Left",
+})
+ugCard:AddSlider({ Name = "Depth", Min = 1, Max = 30, Step = 1, Default = 7, Suffix = " st", Flag = "cgUgDepth" })
+ugCard:AddDropdown({ Name = "Direction", Options = { "Down", "Up" }, Default = "Down", Flag = "cgUgDir" })
+ugCard:AddKeybind({ Name = "Secret Key (PC)", Default = Enum.KeyCode.X, Flag = "cgUgKey" })
+ugCard:AddLabel({ Text = "Switch on = underground. Secret key pauses / resumes it." })
+
+local akCard = cgTab:AddCard({
+	Title = "Anti Kill", Subtitle = "Low HP for 1s: noclip + sink, back up when healed",
+	Toggle = true, Default = false, Flag = "cgAkOn", Column = "Right",
+})
+akCard:AddSlider({ Name = "HP Threshold", Min = 5, Max = 50, Step = 1, Default = 20, Flag = "cgAkHp" })
+akCard:AddSlider({ Name = "Sink Depth", Min = 5, Max = 40, Step = 1, Default = 13, Suffix = " st", Flag = "cgAkDepth" })
+
+cgTab:AddCard({
+	Title = "Hide Name", Subtitle = "Hide your own name tag",
+	Toggle = true, Default = false, Flag = "cgHideOn", Column = "Right",
+})
+cgTab:AddCard({
+	Title = "Infinite Stamina", Subtitle = "No drain + refill (black/white bar skin)",
+	Toggle = true, Default = false, Flag = "cgStaOn", Column = "Right",
+})
+cgTab:AddCard({
+	Title = "Auto Respawn", Subtitle = "Respawn as soon as you are allowed to",
+	Toggle = true, Default = false, Flag = "cgRespOn", Column = "Left",
+})
+
+------------------------------------------------------------------
+-- LOGIC
+------------------------------------------------------------------
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UIS = game:GetService("UserInputService")
+local RepStorage = game:GetService("ReplicatedStorage")
+local CoreGui = game:GetService("CoreGui")
+local LP = Players.LocalPlayer
+local CF = Window.Flags
+local genv = (typeof(getgenv) == "function" and getgenv()) or _G
+if genv.CharTabStop then pcall(genv.CharTabStop) end
+genv.CharTabGen = (genv.CharTabGen or 0) + 1
+local GEN = genv.CharTabGen
+local function alive() return genv.CharTabGen == GEN end
+local conns, stops = {}, {}
+local function track(c) conns[#conns + 1] = c return c end
+local function val(v) -- dropdown / keybind flag may come as a table
+	if type(v) == "table" then v = v[1] or v.Value or v.Name end
+	return v
+end
+local function parts() -- character, humanoid, root (nil when dead / missing)
+	local ch = LP.Character
+	local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+	local root = ch and ch:FindFirstChild("HumanoidRootPart")
+	if hum and root and hum.Health > 0 then return ch, hum, root end
+end
+local function path(root, ...)
+	for _, n in ipairs({ ... }) do root = root and root:FindFirstChild(n) end
+	return root
+end
+
+---------------------------------------------------------------- SPEED
+track(RunService.RenderStepped:Connect(function(dt)
+	if not alive() or CF.cgMoveOn ~= true then return end
+	local _, hum, root = parts()
+	if not hum or hum.Sit or hum.SeatPart then return end -- นั่งอยู่ไม่ยุ่ง
+	local md = hum.MoveDirection
+	if md.Magnitude > 0 then
+		local m = math.clamp(tonumber(CF.cgSpeed) or 1.2, 1, 1.5)
+		root.CFrame = root.CFrame + md.Unit * hum.WalkSpeed * (m - 1) * math.min(dt, 0.05)
+	end
+end))
+
+---------------------------------------------------------------- JUMP (อยู่ปุ่มเดียวกับ Speed)
+local touchInput, held = nil, 0
+local function bindJump(b)
+	if b.Name == "JumpButton" and b:IsA("GuiButton") then
+		track(b.InputBegan:Connect(function(i)
+			if i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 then
+				touchInput = i
+			end
+		end))
+	end
+end
+local pg = LP:FindFirstChildOfClass("PlayerGui") or LP:WaitForChild("PlayerGui", 5)
+if pg then
+	for _, d in ipairs(pg:GetDescendants()) do bindJump(d) end
+	track(pg.DescendantAdded:Connect(bindJump))
+end
+track(UIS.InputEnded:Connect(function(i) if i == touchInput then touchInput = nil end end))
+track(RunService.Heartbeat:Connect(function(dt)
+	if not alive() or CF.cgMoveOn ~= true then held = 0 return end
+	local _, hum, root = parts()
+	if not hum then held = 0 return end
+	local st = hum:GetState()
+	local pressed = UIS:IsKeyDown(Enum.KeyCode.Space) or touchInput ~= nil
+		or (hum.Jump and (st == Enum.HumanoidStateType.Freefall or st == Enum.HumanoidStateType.Jumping))
+	if not pressed then held = 0 return end
+	held = held + dt
+	if held >= 0.18 then
+		local target = math.clamp(tonumber(CF.cgJump) or 35, 30, 50)
+		local v = root.AssemblyLinearVelocity
+		local y = v.Y + (target - v.Y) * math.min(dt * 5, 1)
+		if y > v.Y then root.AssemblyLinearVelocity = Vector3.new(v.X, y, v.Z) end
+	end
+end))
+
+---------------------------------------------------------------- INFINITE STAMINA
+local staOld
+if typeof(hookmetamethod) == "function" and typeof(newcclosure) == "function"
+	and typeof(checkcaller) == "function" and typeof(getnamecallmethod) == "function" then
+	local ok, err = pcall(function()
+		staOld = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
+			if getnamecallmethod() == "Invoke" and alive() and CF.cgStaOn == true
+				and typeof(self) == "Instance" and self.ClassName == "BindableFunction"
+				and self.Name == "ConsumeStamina" and not checkcaller() then
+				local a = table.pack(...)
+				for i = 1, a.n do
+					if type(a[i]) == "number" then a[i] = 0 end -- การใช้ stamina = 0
+				end
+				return staOld(self, table.unpack(a, 1, a.n))
+			end
+			return staOld(self, ...)
+		end))
+	end)
+	if not ok then warn("[Stamina] hook ไม่ติด: " .. tostring(err)) end
+else
+	warn("[Stamina] executor ไม่มี hook ครบ จะใช้เฉพาะการเติม")
+end
+local staAcc = 0
+track(RunService.Heartbeat:Connect(function(dt)
+	if not alive() or CF.cgStaOn ~= true then return end
+	staAcc = staAcc + dt
+	if staAcc < 0.1 then return end
+	staAcc = 0
+	local rf = path(LP:FindFirstChildOfClass("PlayerGui"), "GameHUD", "RestoreStamina")
+	if rf and rf.ClassName == "BindableFunction" then task.spawn(pcall, rf.Invoke, rf, 9999) end
+end))
+-- stamina bar skin (ดำ-ขาว) ทำงานตอนเปิด Infinite Stamina / ปิดแล้วคืนค่าเดิม
+local BLACK, WHITE = Color3.new(0, 0, 0), Color3.new(1, 1, 1)
+local SKIN_SEQ = ColorSequence.new({ ColorSequenceKeypoint.new(0, BLACK), ColorSequenceKeypoint.new(1, WHITE) })
+local orig = setmetatable({}, { __mode = "k" })
+local grads, frame, skinWarned = {}, 0, false
+local function setProps(inst, props)
+	local saved = orig[inst]
+	if not saved then saved = {} orig[inst] = saved end
+	for p, v in pairs(props) do
+		if saved[p] == nil then saved[p] = inst[p] end
+		inst[p] = v
+	end
+end
+local function unskin()
+	for inst, saved in pairs(orig) do
+		if inst:IsDescendantOf(game) then
+			for p, v in pairs(saved) do pcall(function() inst[p] = v end) end
+		end
+	end
+	table.clear(orig)
+	table.clear(grads)
+end
+local function skinStep()
+	local bar = path(LP:FindFirstChildOfClass("PlayerGui"), "GameHUD", "HudRoot", "StaminaBar")
+	local fill = path(bar, "Inner", "Fill")
+	local stroke = path(bar, "Border", "UIStroke")
+	local label = path(bar, "StaminaBarAmount")
+	if not (fill and stroke and label) then return end
+	setProps(stroke, { Color = BLACK, Transparency = 0 })
+	setProps(fill, { BackgroundColor3 = WHITE, BackgroundTransparency = 0 })
+	frame = frame + 1
+	if frame % 30 == 1 then -- สแกน gradient ใหม่ทุก ~30 เฟรม ไม่ต้องทุกเฟรม
+		table.clear(grads)
+		for _, d in ipairs(fill:GetDescendants()) do
+			if d:IsA("UIGradient") then grads[#grads + 1] = d end
+		end
+	end
+	for _, g in ipairs(grads) do
+		if g.Parent then
+			setProps(g, { Enabled = true, Rotation = 0, Color = SKIN_SEQ, Transparency = NumberSequence.new(0) })
+		end
+	end
+	setProps(label, { TextColor3 = WHITE, TextStrokeColor3 = BLACK, TextStrokeTransparency = 0 })
+end
+stops[#stops + 1] = function()
+	pcall(function() RunService:UnbindFromRenderStep("CharStaSkin") end)
+	unskin()
+end
+
+---------------------------------------------------------------- HIDE NAME
+local hideOn, scanToken, savedDist = false, 0, nil
+local hidden = setmetatable({}, { __mode = "k" }) -- gui -> ค่า Enabled เดิม
+local function isOwn(g)
+	local ch = LP.Character
+	if not ch then return false end
+	local a = g.Adornee
+	if not a and g.Parent and g.Parent:IsA("BasePart") then a = g.Parent end
+	return a ~= nil and (a == ch or a:IsDescendantOf(ch))
+end
+local function hideGui(g)
+	if g:IsDescendantOf(CoreGui) then return end
+	if hidden[g] == nil then
+		hidden[g] = g.Enabled
+		track(g:GetPropertyChangedSignal("Enabled"):Connect(function()
+			if alive() and hideOn and g.Enabled and isOwn(g) then g.Enabled = false end
+		end))
+	end
+	g.Enabled = false
+end
+local function scan(root, token)
+	if not root then return end
+	local n = 0
+	for _, d in ipairs(root:GetDescendants()) do
+		if not alive() or not hideOn or (token and token ~= scanToken) then return end
+		if d:IsA("BillboardGui") and isOwn(d) then hideGui(d) end
+		n = n + 1
+		if token and n % 1500 == 0 then task.wait() end -- ไม่ค้างตอนสแกน workspace
+	end
+end
+local function fullScan()
+	scanToken = scanToken + 1
+	local token = scanToken
+	task.spawn(function()
+		scan(LP.Character)
+		scan(LP:FindFirstChildOfClass("PlayerGui"))
+		scan(workspace, token)
+	end)
+end
+local function setHidden(on)
+	hideOn = on
+	if on then
+		fullScan()
+	else
+		scanToken = scanToken + 1
+		for g, was in pairs(hidden) do
+			if g.Parent then pcall(function() g.Enabled = was end) end
+		end
+		table.clear(hidden)
+		local hum = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid")
+		if hum and savedDist then pcall(function() hum.DisplayDistanceType = savedDist end) end
+		savedDist = nil
+	end
+end
+local function onAdded(d)
+	if hideOn and d:IsA("BillboardGui") then
+		task.defer(function()
+			if alive() and hideOn and d.Parent and isOwn(d) then pcall(hideGui, d) end
+		end)
+	end
+end
+if pg then track(pg.DescendantAdded:Connect(onAdded)) end
+track(workspace.DescendantAdded:Connect(onAdded))
+track(LP.CharacterAdded:Connect(function(char)
+	if not hideOn then return end
+	task.spawn(function()
+		for _, t in ipairs({ 0.3, 1, 2.5 }) do -- เกมสร้างป้ายชื่อช้า สแกนซ้ำหลังเกิด
+			task.wait(t)
+			if not (alive() and hideOn and LP.Character == char) then return end
+			pcall(scan, char)
+			pcall(scan, LP:FindFirstChildOfClass("PlayerGui"))
+		end
+	end)
+end))
+stops[#stops + 1] = function() setHidden(false) end
+
+---------------------------------------------------------------- AUTO RESPAWN
+task.spawn(function()
+	while alive() do
+		task.wait(0.3)
+		local ch = LP.Character
+		if CF.cgRespOn == true and ch and ch:GetAttribute("FullyDead") == true then
+			local at = ch:GetAttribute("RespawnAt")
+			local remote = RepStorage:FindFirstChild("DeathRespawn")
+			if remote and (not at or workspace:GetServerTimeNow() >= at) then
+				remote:FireServer()
+				task.wait(2)
+			end
+		end
+	end
+end)
+
+---------------------------------------------------------------- SYNC (ตรวจสวิตช์เปิด/ปิด)
+local skinBound, hideWas = false, false
+track(RunService.Heartbeat:Connect(function()
+	if not alive() then return end
+	local sta = CF.cgStaOn == true
+	if sta ~= skinBound then
+		skinBound = sta
+		pcall(function() RunService:UnbindFromRenderStep("CharStaSkin") end)
+		if sta then
+			skinWarned = false
+			RunService:BindToRenderStep("CharStaSkin", Enum.RenderPriority.Last.Value, function()
+				local ok, err = pcall(skinStep)
+				if not ok and not skinWarned then
+					skinWarned = true -- เตือนครั้งเดียว ไม่สแปม
+					warn("[StaminaSkin] " .. tostring(err))
+				end
+			end)
+		else
+			unskin()
+		end
+	end
+	local h = CF.cgHideOn == true
+	if h ~= hideWas then hideWas = h setHidden(h) end
+	if h then -- ล็อกไม่ให้เกมคืนค่า DisplayDistanceType
+		local hum = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid")
+		if hum and hum.DisplayDistanceType ~= Enum.HumanoidDisplayDistanceType.None then
+			savedDist = savedDist or hum.DisplayDistanceType
+			pcall(function() hum.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None end)
+		end
+	end
+end))
+
+---------------------------------------------------------------- CLEANUP (รันสคริปต์ซ้ำจะล้างตัวเก่าให้เอง)
+genv.CharTabStop = function()
+	for _, f in ipairs(stops) do pcall(f) end
+	genv.CharTabGen = (genv.CharTabGen or 0) + 1
+	for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
+	table.clear(conns)
+	genv.CharTabStop = nil
+end
+end -- Character tab
+-- CHARACTER TAB | PART 2/2 : ลอจิก Underground + Anti Kill (UI อยู่ใน Part 1 แล้ว)
+-- วางต่อท้าย Part 1 ทันที (ก่อนบรรทัด -- Gun Mods ------...)
+do
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UIS = game:GetService("UserInputService")
+local LP = Players.LocalPlayer
+local CF = Window.Flags
+
+local genv = (typeof(getgenv) == "function" and getgenv()) or _G
+if genv.CharAkStop then pcall(genv.CharAkStop) end
+genv.CharAkGen = (genv.CharAkGen or 0) + 1
+local GEN = genv.CharAkGen
+local function alive() return genv.CharAkGen == GEN end
+
+local conns = {}
+local function track(c) conns[#conns + 1] = c return c end
+local function val(v) -- dropdown / keybind flag อาจมาเป็น table
+	if type(v) == "table" then v = v[1] or v.Value or v.Name end
+	return v
+end
+local function parts() -- character, humanoid, root (nil ตอนตาย / ยังไม่มี)
+	local ch = LP.Character
+	local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+	local root = ch and ch:FindFirstChild("HumanoidRootPart")
+	if hum and root and hum.Health > 0 then return ch, hum, root end
+end
+local function collect(ch)
+	local list = {}
+	for _, p in ipairs(ch:GetDescendants()) do
+		if p:IsA("BasePart") then list[#list + 1] = p end
+	end
+	return list
+end
+local cache, cacheAt, cacheChar = {}, 0, nil -- cache รายการพาร์ต รีเฟรชทุก 0.5 วิ (ของที่เพิ่งใส่ก็ติดด้วย)
+local function charParts(ch)
+	local t = os.clock()
+	if ch ~= cacheChar or t - cacheAt > 0.5 then cache, cacheChar, cacheAt = collect(ch), ch, t end
+	return cache
+end
+local function zero(list)
+	for _, p in ipairs(list) do
+		if p.Parent then
+			p.AssemblyLinearVelocity = Vector3.zero
+			p.AssemblyAngularVelocity = Vector3.zero
+		end
+	end
+end
+
+-- state ที่ใช้ร่วมกัน
+local hold -- Anti Kill กำลังทำงานอยู่ (ตารางข้อมูล) / nil = ไม่ทำงาน
+local ugPaused, ugBase, ugPrevOn, ugWas = false, nil, false, false
+
+---------------------------------------------------------------- UNDERGROUND
+local function surface() -- ขึ้นมายืนบนพื้นตรงจุดเดิม
+	local ch, hum, root = parts()
+	if not ch then ugBase = nil return end
+	local p = root.Position
+	local startY = (ugBase or p.Y) + 4
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = { ch }
+	params.IgnoreWater = true
+	local hit = workspace:Raycast(Vector3.new(p.X, startY, p.Z), Vector3.new(0, -300, 0), params)
+	local y = hit and (hit.Position.Y + hum.HipHeight + root.Size.Y / 2 + 0.5) or (startY + 2)
+	root.CFrame = CFrame.new(p.X, y, p.Z) * root.CFrame.Rotation
+	root.AssemblyLinearVelocity = Vector3.zero
+	for _, n in ipairs({ "HumanoidRootPart", "Head", "UpperTorso", "LowerTorso", "Torso" }) do
+		local part = ch:FindFirstChild(n)
+		if part then part.CanCollide = true end
+	end
+	ugBase = nil
+end
+
+track(RunService.Heartbeat:Connect(function()
+	if not alive() then return end
+	local on = CF.cgUgOn == true
+	if on ~= ugPrevOn then ugPrevOn = on ugPaused = false end -- สวิตช์เปลี่ยน = รีเซ็ตคีย์
+	local active = on and not ugPaused
+	if active ~= ugWas then
+		ugWas = active
+		if not active and not hold then pcall(surface) end
+		ugBase = nil
+	end
+	if not active then return end
+	local _, hum, root = parts()
+	if not hum then return end
+	if hold then ugBase = hold.origin.Position.Y return end -- Anti Kill คุมตัวอยู่ รอจนจบแล้วค่อยต่อ
+	local pos = root.Position
+	if not ugBase then ugBase = pos.Y end
+	local depth = math.clamp(tonumber(CF.cgUgDepth) or 7, 1, 30)
+	local targetY = ugBase + (val(CF.cgUgDir) == "Up" and depth or -depth)
+	local y = pos.Y + (targetY - pos.Y) * 0.35
+	local md, ws = hum.MoveDirection, hum.WalkSpeed
+	root.AssemblyLinearVelocity = Vector3.new(md.X * ws, 0, md.Z * ws)
+	root.CFrame = CFrame.new(pos.X, y, pos.Z) * root.CFrame.Rotation
+end))
+
+track(LP.CharacterAdded:Connect(function() ugBase = nil end))
+
+track(UIS.InputBegan:Connect(function(input, gpe) -- คีย์ลับ (คอม)
+	if gpe or not alive() or CF.cgUgOn ~= true then return end
+	local key = val(CF.cgUgKey)
+	if key ~= nil and input.KeyCode == key then ugPaused = not ugPaused end
+end))
+
+---------------------------------------------------------------- ANTI KILL
+-- เลือดต่ำกว่า threshold ค้างครบ 1 วิ -> noclip + จมลงใต้ดิน
+-- เลือดฟื้น / ปิดสวิตช์ -> คืน collision + กลับจุดเดิม / ตาย -> ล้างสถานะ แล้วรอบหน้าใช้ใหม่ได้เรื่อยๆ
+local AK_DELAY, AK_GRACE, AK_LERP = 1, 1.5, 0.8
+local lowAt, seenChar, seenAt = nil, nil, 0
+
+local function akDrop(move)
+	local h = hold
+	hold, lowAt = nil, nil -- เคลียร์ก่อนเสมอ กัน state ค้างถ้าบรรทัดล่างพัง
+	if not h then return end
+	if h.char.Parent then
+		for p, v in pairs(h.cc) do
+			if p.Parent then p.CanCollide = v end
+		end
+		if move and h.root.Parent and not ugWas then
+			h.root.CFrame = h.origin
+			zero(charParts(h.char))
+		end
+	end
+end
+
+track(RunService.Stepped:Connect(function() -- noclip ให้ Underground / Anti Kill
+	local ch = LP.Character
+	if not ch or not alive() then return end
+	local ug = CF.cgUgOn == true and not ugPaused
+	if not ug and not hold then return end
+	for _, p in ipairs(charParts(ch)) do
+		if p.Parent then
+			if hold and hold.char == ch and hold.cc[p] == nil then hold.cc[p] = p.CanCollide end
+			p.CanCollide = false
+		end
+	end
+end))
+
+track(RunService.RenderStepped:Connect(function()
+	if not alive() then return end
+	local char = LP.Character
+	if hold and hold.char ~= char then akDrop(false) end -- ตายแล้วเกิดใหม่ / ตัวละครถูกเปลี่ยน
+	if not char or not char.Parent then lowAt = nil return end
+	local now = os.clock()
+	if seenChar ~= char then seenChar, seenAt, lowAt = char, now, nil end
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	local root = char:FindFirstChild("HumanoidRootPart")
+	if not hum or not root then return end
+
+	local hp = hum.Health
+	local thr = tonumber(CF.cgAkHp) or 20
+	local want = CF.cgAkOn == true and hp > 0 and hp < thr
+	if not want then
+		if hold then akDrop(hp > 0) end -- ฟื้น/ปิดสวิตช์ = กลับจุดเดิม, ตาย = ไม่ต้องย้าย
+		lowAt = nil
+		return
+	end
+
+	lowAt = lowAt or now -- เริ่มนับ 1 วิ ตั้งแต่เลือดเริ่มต่ำ
+	if not hold and not ugWas and now - seenAt >= AK_GRACE and now - lowAt >= AK_DELAY then
+		local depth = math.clamp(tonumber(CF.cgAkDepth) or 13, 5, 40)
+		hold = { char = char, root = root, origin = root.CFrame, targetY = root.Position.Y - depth, cc = {} }
+		for _, p in ipairs(charParts(char)) do hold.cc[p] = p.CanCollide end
+	end
+	if not hold then return end
+
+	local cur = root.CFrame
+	local target = CFrame.new(cur.X, hold.targetY, cur.Z) * cur.Rotation
+	root.CFrame = cur:Lerp(target, AK_LERP)
+	zero(charParts(char))
+end))
+
+---------------------------------------------------------------- CLEANUP (รันซ้ำ = ล้างตัวเก่าให้เอง)
+genv.CharAkStop = function()
+	genv.CharAkGen = (genv.CharAkGen or 0) + 1
+	for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
+	table.clear(conns)
+	pcall(akDrop, true)
+	if ugWas then pcall(surface) end
+	genv.CharAkStop = nil
+end
+end -- Character tab part 2
 
 -- Gun Mods ---------------------------------------------------------
 local gunPage = combat:AddPage("Gun Mods", "gun")
@@ -1785,401 +2305,6 @@ eTab:AddCard({
 	Toggle = true, Default = false, Flag = "experimental", Column = "Left",
 })
 
--- CHARACTER TAB  (UI + logic in ONE block, under 400 lines)
--- วางแทรก "ก่อน" บรรทัดนี้ในไฟล์หลัก:   -- Info page: flat item at the top of the sidebar...
--- (ตรงนั้นมีตัวแปร Window แล้ว / ไม่ต้องแก้ส่วนอื่น / ค่าทั้งหมดอ่านจาก Window.Flags)
-do
-local charCat = Window:AddCategory("Character", "user")
-local cgPage = charCat:AddPage("Character", "bolt")
-local cgMove = cgPage:AddTab("Movement", "bolt")
-local cgSelf = cgPage:AddTab("Player", "user")
--- Movement > Speed / Jump / Underground ------------------------------
-local spCard = cgMove:AddCard({
-	Title = "Speed", Subtitle = "Walk faster (x1.0 - x1.5)",
-	Toggle = true, Default = false, Flag = "cgSpeedOn", Column = "Left",
-})
-spCard:AddSlider({ Name = "Speed Multiplier", Min = 1, Max = 1.5, Step = 0.05, Default = 1.2, Suffix = "x", Flag = "cgSpeed" })
-local jpCard = cgMove:AddCard({
-	Title = "Jump", Subtitle = "Hold jump to float up",
-	Toggle = true, Default = false, Flag = "cgJumpOn", Column = "Right",
-})
-jpCard:AddSlider({ Name = "Jump Power", Min = 30, Max = 50, Step = 1, Default = 35, Flag = "cgJump" })
-local ugCard = cgMove:AddCard({
-	Title = "Underground", Subtitle = "Sink below (or rise above) the ground",
-	Toggle = true, Default = false, Flag = "cgUgOn", Column = "Left",
-})
-ugCard:AddSlider({ Name = "Depth", Min = 1, Max = 30, Step = 1, Default = 7, Suffix = " st", Flag = "cgUgDepth" })
-ugCard:AddDropdown({ Name = "Direction", Options = { "Down", "Up" }, Default = "Down", Flag = "cgUgDir" })
-ugCard:AddKeybind({ Name = "Secret Key (PC)", Default = Enum.KeyCode.X, Flag = "cgUgKey" })
-ugCard:AddLabel({ Text = "Switch on = underground. Secret key pauses / resumes it." })
--- Player > Hide Name / Infinite Stamina / Auto Respawn ----------------
-cgSelf:AddCard({
-	Title = "Hide Name", Subtitle = "Hide your own name tag",
-	Toggle = true, Default = false, Flag = "cgHideOn", Column = "Left",
-})
-cgSelf:AddCard({
-	Title = "Infinite Stamina", Subtitle = "No drain + refill (black/white bar skin)",
-	Toggle = true, Default = false, Flag = "cgStaOn", Column = "Right",
-})
-cgSelf:AddCard({
-	Title = "Auto Respawn", Subtitle = "Respawn as soon as you are allowed to",
-	Toggle = true, Default = false, Flag = "cgRespOn", Column = "Left",
-})
-
-------------------------------------------------------------------
--- LOGIC
-------------------------------------------------------------------
-local Players = game:GetService("Players")
-local RunService = game:GetService("RunService")
-local UIS = game:GetService("UserInputService")
-local RepStorage = game:GetService("ReplicatedStorage")
-local CoreGui = game:GetService("CoreGui")
-local LP = Players.LocalPlayer
-local CF = Window.Flags
-local genv = (typeof(getgenv) == "function" and getgenv()) or _G
-if genv.CharTabStop then pcall(genv.CharTabStop) end
-genv.CharTabGen = (genv.CharTabGen or 0) + 1
-local GEN = genv.CharTabGen
-local function alive() return genv.CharTabGen == GEN end
-local conns, stops = {}, {}
-local function track(c) conns[#conns + 1] = c return c end
-local function val(v) -- dropdown / keybind flag may come as a table
-	if type(v) == "table" then v = v[1] or v.Value or v.Name end
-	return v
-end
-local function parts() -- character, humanoid, root (nil when dead / missing)
-	local ch = LP.Character
-	local hum = ch and ch:FindFirstChildOfClass("Humanoid")
-	local root = ch and ch:FindFirstChild("HumanoidRootPart")
-	if hum and root and hum.Health > 0 then return ch, hum, root end
-end
-local function path(root, ...)
-	for _, n in ipairs({ ... }) do root = root and root:FindFirstChild(n) end
-	return root
-end
-
----------------------------------------------------------------- SPEED
-track(RunService.RenderStepped:Connect(function(dt)
-	if not alive() or CF.cgSpeedOn ~= true then return end
-	local _, hum, root = parts()
-	if not hum or hum.Sit or hum.SeatPart then return end -- นั่งอยู่ไม่ยุ่ง
-	local md = hum.MoveDirection
-	if md.Magnitude > 0 then
-		local m = math.clamp(tonumber(CF.cgSpeed) or 1.2, 1, 1.5)
-		root.CFrame = root.CFrame + md.Unit * hum.WalkSpeed * (m - 1) * math.min(dt, 0.05)
-	end
-end))
-
----------------------------------------------------------------- JUMP (กดค้างลอยขึ้น)
-local touchInput, held = nil, 0
-local function bindJump(b)
-	if b.Name == "JumpButton" and b:IsA("GuiButton") then
-		track(b.InputBegan:Connect(function(i)
-			if i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 then
-				touchInput = i
-			end
-		end))
-	end
-end
-local pg = LP:FindFirstChildOfClass("PlayerGui") or LP:WaitForChild("PlayerGui", 5)
-if pg then
-	for _, d in ipairs(pg:GetDescendants()) do bindJump(d) end
-	track(pg.DescendantAdded:Connect(bindJump))
-end
-track(UIS.InputEnded:Connect(function(i) if i == touchInput then touchInput = nil end end))
-track(RunService.Heartbeat:Connect(function(dt)
-	if not alive() or CF.cgJumpOn ~= true then held = 0 return end
-	local _, hum, root = parts()
-	if not hum then held = 0 return end
-	local st = hum:GetState()
-	local pressed = UIS:IsKeyDown(Enum.KeyCode.Space) or touchInput ~= nil
-		or (hum.Jump and (st == Enum.HumanoidStateType.Freefall or st == Enum.HumanoidStateType.Jumping))
-	if not pressed then held = 0 return end
-	held = held + dt
-	if held >= 0.18 then
-		local target = math.clamp(tonumber(CF.cgJump) or 35, 30, 50)
-		local v = root.AssemblyLinearVelocity
-		local y = v.Y + (target - v.Y) * math.min(dt * 5, 1)
-		if y > v.Y then root.AssemblyLinearVelocity = Vector3.new(v.X, y, v.Z) end
-	end
-end))
-
----------------------------------------------------------------- INFINITE STAMINA
-local staOld
-if typeof(hookmetamethod) == "function" and typeof(newcclosure) == "function"
-	and typeof(checkcaller) == "function" and typeof(getnamecallmethod) == "function" then
-	local ok, err = pcall(function()
-		staOld = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
-			if getnamecallmethod() == "Invoke" and alive() and CF.cgStaOn == true
-				and typeof(self) == "Instance" and self.ClassName == "BindableFunction"
-				and self.Name == "ConsumeStamina" and not checkcaller() then
-				local a = table.pack(...)
-				for i = 1, a.n do
-					if type(a[i]) == "number" then a[i] = 0 end -- การใช้ stamina = 0
-				end
-				return staOld(self, table.unpack(a, 1, a.n))
-			end
-			return staOld(self, ...)
-		end))
-	end)
-	if not ok then warn("[Stamina] hook ไม่ติด: " .. tostring(err)) end
-else
-	warn("[Stamina] executor ไม่มี hook ครบ จะใช้เฉพาะการเติม")
-end
-local staAcc = 0
-track(RunService.Heartbeat:Connect(function(dt)
-	if not alive() or CF.cgStaOn ~= true then return end
-	staAcc = staAcc + dt
-	if staAcc < 0.1 then return end
-	staAcc = 0
-	local rf = path(LP:FindFirstChildOfClass("PlayerGui"), "GameHUD", "RestoreStamina")
-	if rf and rf.ClassName == "BindableFunction" then task.spawn(pcall, rf.Invoke, rf, 9999) end
-end))
--- stamina bar skin (ดำ-ขาว) ทำงานตอนเปิด Infinite Stamina / ปิดแล้วคืนค่าเดิม
-local BLACK, WHITE = Color3.new(0, 0, 0), Color3.new(1, 1, 1)
-local SKIN_SEQ = ColorSequence.new({ ColorSequenceKeypoint.new(0, BLACK), ColorSequenceKeypoint.new(1, WHITE) })
-local orig = setmetatable({}, { __mode = "k" })
-local grads, frame, skinWarned = {}, 0, false
-local function setProps(inst, props)
-	local saved = orig[inst]
-	if not saved then saved = {} orig[inst] = saved end
-	for p, v in pairs(props) do
-		if saved[p] == nil then saved[p] = inst[p] end
-		inst[p] = v
-	end
-end
-local function unskin()
-	for inst, saved in pairs(orig) do
-		if inst:IsDescendantOf(game) then
-			for p, v in pairs(saved) do pcall(function() inst[p] = v end) end
-		end
-	end
-	table.clear(orig)
-	table.clear(grads)
-end
-local function skinStep()
-	local bar = path(LP:FindFirstChildOfClass("PlayerGui"), "GameHUD", "HudRoot", "StaminaBar")
-	local fill = path(bar, "Inner", "Fill")
-	local stroke = path(bar, "Border", "UIStroke")
-	local label = path(bar, "StaminaBarAmount")
-	if not (fill and stroke and label) then return end
-	setProps(stroke, { Color = BLACK, Transparency = 0 })
-	setProps(fill, { BackgroundColor3 = WHITE, BackgroundTransparency = 0 })
-	frame = frame + 1
-	if frame % 30 == 1 then -- สแกน gradient ใหม่ทุก ~30 เฟรม ไม่ต้องทุกเฟรม
-		table.clear(grads)
-		for _, d in ipairs(fill:GetDescendants()) do
-			if d:IsA("UIGradient") then grads[#grads + 1] = d end
-		end
-	end
-	for _, g in ipairs(grads) do
-		if g.Parent then
-			setProps(g, { Enabled = true, Rotation = 0, Color = SKIN_SEQ, Transparency = NumberSequence.new(0) })
-		end
-	end
-	setProps(label, { TextColor3 = WHITE, TextStrokeColor3 = BLACK, TextStrokeTransparency = 0 })
-end
-stops[#stops + 1] = function()
-	pcall(function() RunService:UnbindFromRenderStep("CharStaSkin") end)
-	unskin()
-end
-
----------------------------------------------------------------- HIDE NAME
-local hideOn, scanToken, savedDist = false, 0, nil
-local hidden = setmetatable({}, { __mode = "k" }) -- gui -> ค่า Enabled เดิม
-local function isOwn(g)
-	local ch = LP.Character
-	if not ch then return false end
-	local a = g.Adornee
-	if not a and g.Parent and g.Parent:IsA("BasePart") then a = g.Parent end
-	return a ~= nil and (a == ch or a:IsDescendantOf(ch))
-end
-local function hideGui(g)
-	if g:IsDescendantOf(CoreGui) then return end
-	if hidden[g] == nil then
-		hidden[g] = g.Enabled
-		track(g:GetPropertyChangedSignal("Enabled"):Connect(function()
-			if alive() and hideOn and g.Enabled and isOwn(g) then g.Enabled = false end
-		end))
-	end
-	g.Enabled = false
-end
-local function scan(root, token)
-	if not root then return end
-	local n = 0
-	for _, d in ipairs(root:GetDescendants()) do
-		if not alive() or not hideOn or (token and token ~= scanToken) then return end
-		if d:IsA("BillboardGui") and isOwn(d) then hideGui(d) end
-		n = n + 1
-		if token and n % 1500 == 0 then task.wait() end -- ไม่ค้างตอนสแกน workspace
-	end
-end
-local function fullScan()
-	scanToken = scanToken + 1
-	local token = scanToken
-	task.spawn(function()
-		scan(LP.Character)
-		scan(LP:FindFirstChildOfClass("PlayerGui"))
-		scan(workspace, token)
-	end)
-end
-local function setHidden(on)
-	hideOn = on
-	if on then
-		fullScan()
-	else
-		scanToken = scanToken + 1
-		for g, was in pairs(hidden) do
-			if g.Parent then pcall(function() g.Enabled = was end) end
-		end
-		table.clear(hidden)
-		local hum = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid")
-		if hum and savedDist then pcall(function() hum.DisplayDistanceType = savedDist end) end
-		savedDist = nil
-	end
-end
-local function onAdded(d)
-	if hideOn and d:IsA("BillboardGui") then
-		task.defer(function()
-			if alive() and hideOn and d.Parent and isOwn(d) then pcall(hideGui, d) end
-		end)
-	end
-end
-if pg then track(pg.DescendantAdded:Connect(onAdded)) end
-track(workspace.DescendantAdded:Connect(onAdded))
-track(LP.CharacterAdded:Connect(function(char)
-	if not hideOn then return end
-	task.spawn(function()
-		for _, t in ipairs({ 0.3, 1, 2.5 }) do -- เกมสร้างป้ายชื่อช้า สแกนซ้ำหลังเกิด
-			task.wait(t)
-			if not (alive() and hideOn and LP.Character == char) then return end
-			pcall(scan, char)
-			pcall(scan, LP:FindFirstChildOfClass("PlayerGui"))
-		end
-	end)
-end))
-stops[#stops + 1] = function() setHidden(false) end
-
----------------------------------------------------------------- AUTO RESPAWN
-task.spawn(function()
-	while alive() do
-		task.wait(0.3)
-		local ch = LP.Character
-		if CF.cgRespOn == true and ch and ch:GetAttribute("FullyDead") == true then
-			local at = ch:GetAttribute("RespawnAt")
-			local remote = RepStorage:FindFirstChild("DeathRespawn")
-			if remote and (not at or workspace:GetServerTimeNow() >= at) then
-				remote:FireServer()
-				task.wait(2)
-			end
-		end
-	end
-end)
-
----------------------------------------------------------------- UNDERGROUND
-local ugPaused, ugBase, ugPrevOn, ugWas = false, nil, false, false
-local function surface() -- ขึ้นมายืนบนพื้นตรงจุดเดิม
-	local ch, hum, root = parts()
-	if not ch then ugBase = nil return end
-	local p = root.Position
-	local startY = (ugBase or p.Y) + 4
-	local params = RaycastParams.new()
-	params.FilterType = Enum.RaycastFilterType.Exclude
-	params.FilterDescendantsInstances = { ch }
-	params.IgnoreWater = true
-	local hit = workspace:Raycast(Vector3.new(p.X, startY, p.Z), Vector3.new(0, -300, 0), params)
-	local y = hit and (hit.Position.Y + hum.HipHeight + root.Size.Y / 2 + 0.5) or (startY + 2)
-	root.CFrame = CFrame.new(p.X, y, p.Z) * root.CFrame.Rotation
-	root.AssemblyLinearVelocity = Vector3.zero
-	for _, n in ipairs({ "HumanoidRootPart", "Head", "UpperTorso", "LowerTorso", "Torso" }) do
-		local part = ch:FindFirstChild(n)
-		if part then part.CanCollide = true end
-	end
-	ugBase = nil
-end
-track(RunService.Stepped:Connect(function()
-	if not alive() or CF.cgUgOn ~= true or ugPaused then return end
-	local ch = LP.Character
-	if not ch then return end
-	for _, p in ipairs(ch:GetDescendants()) do
-		if p:IsA("BasePart") then p.CanCollide = false end
-	end
-end))
-track(RunService.Heartbeat:Connect(function()
-	if not alive() then return end
-	local on = CF.cgUgOn == true
-	if on ~= ugPrevOn then ugPrevOn = on ugPaused = false end -- สวิตช์เปลี่ยน = รีเซ็ตคีย์
-	local active = on and not ugPaused
-	if active ~= ugWas then
-		ugWas = active
-		if not active then pcall(surface) end
-		ugBase = nil
-	end
-	if not active then return end
-	local _, hum, root = parts()
-	if not hum then return end
-	local pos = root.Position
-	if not ugBase then ugBase = pos.Y end
-	local depth = math.clamp(tonumber(CF.cgUgDepth) or 7, 1, 30)
-	local targetY = ugBase + (val(CF.cgUgDir) == "Up" and depth or -depth)
-	local y = pos.Y + (targetY - pos.Y) * 0.35
-	local md, ws = hum.MoveDirection, hum.WalkSpeed
-	root.AssemblyLinearVelocity = Vector3.new(md.X * ws, 0, md.Z * ws)
-	root.CFrame = CFrame.new(pos.X, y, pos.Z) * root.CFrame.Rotation
-end))
-
-track(LP.CharacterAdded:Connect(function() ugBase = nil end))
-
-track(UIS.InputBegan:Connect(function(input, gpe) -- คีย์ลับ (คอม)
-	if gpe or not alive() or CF.cgUgOn ~= true then return end
-	local key = val(CF.cgUgKey)
-	if key ~= nil and input.KeyCode == key then ugPaused = not ugPaused end
-end))
-stops[#stops + 1] = function()
-	if ugWas then pcall(surface) end
-end
-
----------------------------------------------------------------- SYNC (ตรวจสวิตช์เปิด/ปิด)
-local skinBound, hideWas = false, false
-track(RunService.Heartbeat:Connect(function()
-	if not alive() then return end
-	local sta = CF.cgStaOn == true
-	if sta ~= skinBound then
-		skinBound = sta
-		pcall(function() RunService:UnbindFromRenderStep("CharStaSkin") end)
-		if sta then
-			skinWarned = false
-			RunService:BindToRenderStep("CharStaSkin", Enum.RenderPriority.Last.Value, function()
-				local ok, err = pcall(skinStep)
-				if not ok and not skinWarned then
-					skinWarned = true -- เตือนครั้งเดียว ไม่สแปม
-					warn("[StaminaSkin] " .. tostring(err))
-				end
-			end)
-		else
-			unskin()
-		end
-	end
-	local h = CF.cgHideOn == true
-	if h ~= hideWas then hideWas = h setHidden(h) end
-	if h then -- ล็อกไม่ให้เกมคืนค่า DisplayDistanceType
-		local hum = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid")
-		if hum and hum.DisplayDistanceType ~= Enum.HumanoidDisplayDistanceType.None then
-			savedDist = savedDist or hum.DisplayDistanceType
-			pcall(function() hum.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None end)
-		end
-	end
-end))
-
----------------------------------------------------------------- CLEANUP (รันสคริปต์ซ้ำจะล้างตัวเก่าให้เอง)
-genv.CharTabStop = function()
-	for _, f in ipairs(stops) do pcall(f) end
-	genv.CharTabGen = (genv.CharTabGen or 0) + 1
-	for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
-	table.clear(conns)
-	genv.CharTabStop = nil
-end
-end -- Character tab
 
 -- Info page: flat item at the top of the sidebar. Fill in your own text / handles.
 Window:BuildInfo({
