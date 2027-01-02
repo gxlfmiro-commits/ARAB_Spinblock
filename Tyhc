@@ -1,0 +1,694 @@
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local player = Players.LocalPlayer
+local env = getgenv and getgenv() or _G
+
+if env.CT and env.CT.shutdown then
+    pcall(env.CT.shutdown)
+end
+
+local FIELDS = {
+    "acceleration", "braking", "deceleration", "forwardMaxSpeed", "reverseMaxSpeed",
+    "maxSpeedTorque", "minSpeedTorque", "handBrakeTorque", "nitroTorque",
+    "nitroMaxSpeed", "nitroAcceleration", "nitroTime", "nitroRechargeTime",
+    "engineSpeedCorrection",
+}
+
+local CT = {
+    car = nil,
+    seat = nil,
+    springs = {},
+    candidates = {},
+    owned = {},
+    orig = setmetatable({}, { __mode = "k" }),
+    mult = {},
+    scope = "car",
+    localUp = Vector3.yAxis,
+    height = 0,
+    bounce = 1,
+    boost = false,
+    boostAccel = 60,
+    hopPower = 30,
+    autoFlip = true,
+    noCrash = true,
+    braking = false,
+    brakePower = 6,
+    maxSpin = 8,
+    lastFlat = Vector3.zero,
+    flipTimer = 0,
+    onChange = function() end,
+}
+env.CT = CT
+
+local conns = {}
+
+local function isMotor(t)
+    return type(rawget(t, "acceleration")) == "number" and type(rawget(t, "braking")) == "number"
+end
+
+local function safeMotor(t)
+    local ok, r = pcall(isMotor, t)
+    return ok and r
+end
+
+local function mark(t, depth, set)
+    if safeMotor(t) then
+        set[t] = true
+        return
+    end
+    if depth >= 2 then
+        return
+    end
+    pcall(function()
+        for _, v in pairs(t) do
+            if type(v) == "table" then
+                mark(v, depth + 1, set)
+            end
+        end
+    end)
+end
+
+local function capture(t)
+    if CT.orig[t] then
+        return
+    end
+    local o = {}
+    for _, f in ipairs(FIELDS) do
+        local ok, v = pcall(rawget, t, f)
+        if ok and type(v) == "number" then
+            o[f] = v
+        end
+    end
+    CT.orig[t] = o
+end
+
+local function restoreAll()
+    for _, t in ipairs(CT.candidates) do
+        local o = CT.orig[t]
+        if o then
+            for f, v in pairs(o) do
+                pcall(function()
+                    t[f] = v
+                end)
+            end
+        end
+    end
+end
+
+function CT.active()
+    local out = {}
+    if CT.scope == "car" and next(CT.owned) then
+        for t in pairs(CT.owned) do
+            table.insert(out, t)
+        end
+    else
+        out = CT.candidates
+    end
+    return out
+end
+
+function CT.ownedCount()
+    local n = 0
+    for _ in pairs(CT.owned) do
+        n += 1
+    end
+    return n
+end
+
+function CT.reapply()
+    restoreAll()
+    for _, t in ipairs(CT.active()) do
+        local o = CT.orig[t]
+        if o then
+            for f, m in pairs(CT.mult) do
+                if o[f] and m ~= 1 then
+                    pcall(function()
+                        t[f] = o[f] * m
+                    end)
+                end
+            end
+        end
+    end
+end
+
+function CT.setMult(f, m)
+    CT.mult[f] = m
+    CT.reapply()
+end
+
+function CT.baseValue(f)
+    local a = CT.active()[1]
+    return a and CT.orig[a] and CT.orig[a][f]
+end
+
+local function scanGc(car)
+    CT.candidates = {}
+    CT.owned = {}
+    if not getgc then
+        return
+    end
+    local ok, list = pcall(getgc, true)
+    if not ok then
+        return
+    end
+    local seen = {}
+    for _, o in ipairs(list) do
+        if type(o) == "table" and not seen[o] and safeMotor(o) then
+            seen[o] = true
+            capture(o)
+            table.insert(CT.candidates, o)
+        end
+    end
+    for _, o in ipairs(list) do
+        if type(o) == "function" then
+            local okEnv, e = pcall(getfenv, o)
+            local scr = okEnv and type(e) == "table" and rawget(e, "script")
+            if typeof(scr) == "Instance" and scr:IsDescendantOf(car) then
+                local okUp, ups = pcall(debug.getupvalues, o)
+                if okUp and type(ups) == "table" then
+                    for _, v in pairs(ups) do
+                        if type(v) == "table" then
+                            mark(v, 0, CT.owned)
+                        end
+                    end
+                end
+            end
+        end
+    end
+    for t in pairs(CT.owned) do
+        capture(t)
+        if not table.find(CT.candidates, t) then
+            table.insert(CT.candidates, t)
+        end
+    end
+end
+
+local function springsTo(h, b)
+    for _, s in ipairs(CT.springs) do
+        local c = s.inst
+        if c.Parent then
+            if s.limits then
+                c.MaxLength = s.max + math.max(h, 0)
+                c.MinLength = math.max(0, s.min + math.min(h, 0))
+            end
+            c.FreeLength = math.max(0.05, s.free + h)
+            c.Stiffness = s.stiff * b
+            c.Damping = s.damp / b
+        end
+    end
+end
+
+function CT.applySprings()
+    springsTo(CT.height, CT.bounce)
+end
+
+local function findCar(seat)
+    local node = seat.Parent
+    while node and node ~= workspace do
+        if node:FindFirstChild("Inputs") or node:FindFirstChild("Engine") then
+            return node
+        end
+        node = node.Parent
+    end
+    return seat:FindFirstAncestorOfClass("Model")
+end
+
+function CT.detach()
+    restoreAll()
+    springsTo(0, 1)
+    CT.candidates = {}
+    CT.owned = {}
+    CT.springs = {}
+    CT.car = nil
+    CT.seat = nil
+    CT.braking = false
+    CT.flipTimer = 0
+    CT.lastFlat = Vector3.zero
+    CT.onChange()
+end
+
+function CT.attach(seat)
+    CT.detach()
+    local car = findCar(seat)
+    if not car then
+        return
+    end
+    CT.seat = seat
+    CT.car = car
+    local root = seat.AssemblyRootPart or seat
+    CT.localUp = root.CFrame:VectorToObjectSpace(Vector3.yAxis)
+    for _, d in ipairs(car:GetDescendants()) do
+        if d:IsA("SpringConstraint") then
+            table.insert(CT.springs, {
+                inst = d,
+                free = d.FreeLength,
+                stiff = d.Stiffness,
+                damp = d.Damping,
+                limits = d.LimitsEnabled,
+                min = d.MinLength,
+                max = d.MaxLength,
+            })
+        end
+    end
+    scanGc(car)
+    CT.applySprings()
+    CT.reapply()
+    CT.onChange()
+end
+
+function CT.unflip()
+    local seat, car = CT.seat, CT.car
+    if not seat or not car or not car:IsA("Model") then
+        return
+    end
+    local root = seat.AssemblyRootPart or seat
+    local cf = root.CFrame
+    local up = cf:VectorToWorldSpace(CT.localUp)
+    local axis = up:Cross(Vector3.yAxis)
+    local angle
+    if axis.Magnitude < 1e-3 then
+        axis = cf.LookVector
+        angle = math.pi
+    else
+        angle = math.acos(math.clamp(up:Dot(Vector3.yAxis), -1, 1))
+        axis = axis.Unit
+    end
+    local pivot = car:GetPivot()
+    car:PivotTo(CFrame.new(pivot.Position + Vector3.new(0, 3, 0)) * CFrame.fromAxisAngle(axis, angle) * pivot.Rotation)
+    root.AssemblyAngularVelocity = Vector3.zero
+end
+
+function CT.hop()
+    local seat = CT.seat
+    if seat then
+        local root = seat.AssemblyRootPart or seat
+        root:ApplyImpulse(Vector3.new(0, root.AssemblyMass * CT.hopPower, 0))
+    end
+end
+
+function CT.resetAll()
+    table.clear(CT.mult)
+    CT.height = 0
+    CT.bounce = 1
+    CT.applySprings()
+    CT.reapply()
+    CT.onChange()
+end
+
+local function step(dt)
+    local seat, car = CT.seat, CT.car
+    if not seat or not seat.Parent or not car then
+        return
+    end
+    local root = seat.AssemblyRootPart or seat
+    local inputs = car:FindFirstChild("Inputs")
+    local throttle = inputs and inputs:GetAttribute("throttleInput")
+    if type(throttle) ~= "number" then
+        throttle = 0
+    end
+    local vel = root.AssemblyLinearVelocity
+    local flat = Vector3.new(vel.X, 0, vel.Z)
+
+    if CT.braking then
+        local k = math.max(0, 1 - CT.brakePower * dt)
+        root.AssemblyLinearVelocity = Vector3.new(vel.X * k, vel.Y, vel.Z * k)
+        flat = flat * k
+    elseif CT.boost and throttle > 0 and flat.Magnitude > 3 then
+        root:ApplyImpulse(flat.Unit * root.AssemblyMass * CT.boostAccel * dt)
+    end
+
+    if CT.noCrash then
+        local last = CT.lastFlat
+        if not CT.braking and throttle >= 0 and last.Magnitude > 15 and flat.Magnitude < last.Magnitude * 0.65 then
+            local fixed = last * 0.92
+            local cur = root.AssemblyLinearVelocity
+            root.AssemblyLinearVelocity = Vector3.new(fixed.X, cur.Y, fixed.Z)
+            flat = fixed
+        end
+        local av = root.AssemblyAngularVelocity
+        if av.Magnitude > CT.maxSpin then
+            root.AssemblyAngularVelocity = av.Unit * CT.maxSpin
+        end
+    end
+    CT.lastFlat = flat
+
+    if CT.autoFlip then
+        local up = root.CFrame:VectorToWorldSpace(CT.localUp)
+        if up.Y < 0.25 then
+            CT.flipTimer += dt
+            if CT.flipTimer > 0.8 then
+                CT.flipTimer = 0
+                CT.unflip()
+            end
+        else
+            CT.flipTimer = 0
+        end
+    end
+end
+
+function CT.shutdown()
+    CT.detach()
+    for _, c in ipairs(conns) do
+        c:Disconnect()
+    end
+    table.clear(conns)
+end
+
+local function bind(char)
+    local hum = char:WaitForChild("Humanoid")
+    table.insert(conns, hum:GetPropertyChangedSignal("SeatPart"):Connect(function()
+        local s = hum.SeatPart
+        if s then
+            CT.attach(s)
+        else
+            CT.detach()
+        end
+    end))
+    if hum.SeatPart then
+        CT.attach(hum.SeatPart)
+    end
+end
+
+table.insert(conns, RunService.Heartbeat:Connect(step))
+table.insert(conns, player.CharacterAdded:Connect(bind))
+if player.Character then
+    bind(player.Character)
+end
+
+local Players = game:GetService("Players")
+local UIS = game:GetService("UserInputService")
+local player = Players.LocalPlayer
+local env = getgenv and getgenv() or _G
+local CT = env.CT
+
+if not CT then
+    warn("run part 1 first")
+    return
+end
+
+if env.CTGui then
+    pcall(function()
+        env.CTGui:Destroy()
+    end)
+end
+
+local parent
+if gethui then
+    local ok, res = pcall(gethui)
+    if ok then
+        parent = res
+    end
+end
+parent = parent or player:WaitForChild("PlayerGui")
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "CarTuner2"
+gui.ResetOnSpawn = false
+gui.Parent = parent
+env.CTGui = gui
+
+local frame = Instance.new("Frame")
+frame.Size = UDim2.new(0, 290, 0, 360)
+frame.Position = UDim2.new(0, 10, 0.12, 0)
+frame.BackgroundColor3 = Color3.fromRGB(20, 20, 24)
+frame.BackgroundTransparency = 0.08
+frame.Active = true
+frame.Draggable = true
+frame.Parent = gui
+
+local status = Instance.new("TextLabel")
+status.Size = UDim2.new(1, 0, 0, 26)
+status.BackgroundColor3 = Color3.fromRGB(35, 35, 42)
+status.TextColor3 = Color3.fromRGB(230, 230, 230)
+status.TextSize = 12
+status.Font = Enum.Font.GothamBold
+status.Parent = frame
+
+local scroll = Instance.new("ScrollingFrame")
+scroll.Position = UDim2.new(0, 0, 0, 28)
+scroll.Size = UDim2.new(1, 0, 1, -28)
+scroll.BackgroundTransparency = 1
+scroll.BorderSizePixel = 0
+scroll.ScrollBarThickness = 4
+scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+scroll.CanvasSize = UDim2.new()
+scroll.Parent = frame
+
+local pad = Instance.new("UIPadding")
+pad.PaddingTop = UDim.new(0, 6)
+pad.PaddingBottom = UDim.new(0, 6)
+pad.PaddingLeft = UDim.new(0, 8)
+pad.PaddingRight = UDim.new(0, 8)
+pad.Parent = scroll
+
+local list = Instance.new("UIListLayout")
+list.Padding = UDim.new(0, 6)
+list.SortOrder = Enum.SortOrder.LayoutOrder
+list.Parent = scroll
+
+local dragging = nil
+local dragFn = nil
+local shows = {}
+local toggles = {}
+local order = 0
+
+local function isPress(i)
+    return i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch
+end
+
+local function slider(label, min, max, get, set, fmt)
+    order += 1
+    local holder = Instance.new("Frame")
+    holder.LayoutOrder = order
+    holder.Size = UDim2.new(1, 0, 0, 44)
+    holder.BackgroundTransparency = 1
+    holder.Active = true
+    holder.Parent = scroll
+
+    local text = Instance.new("TextLabel")
+    text.Size = UDim2.new(1, 0, 0, 18)
+    text.BackgroundTransparency = 1
+    text.TextColor3 = Color3.fromRGB(230, 230, 230)
+    text.TextSize = 13
+    text.Font = Enum.Font.Gotham
+    text.TextXAlignment = Enum.TextXAlignment.Left
+    text.Parent = holder
+
+    local bar = Instance.new("Frame")
+    bar.Position = UDim2.new(0, 0, 0, 24)
+    bar.Size = UDim2.new(1, 0, 0, 14)
+    bar.BackgroundColor3 = Color3.fromRGB(55, 55, 66)
+    bar.Parent = holder
+
+    local fill = Instance.new("Frame")
+    fill.BackgroundColor3 = Color3.fromRGB(110, 150, 255)
+    fill.BorderSizePixel = 0
+    fill.Parent = bar
+
+    local function show()
+        local v = math.clamp(get(), min, max)
+        fill.Size = UDim2.new((v - min) / (max - min), 0, 1, 0)
+        text.Text = label .. ": " .. fmt(v)
+    end
+
+    local function fromX(x)
+        local t = math.clamp((x - bar.AbsolutePosition.X) / math.max(bar.AbsoluteSize.X, 1), 0, 1)
+        set(min + (max - min) * t)
+        show()
+    end
+
+    holder.InputBegan:Connect(function(input)
+        if isPress(input) then
+            dragging = input
+            dragFn = fromX
+            scroll.ScrollingEnabled = false
+            fromX(input.Position.X)
+        end
+    end)
+
+    table.insert(shows, show)
+    show()
+end
+
+local function multSlider(label, field)
+    slider(label, 0.25, 6, function()
+        return CT.mult[field] or 1
+    end, function(v)
+        CT.setMult(field, v)
+    end, function(v)
+        local b = CT.baseValue(field)
+        if b then
+            return string.format("%.2fx = %.1f", v, b * v)
+        end
+        return string.format("%.2fx (no table)", v)
+    end)
+end
+
+multSlider("Acceleration", "acceleration")
+multSlider("Braking", "braking")
+multSlider("Deceleration", "deceleration")
+multSlider("Forward Max Speed", "forwardMaxSpeed")
+multSlider("Reverse Max Speed", "reverseMaxSpeed")
+multSlider("Nitro Max Speed", "nitroMaxSpeed")
+multSlider("Nitro Accel", "nitroAcceleration")
+multSlider("Nitro Torque", "nitroTorque")
+multSlider("Nitro Time", "nitroTime")
+multSlider("Nitro Recharge Time", "nitroRechargeTime")
+multSlider("Max Speed Torque", "maxSpeedTorque")
+multSlider("Handbrake Torque", "handBrakeTorque")
+
+slider("Suspension Height", -1.5, 6, function()
+    return CT.height
+end, function(v)
+    CT.height = v
+    CT.applySprings()
+end, function(v)
+    return string.format("%.2f", v)
+end)
+
+slider("Suspension Bounce", 0.2, 6, function()
+    return CT.bounce
+end, function(v)
+    CT.bounce = v
+    CT.applySprings()
+end, function(v)
+    return string.format("%.2fx", v)
+end)
+
+slider("Boost Power", 10, 300, function()
+    return CT.boostAccel
+end, function(v)
+    CT.boostAccel = v
+end, function(v)
+    return string.format("%d", v)
+end)
+
+slider("Brake Power", 1, 15, function()
+    return CT.brakePower
+end, function(v)
+    CT.brakePower = v
+end, function(v)
+    return string.format("%.1f", v)
+end)
+
+order += 1
+local grid = Instance.new("Frame")
+grid.LayoutOrder = order
+grid.Size = UDim2.new(1, 0, 0, 0)
+grid.AutomaticSize = Enum.AutomaticSize.Y
+grid.BackgroundTransparency = 1
+grid.Parent = scroll
+
+local gl = Instance.new("UIGridLayout")
+gl.CellSize = UDim2.new(0.5, -3, 0, 34)
+gl.CellPadding = UDim2.new(0, 6, 0, 6)
+gl.SortOrder = Enum.SortOrder.LayoutOrder
+gl.Parent = grid
+
+local gorder = 0
+local function button(text)
+    gorder += 1
+    local b = Instance.new("TextButton")
+    b.LayoutOrder = gorder
+    b.Text = text
+    b.TextSize = 13
+    b.Font = Enum.Font.GothamBold
+    b.TextColor3 = Color3.fromRGB(255, 255, 255)
+    b.BackgroundColor3 = Color3.fromRGB(60, 60, 72)
+    b.Parent = grid
+    return b
+end
+
+local function action(text, fn)
+    button(text).Activated:Connect(fn)
+end
+
+local function toggle(name, getter, setter)
+    local b = button(name)
+    toggles[name] = function()
+        b.Text = name .. ": " .. (getter() and "on" or "off")
+    end
+    b.Activated:Connect(function()
+        setter(not getter())
+        toggles[name]()
+    end)
+end
+
+local hold = button("Hold Brake")
+hold.InputBegan:Connect(function(input)
+    if isPress(input) then
+        CT.braking = true
+    end
+end)
+hold.InputEnded:Connect(function(input)
+    if isPress(input) then
+        CT.braking = false
+    end
+end)
+
+action("Hop", CT.hop)
+action("Unflip", CT.unflip)
+toggle("Boost", function()
+    return CT.boost
+end, function(v)
+    CT.boost = v
+end)
+toggle("AutoFlip", function()
+    return CT.autoFlip
+end, function(v)
+    CT.autoFlip = v
+end)
+toggle("NoCrash", function()
+    return CT.noCrash
+end, function(v)
+    CT.noCrash = v
+end)
+
+local scopeBtn = button("Scope: car")
+scopeBtn.Activated:Connect(function()
+    CT.scope = CT.scope == "car" and "all" or "car"
+    CT.reapply()
+    CT.onChange()
+end)
+
+action("Reset", CT.resetAll)
+action("Close", function()
+    CT.shutdown()
+    gui:Destroy()
+end)
+
+CT.onChange = function()
+    status.Text = string.format(
+        "%s | springs %d | tables %d own/%d all",
+        CT.car and CT.car.Name or "no car",
+        #CT.springs,
+        CT.ownedCount(),
+        #CT.candidates
+    )
+    scopeBtn.Text = "Scope: " .. CT.scope
+    for _, s in ipairs(shows) do
+        s()
+    end
+    for _, t in pairs(toggles) do
+        t()
+    end
+end
+
+UIS.InputChanged:Connect(function(input)
+    if not dragging or not dragFn then
+        return
+    end
+    if input == dragging or (input.UserInputType == Enum.UserInputType.MouseMovement and dragging.UserInputType == Enum.UserInputType.MouseButton1) then
+        dragFn(input.Position.X)
+    end
+end)
+
+UIS.InputEnded:Connect(function(input)
+    if dragging and (input == dragging or (input.UserInputType == Enum.UserInputType.MouseButton1 and dragging.UserInputType == Enum.UserInputType.MouseButton1)) then
+        dragging = nil
+        dragFn = nil
+        scroll.ScrollingEnabled = true
+    end
+end)
+
+CT.onChange()
