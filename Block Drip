@@ -2335,7 +2335,8 @@ eTab:AddCard({
 	Toggle = true, Default = false, Flag = "experimental", Column = "Left",
 })
 
--- VEHICLE v4 | PART 1/7 | paste in order 1 -> 7, right after the previous part
+
+-- VEHICLE v4 | PART 1/8 | paste in order 1 -> 8, right after the previous part
 -- replace the whole old block: from "VEHICLE UI START" to "VEHICLE LOGIC END"
 -- ==== VEHICLE UI START (v4) ====
 do
@@ -2541,9 +2542,7 @@ do
 		end
 	end) })
 end
--- ==== VEHICLE UI END ====
--- ==== VEHICLE LOGIC START (v4) ====
--- VEHICLE v4 | PART 2/7 | paste in order 1 -> 7, right after the previous part
+-- VEHICLE v4 | PART 2/8 | paste in order 1 -> 8, right after the previous part
 do
 local Players = game:GetService("Players")
 local lp = Players.LocalPlayer
@@ -2927,7 +2926,7 @@ function V.buildJoy()
     end))
 end
 end
--- VEHICLE v4 | PART 3/7 | paste in order 1 -> 7, right after the previous part
+-- VEHICLE v4 | PART 3/8 | paste in order 1 -> 8, right after the previous part
 do
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 local V = env.CCV
@@ -3059,40 +3058,64 @@ end
 local LP = game:GetService("Players").LocalPlayer
 
 -- the game's own repair: player attributes CarHP_<car> / CarMax_<car> / CarRepairCost_<car> + remote CarAction("repair", car)
+-- it looks at EVERY car you own (the CarMax_ attributes), the one you sit in first, so a new car is repaired as well
 function V.autoRepair(car, now)
-    local name = car.Name
-    local hp = LP:GetAttribute("CarHP_" .. name)
-    local max = LP:GetAttribute("CarMax_" .. name)
-    if type(hp) ~= "number" or type(max) ~= "number" or max <= 0 then
-        V.repInfo = "no HP data for this car"
-        return
+    local seatedName = car and car.Name
+    local names = {}
+    if seatedName then
+        names[1] = seatedName
     end
-    if hp >= max * cfg.repairAt then
-        V.repPending = nil
-        V.repInfo = "HP ok"
-        return
+    for key in pairs(LP:GetAttributes()) do
+        local n = string.match(key, "^CarMax_(.+)$")
+        if n and n ~= seatedName then
+            names[#names + 1] = n
+        end
     end
-    local pend = V.repPending
-    if pend and now - pend.t < 5 and hp <= pend.hp then
-        return
-    end
-    if now - (V.repAt or 0) < 2 then
-        return
-    end
-    local cost = tonumber(LP:GetAttribute("CarRepairCost_" .. name)) or 0
-    if (tonumber(LP:GetAttribute("Money")) or 0) < cost then
-        V.repInfo = "not enough money: repair $" .. math.floor(cost)
-        return
+    local pend = V.repPend
+    if not pend then
+        pend = {}
+        V.repPend = pend
     end
     local action = game:GetService("ReplicatedStorage"):FindFirstChild("CarAction")
-    if not action then
-        V.repInfo = "CarAction remote not found"
-        return
+    local money = tonumber(LP:GetAttribute("Money")) or 0
+    local canFire = now - (V.repAt or 0) >= 1.5
+    local info
+    for i, name in ipairs(names) do
+        local hp = LP:GetAttribute("CarHP_" .. name)
+        local max = LP:GetAttribute("CarMax_" .. name)
+        local msg
+        if type(hp) ~= "number" or type(max) ~= "number" or max <= 0 then
+            msg = "no HP data for this car"
+        elseif hp >= max * cfg.repairAt then
+            pend[name] = nil
+            msg = "HP ok"
+        else
+            local p = pend[name]
+            if p and now - p.t < 5 and hp <= p.hp then
+                msg = "repairing..."
+            else
+                local cost = tonumber(LP:GetAttribute("CarRepairCost_" .. name)) or 0
+                if money < cost then
+                    msg = "not enough money: repair $" .. math.floor(cost)
+                elseif not action then
+                    msg = "CarAction remote not found"
+                elseif canFire then
+                    canFire = false
+                    money = money - cost
+                    V.repAt = now
+                    pend[name] = { t = now, hp = hp }
+                    action:FireServer("repair", name)
+                    msg = "repairing $" .. math.floor(cost)
+                else
+                    msg = "waiting to repair"
+                end
+            end
+        end
+        if i == 1 and seatedName then
+            info = msg
+        end
     end
-    V.repAt = now
-    V.repPending = { t = now, hp = hp }
-    V.repInfo = "repairing $" .. math.floor(cost)
-    action:FireServer("repair", name)
+    V.repInfo = info or "Auto repair on"
 end
 
 -- Anti Break: collect the broken-flag / health values that sit on the car itself (consider() fills V.hpList)
@@ -3118,12 +3141,14 @@ function V.repairStep(dt)
     end
     V.repAcc = 0
     local car = V.car
-    if not (car and car.Parent) then
-        return
-    end
+    local has = car ~= nil and car.Parent ~= nil
     local now = os.clock()
-    if cfg.repair then
-        V.autoRepair(car, now)
+    if cfg.repair and now - (V.repChk or 0) >= 0.25 then
+        V.repChk = now
+        V.autoRepair(has and car or nil, now)
+    end
+    if not has then
+        return
     end
     if cfg.antiBreak then
         if now - V.hpAt > 2 then
@@ -3153,8 +3178,7 @@ function V.repairStep(dt)
 end
 
 end
-
--- VEHICLE v4 | PART 4/7 | paste in order 1 -> 7, right after the previous part
+-- VEHICLE v4 | PART 4/8 | paste in order 1 -> 8, right after the previous part
 do
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 local V = env.CCV
@@ -3422,7 +3446,7 @@ function V.applyCar()
     V.refreshCard(0, true)
 end
 end
--- VEHICLE v4 | PART 5/7 | paste in order 1 -> 7, right after the previous part
+-- VEHICLE v4 | PART 5/8 | paste in order 1 -> 8, right after the previous part
 do
 local Players = game:GetService("Players")
 local lp = Players.LocalPlayer
@@ -3463,6 +3487,13 @@ function V.bind(seat, car)
             })
         end
     end
+    pcall(function()
+        local P0 = car:GetPivot()
+        local g = V.solidCast(P0.Position + Vector3.new(0, 3, 0), Vector3.new(0, -15, 0))
+        if g then
+            V.rideH = math.clamp(P0.Position.Y - g.Position.Y, 0.5, 12)
+        end
+    end)
     V.scanGc(car)
     V.applySprings()
     V.reapplyTune()
@@ -3493,7 +3524,7 @@ function V.setCar(seat)
     end
     V.hpList = {}
     V.hpAt = 0
-    V.repPending, V.repInfo = nil, nil
+    V.repPend, V.repInfo = nil, nil
     V.refreshCard(0, true)
     V.setPreview(V.car)
 end
@@ -3621,7 +3652,7 @@ function V.unflip()
     root.AssemblyAngularVelocity = Vector3.zero
 end
 end
-
+-- VEHICLE v4 | PART 6/8 | paste in order 1 -> 8, right after the previous part
 do
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -3657,6 +3688,9 @@ function V.tick(dt)
         end
         V.needClip = false
         V.setUi(false)
+        if cfg.noClip then
+            V.hover(car)
+        end
         return
     end
     local root = seat.AssemblyRootPart or seat
@@ -3804,7 +3838,7 @@ table.insert(V.conns, UIS.InputBegan:Connect(function(i)
     end
 end))
 end
--- VEHICLE v4 | PART 6/7 | paste in order 1 -> 7, right after the previous part
+-- VEHICLE v4 | PART 7/8 | paste in order 1 -> 8, right after the previous part
 do
 local Players = game:GetService("Players")
 local lp = Players.LocalPlayer
@@ -3834,6 +3868,37 @@ function V.trackRide(P)
         if h > 0.3 and h < 12 then
             V.rideH = V.rideH + (h - V.rideH) * 0.05
         end
+    end
+end
+
+local seenY = {}
+function V.driveY(vy)
+    table.clear(seenY)
+    for i = 1, #V.parts do
+        local p = V.parts[i]
+        local r = p.AssemblyRootPart or p
+        if not seenY[r] then
+            seenY[r] = true
+            if not r.Anchored then
+                local v = r.AssemblyLinearVelocity
+                r.AssemblyLinearVelocity = Vector3.new(v.X, vy, v.Z)
+            end
+        end
+    end
+end
+
+-- NoClip without fly: the car goes through walls but must not sink through the floor,
+-- so it is held at its ride height above the ground (only pushed up, a jump or a fall is left alone)
+function V.hover(car)
+    V.refreshParts(car)
+    local P = car:GetPivot()
+    V.ground(P)
+    if not V.gy then
+        return
+    end
+    local ty = V.gy + V.rideH
+    if P.Position.Y <= ty + 0.5 then
+        V.driveY(math.clamp((ty - P.Position.Y) * cfg.vGain, -cfg.vSpeed, cfg.vSpeed))
     end
 end
 
@@ -4074,7 +4139,7 @@ function V.toggleSnap()
     V.setSnap(not V.under)
 end
 end
--- VEHICLE v4 | PART 7/7 | paste in order 1 -> 7, right after the previous part
+-- VEHICLE v4 | PART 8/8 | paste in order 1 -> 8, right after the previous part
 do
 local RunService = game:GetService("RunService")
 local UIS = game:GetService("UserInputService")
@@ -4421,6 +4486,11 @@ do -- bridge: menu <-> vehicle logic (Window / Flags come from the main script)
 	if F.cvFly == true then V.setFly(true) end
 end
 -- ==== VEHICLE LOGIC END ====
+
+
+
+-- ==== VEHICLE UI END ====
+-- ==== VEHICLE LOGIC START (v4) ====
 
 -- Info page: flat item at the top of the sidebar. Fill in your own text / handles.
 Window:BuildInfo({
