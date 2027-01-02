@@ -2335,6 +2335,1598 @@ eTab:AddCard({
 	Toggle = true, Default = false, Flag = "experimental", Column = "Left",
 })
 
+-- ============================================================
+-- VEHICLE | PART 1/5 : UI  (เมนู Exploits > Vehicle)
+-- วางที่: "ก่อน" บรรทัด  -- Info page: flat item at the top of the sidebar...
+--         (บรรทัด 2339 ใน Block_Drip__7_.txt, ต่อจากการ์ด "Experimental" ของหมวด Exploits)
+-- ตรงนั้นมีตัวแปร `exploits` กับ `Window` อยู่แล้ว | ลอจิกอยู่ Part 2-5 (วางท้ายไฟล์)
+-- ============================================================
+do
+	local vgenv = (typeof(getgenv) == "function" and getgenv()) or _G
+	local function veh(fn) -- callback ที่รันเมื่อลอจิกโหลดแล้วเท่านั้น (ไม่ error ถ้ายังไม่มี)
+		return function(v)
+			local V = vgenv.CCV
+			if V then fn(V, V.cfg, v) end
+		end
+	end
+	local function rnd(v) return math.floor((tonumber(v) or 0) + 0.5) end
+
+	local vhPage = exploits:AddPage("Vehicle", "bolt")
+	local flyTab = vhPage:AddTab("Fly", "bolt")
+	local carTab = vhPage:AddTab("Car", "diamond")
+
+	------------------------------------------------------------------
+	-- TAB: FLY
+	------------------------------------------------------------------
+	local flyCard = flyTab:AddCard({
+		Title = "Fly Car", Subtitle = "Sit in your own car | PC: WASD | Mobile: joystick",
+		Toggle = true, Default = false, Flag = "cvFly", Column = "Left",
+		Callback = veh(function(V, cfg, v) V.setFly(v == true) end),
+	})
+	flyCard:AddSlider({ Name = "Fly Speed", Min = 50, Max = 200, Step = 1, Default = 100, Flag = "cvSpeed",
+		Callback = veh(function(V, cfg, v) cfg.speed = tonumber(v) or cfg.speed end) })
+	flyCard:AddSlider({ Name = "Fly Height (0-5)", Min = 0, Max = 5, Step = 1, Default = 0, Flag = "cvLevel",
+		Callback = veh(function(V, cfg, v) cfg.level = rnd(v) end) })
+	flyCard:AddToggle({ Name = "Auto Climb", Default = true, Flag = "cvClimb",
+		Callback = veh(function(V, cfg, v) cfg.climb = v == true end) })
+
+	local snapCard = flyTab:AddCard({
+		Title = "Snap Down", Subtitle = "Dive underground by the Y Offset | PC: Z",
+		Toggle = true, Default = false, Flag = "cvSnap", Column = "Left",
+		Callback = veh(function(V, cfg, v) V.setSnap(v == true) end),
+	})
+	snapCard:AddSlider({ Name = "Y Offset", Min = 1, Max = 40, Step = 1, Default = 10, Suffix = " st", Flag = "cvDepth",
+		Callback = veh(function(V, cfg, v)
+			cfg.depth = rnd(v)
+			V.refreshPanel()
+			if V.under then V.teleport() end
+		end) })
+	snapCard:AddLabel({ Text = "Needs Fly Car on and you sitting in your car." })
+
+	local jumpCard = flyTab:AddCard({
+		Title = "Space Jump", Subtitle = "PC: Space | Mobile: Jump button",
+		Toggle = true, Default = true, Flag = "cvJumpOn", Column = "Right",
+		Callback = veh(function(V, cfg, v) cfg.jumpOn = v == true end),
+	})
+	jumpCard:AddSlider({ Name = "Jump Height", Min = 5, Max = 60, Step = 1, Default = 15, Flag = "cvJumpH",
+		Callback = veh(function(V, cfg, v) cfg.jumpHeight = tonumber(v) or cfg.jumpHeight end) })
+	jumpCard:AddButton({ Name = "Jump", Callback = veh(function(V) V.jump() end) })
+
+	local bringCard = flyTab:AddCard({
+		Title = "Bring Car", Subtitle = "Pull your car to you and sit in the driver seat", Column = "Right",
+	})
+	bringCard:AddButton({ Name = "Bring Car", Callback = veh(function(V) task.spawn(V.bring) end) })
+
+	------------------------------------------------------------------
+	-- TAB: CAR
+	------------------------------------------------------------------
+	carTab:AddCard({
+		Title = "Auto Repair", Subtitle = "Keep car health full, flip it upright, block touch damage",
+		Toggle = true, Default = false, Flag = "cvRepair", Column = "Left",
+		Callback = veh(function(V, cfg, v) cfg.repair = v == true end),
+	})
+	carTab:AddCard({
+		Title = "NoClip Car", Subtitle = "Car and character pass through everything",
+		Toggle = true, Default = false, Flag = "cvNoClip", Column = "Left",
+		Callback = veh(function(V, cfg, v)
+			cfg.noClip = v == true
+			if not cfg.noClip then V.restoreClip() end
+		end),
+	})
+
+	local susCard = carTab:AddCard({ Title = "Suspension", Subtitle = "Wheel height and spring bounce", Column = "Right" })
+	susCard:AddSlider({ Name = "Wheel Height", Min = -1.5, Max = 3, Step = 0.05, Default = 0, Flag = "cvWheel",
+		Callback = veh(function(V, cfg, v)
+			cfg.wheel = tonumber(v) or 0
+			V.applySprings()
+		end) })
+	susCard:AddSlider({ Name = "Bounce", Min = 0.3, Max = 4, Step = 0.05, Default = 1, Flag = "cvBounce",
+		Callback = veh(function(V, cfg, v)
+			cfg.bounce = tonumber(v) or 1
+			V.applySprings()
+		end) })
+
+	local tuneCard = carTab:AddCard({ Title = "Tuning", Subtitle = "Multiply the car's own stats", Column = "Right" })
+	tuneCard:AddSlider({ Name = "Car Speed x", Min = 0.5, Max = 3, Step = 0.05, Default = 1, Flag = "cvSpeedX",
+		Callback = veh(function(V, cfg, v)
+			V.mult.speed = tonumber(v) or 1
+			V.reapplyTune()
+		end) })
+	tuneCard:AddSlider({ Name = "Agility x", Min = 0.5, Max = 3, Step = 0.05, Default = 1, Flag = "cvAgility",
+		Callback = veh(function(V, cfg, v)
+			V.mult.agility = tonumber(v) or 1
+			V.reapplyTune()
+		end) })
+	tuneCard:AddSlider({ Name = "Brake x", Min = 0.5, Max = 4, Step = 0.05, Default = 1, Flag = "cvBrake",
+		Callback = veh(function(V, cfg, v)
+			V.mult.brake = tonumber(v) or 1
+			V.reapplyTune()
+		end) })
+	tuneCard:AddButton({ Name = "Reset Tune", Callback = veh(function(V)
+		V.resetTune()
+		for flag, val in pairs({ cvWheel = 0, cvBounce = 1, cvSpeedX = 1, cvAgility = 1, cvBrake = 1 }) do
+			pcall(function() Window:Set(flag, val) end)
+		end
+	end) })
+end
+-- ============================================================
+-- VEHICLE | PART 2/5 : State + car helpers + mobile joystick
+-- วางที่: ต่อท้ายสุดของไฟล์ (หลังบรรทัดสุดท้ายของ Block_Drip) | ต้องวางก่อน Part 3
+-- แก้แล้ว: V.active ชนกันระหว่างจอยสติ๊กกับฟังก์ชันจูน (ทำให้สไลเดอร์ Speed/Agility/Brake พังบนมือถือ)
+-- ============================================================
+do
+local Players = game:GetService("Players")
+local lp = Players.LocalPlayer
+local env = (typeof(getgenv) == "function" and getgenv()) or _G
+
+if env.CCV and env.CCV.shutdown then
+    pcall(env.CCV.shutdown)
+end
+
+local V = {
+    cfg = {
+        folder = "PlayerCars",
+        ownerField = "owner",
+        ownOnly = true,
+        speed = 100,
+        level = 0,
+        levelStep = 20,
+        baseY = 833,
+        depth = 10,
+        fly = false,
+        noClip = false,
+        repair = false,
+        climb = true,
+        jumpOn = true,
+        jumpHeight = 15,
+        accelLimit = 140,
+        turnSmooth = 24,
+        levelRate = 10,
+        deadzone = 0.08,
+        vSpeed = 120,
+        vGain = 6,
+        vAccel = 400,
+        noseDeg = 0,
+        cons = true,
+        bringLift = 3,
+        wheel = 0,
+        bounce = 1,
+    },
+    mult = { speed = 1, agility = 1, brake = 1 },
+    conns = {},
+    rot = CFrame.identity,
+    vel = Vector3.zero,
+    vy = 0,
+    lift = 0,
+    jumpOff = 0,
+    jumpVel = 0,
+    joy = Vector2.zero,
+    parts = {},
+    partsAt = 0,
+    springs = {},
+    tables = {},
+    owned = {},
+    orig = setmetatable({}, { __mode = "k" }),
+    disabled = setmetatable({}, { __mode = "k" }),
+    nc = setmetatable({}, { __mode = "k" }),
+    nt = setmetatable({}, { __mode = "k" }),
+    hpMax = setmetatable({}, { __mode = "k" }),
+    hpAttr = setmetatable({}, { __mode = "k" }),
+    ncList = {},
+    ntList = {},
+    ncAt = 0,
+    hpList = {},
+    hpAt = 0,
+    repAcc = 0,
+    flipT = 0,
+    needClip = false,
+    consOn = false,
+    under = false,
+    G = 196.2,
+}
+env.CCV = V
+local cfg = V.cfg
+
+local function matchesMe(v)
+    if v == lp or v == lp.UserId or v == lp.Name then
+        return true
+    end
+    return type(v) == "string" and (v == tostring(lp.UserId) or v:lower() == lp.Name:lower())
+end
+
+function V.carOf(seat)
+    local folder = workspace:FindFirstChild(cfg.folder)
+    if not (folder and seat) then
+        return nil
+    end
+    local m = seat
+    while m and m.Parent ~= folder do
+        m = m.Parent
+    end
+    if not (m and m:IsA("Model")) then
+        return nil
+    end
+    if cfg.ownOnly and not matchesMe(m:GetAttribute(cfg.ownerField)) then
+        return nil
+    end
+    return m
+end
+
+function V.findMine()
+    local f = workspace:FindFirstChild(cfg.folder)
+    if not f then
+        return nil
+    end
+    for _, m in ipairs(f:GetChildren()) do
+        if m:IsA("Model") then
+            if matchesMe(m:GetAttribute(cfg.ownerField)) then
+                return m
+            end
+            local c = m:FindFirstChild(cfg.ownerField)
+            if c and c:IsA("ValueBase") and matchesMe(c.Value) then
+                return m
+            end
+        end
+    end
+    return nil
+end
+
+local seenRoots = {}
+
+function V.refreshParts(car, force)
+    local now = os.clock()
+    if not force and V.partsOf == car and now - V.partsAt < 0.5 then
+        return
+    end
+    V.partsOf, V.partsAt = car, now
+    table.clear(V.parts)
+    for _, d in ipairs(car:GetDescendants()) do
+        if d:IsA("BasePart") then
+            V.parts[#V.parts + 1] = d
+        end
+    end
+end
+
+function V.drive(v)
+    table.clear(seenRoots)
+    for i = 1, #V.parts do
+        local p = V.parts[i]
+        local r = p.AssemblyRootPart or p
+        if not seenRoots[r] then
+            seenRoots[r] = true
+            if not r.Anchored then
+                r.AssemblyLinearVelocity = v
+                r.AssemblyAngularVelocity = Vector3.zero
+            end
+        end
+    end
+end
+
+function V.restoreCons()
+    for c in pairs(V.disabled) do
+        if c.Parent then
+            pcall(function()
+                c.Enabled = true
+            end)
+        end
+    end
+    table.clear(V.disabled)
+    V.consOn = false
+end
+
+function V.detach()
+    V.restoreCons()
+    local c = V.ctl
+    V.ctl = nil
+    if c and c.car and c.car.Parent then
+        pcall(function()
+            V.refreshParts(c.car, true)
+            V.drive(Vector3.zero)
+        end)
+    end
+    V.vel = Vector3.zero
+    V.vy, V.lift, V.jumpOff, V.jumpVel = 0, 0, 0, 0
+end
+
+function V.restoreClip()
+    for p in pairs(V.nc) do
+        if p.Parent then
+            pcall(function()
+                p.CanCollide = true
+            end)
+        end
+    end
+    table.clear(V.nc)
+end
+
+function V.restoreTouch()
+    for p in pairs(V.nt) do
+        if p.Parent then
+            pcall(function()
+                p.CanTouch = true
+            end)
+        end
+    end
+    table.clear(V.nt)
+end
+
+function V.clipStep()
+    local car = V.car
+    local live = car ~= nil and car.Parent ~= nil
+    local wantClip = live and (cfg.noClip or V.needClip)
+    local wantTouch = live and cfg.repair
+    if not wantClip and next(V.nc) ~= nil then
+        V.restoreClip()
+    end
+    if not wantTouch and next(V.nt) ~= nil then
+        V.restoreTouch()
+    end
+    if not (wantClip or wantTouch) then
+        V.ncAt = 0
+        return
+    end
+    local now = os.clock()
+    if now - V.ncAt > 0.4 then
+        V.ncAt = now
+        table.clear(V.ncList)
+        table.clear(V.ntList)
+        for _, d in ipairs(car:GetDescendants()) do
+            if d:IsA("BasePart") then
+                V.ncList[#V.ncList + 1] = d
+                V.ntList[#V.ntList + 1] = d
+            end
+        end
+        local ch = lp.Character
+        if ch then
+            for _, d in ipairs(ch:GetDescendants()) do
+                if d:IsA("BasePart") then
+                    V.ncList[#V.ncList + 1] = d
+                end
+            end
+        end
+    end
+    if wantClip then
+        for i = 1, #V.ncList do
+            local p = V.ncList[i]
+            if p.CanCollide then
+                V.nc[p] = true
+                p.CanCollide = false
+            end
+        end
+    end
+    if wantTouch then
+        for i = 1, #V.ntList do
+            local p = V.ntList[i]
+            if p.CanTouch then
+                V.nt[p] = true
+                p.CanTouch = false
+            end
+        end
+    end
+end
+end
+
+do
+local UIS = game:GetService("UserInputService")
+local Players = game:GetService("Players")
+local lp = Players.LocalPlayer
+local env = (typeof(getgenv) == "function" and getgenv()) or _G
+local V = env.CCV
+local cfg = V.cfg
+
+local function isPress(i)
+    return i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1
+end
+
+function V.resetJoy()
+    V.joy = Vector2.zero
+    V.joyTouch = nil
+    if V.knob then
+        V.knob.Position = UDim2.fromScale(0.5, 0.5)
+    end
+end
+
+function V.setUi(v)
+    if not V.gui then
+        return
+    end
+    local t = UIS:GetLastInputType()
+    local isPc = t == Enum.UserInputType.Keyboard or string.find(t.Name, "Mouse") ~= nil
+    local show = v and not isPc
+    if V.gui.Enabled ~= show then
+        V.gui.Enabled = show
+        if not show then
+            V.resetJoy()
+        end
+    end
+end
+
+function V.buildJoy()
+    local parent
+    pcall(function()
+        parent = (typeof(gethui) == "function" and gethui()) or game:GetService("CoreGui")
+    end)
+    parent = parent or lp:WaitForChild("PlayerGui")
+    local gui = Instance.new("ScreenGui")
+    gui.Name = "CCVJoy"
+    gui.ResetOnSpawn = false
+    gui.IgnoreGuiInset = true
+    gui.DisplayOrder = 20
+    gui.Enabled = false
+    gui.Parent = parent
+    local size = 190
+    local pad = Instance.new("Frame")
+    pad.AnchorPoint = Vector2.new(0.5, 0.5)
+    pad.Size = UDim2.fromOffset(size, size)
+    pad.Position = UDim2.fromScale(0.17, 0.72)
+    pad.BackgroundColor3 = Color3.fromRGB(40, 40, 42)
+    pad.BackgroundTransparency = 0.55
+    pad.Active = true
+    pad.Parent = gui
+    Instance.new("UICorner", pad).CornerRadius = UDim.new(1, 0)
+    local knob = Instance.new("Frame")
+    knob.AnchorPoint = Vector2.new(0.5, 0.5)
+    knob.Position = UDim2.fromScale(0.5, 0.5)
+    knob.Size = UDim2.fromOffset(68, 68)
+    knob.BackgroundColor3 = Color3.new(1, 1, 1)
+    knob.BackgroundTransparency = 0.1
+    knob.Parent = pad
+    Instance.new("UICorner", knob).CornerRadius = UDim.new(1, 0)
+    V.gui, V.knob = gui, knob
+    local R = size / 2
+    local start = Vector2.zero
+    local function setJoy(pos)
+        local off = pos - start
+        local m = off.Magnitude
+        local vis = (m > R * 0.6 and m > 0) and off.Unit * R * 0.6 or off
+        knob.Position = UDim2.new(0.5, vis.X, 0.5, vis.Y)
+        V.joy = (m > R * 0.5 and m > 0) and off.Unit or off / (R * 0.5)
+    end
+    table.insert(V.conns, pad.InputBegan:Connect(function(i)
+        if isPress(i) and not V.joyTouch then
+            V.joyTouch = i
+            start = Vector2.new(i.Position.X, i.Position.Y)
+            setJoy(start)
+        end
+    end))
+    table.insert(V.conns, UIS.InputChanged:Connect(function(i)
+        if V.joyTouch and (i == V.joyTouch or (V.joyTouch.UserInputType == Enum.UserInputType.MouseButton1 and i.UserInputType == Enum.UserInputType.MouseMovement)) then
+            setJoy(Vector2.new(i.Position.X, i.Position.Y))
+        end
+    end))
+    table.insert(V.conns, UIS.InputEnded:Connect(function(i)
+        if V.joyTouch and (i == V.joyTouch or (V.joyTouch.UserInputType == Enum.UserInputType.MouseButton1 and i.UserInputType == Enum.UserInputType.MouseButton1)) then
+            V.resetJoy()
+        end
+    end))
+end
+end
+-- ============================================================
+-- VEHICLE | PART 3/5 : Repair + tune + gc scan + suspension + seat binding
+-- วางที่: ต่อจาก Part 2 (ท้ายไฟล์)
+-- ============================================================
+do
+local env = (typeof(getgenv) == "function" and getgenv()) or _G
+local V = env.CCV
+local cfg = V.cfg
+
+local HEALTH = { "health", "durab", "integrity", "condition" }
+
+local function healthName(n)
+    local l = string.lower(n)
+    for _, k in ipairs(HEALTH) do
+        if string.find(l, k, 1, true) then
+            return true
+        end
+    end
+    return false
+end
+
+local function consider(d)
+    if (d:IsA("NumberValue") or d:IsA("IntValue")) and healthName(d.Name) then
+        table.insert(V.hpList, d)
+        return
+    end
+    for k, v in pairs(d:GetAttributes()) do
+        if type(v) == "number" and healthName(k) then
+            table.insert(V.hpList, d)
+            return
+        end
+    end
+end
+
+function V.repairStep(dt)
+    V.repAcc += dt
+    if V.repAcc < 0.25 then
+        return
+    end
+    V.repAcc = 0
+    local car = V.car
+    if not (cfg.repair and car and car.Parent) then
+        return
+    end
+    local now = os.clock()
+    if now - V.hpAt > 2 then
+        V.hpAt = now
+        V.hpList = {}
+        consider(car)
+        for _, d in ipairs(car:GetDescendants()) do
+            consider(d)
+        end
+    end
+    for _, d in ipairs(V.hpList) do
+        if d.Parent then
+            if d:IsA("ValueBase") then
+                local m = V.hpMax[d]
+                if not m or d.Value > m then
+                    V.hpMax[d] = d.Value
+                elseif d.Value < m then
+                    d.Value = m
+                end
+            end
+            for k, v in pairs(d:GetAttributes()) do
+                if type(v) == "number" and healthName(k) then
+                    local t = V.hpAttr[d]
+                    if not t then
+                        t = {}
+                        V.hpAttr[d] = t
+                    end
+                    local m = t[k]
+                    if not m or v > m then
+                        t[k] = v
+                    elseif v < m then
+                        d:SetAttribute(k, m)
+                    end
+                end
+            end
+        end
+    end
+    local seat = V.seat
+    if seat and V.unflip then
+        local root = seat.AssemblyRootPart or seat
+        local up = root.CFrame:VectorToWorldSpace(V.localUp or Vector3.yAxis)
+        if up.Y < 0.25 then
+            V.flipT += 0.25
+            if V.flipT > 1 then
+                V.flipT = 0
+                V.unflip()
+            end
+        else
+            V.flipT = 0
+        end
+    end
+end
+
+local GROUPS = {
+    speed = { "forwardMaxSpeed", "reverseMaxSpeed", "maxSpeedTorque" },
+    agility = { "acceleration", "minSpeedTorque" },
+    brake = { "braking", "handBrakeTorque", "deceleration" },
+}
+local ALL = {}
+for _, list in pairs(GROUPS) do
+    for _, f in ipairs(list) do
+        ALL[#ALL + 1] = f
+    end
+end
+
+local function isMotor(t)
+    return type(rawget(t, "acceleration")) == "number" and type(rawget(t, "braking")) == "number"
+end
+
+local function safeMotor(t)
+    local ok, r = pcall(isMotor, t)
+    return ok and r
+end
+
+local function mark(t, depth, set)
+    if safeMotor(t) then
+        set[t] = true
+        return
+    end
+    if depth >= 2 then
+        return
+    end
+    pcall(function()
+        for _, v in pairs(t) do
+            if type(v) == "table" then
+                mark(v, depth + 1, set)
+            end
+        end
+    end)
+end
+
+local function capture(t)
+    if V.orig[t] then
+        return
+    end
+    local o = {}
+    for _, f in ipairs(ALL) do
+        local ok, v = pcall(rawget, t, f)
+        if ok and type(v) == "number" then
+            o[f] = v
+        end
+    end
+    V.orig[t] = o
+end
+
+function V.active()
+    local out = {}
+    for t in pairs(V.owned) do
+        out[#out + 1] = t
+    end
+    if #out == 0 then
+        out = V.tables
+    end
+    return out
+end
+
+function V.restoreTune()
+    for _, t in ipairs(V.tables) do
+        local o = V.orig[t]
+        if o then
+            for f, v in pairs(o) do
+                pcall(function()
+                    t[f] = v
+                end)
+            end
+        end
+    end
+end
+
+function V.reapplyTune()
+    V.restoreTune()
+    for _, t in ipairs(V.active()) do
+        local o = V.orig[t]
+        if o then
+            for g, list in pairs(GROUPS) do
+                local m = V.mult[g]
+                if m ~= 1 then
+                    for _, f in ipairs(list) do
+                        if o[f] then
+                            pcall(function()
+                                t[f] = o[f] * m
+                            end)
+                        end
+                    end
+                end
+            end
+        end
+    end
+end
+
+function V.scanGc(car)
+    V.tables, V.owned = {}, {}
+    if not getgc then
+        return
+    end
+    local ok, list = pcall(getgc, true)
+    if not ok then
+        return
+    end
+    local seen = {}
+    for _, o in ipairs(list) do
+        if type(o) == "table" and not seen[o] and safeMotor(o) then
+            seen[o] = true
+            capture(o)
+            table.insert(V.tables, o)
+        end
+    end
+    for _, o in ipairs(list) do
+        if type(o) == "function" then
+            local okEnv, e = pcall(getfenv, o)
+            local scr = okEnv and type(e) == "table" and rawget(e, "script")
+            if typeof(scr) == "Instance" and scr:IsDescendantOf(car) then
+                local okUp, ups = pcall(debug.getupvalues, o)
+                if okUp and type(ups) == "table" then
+                    for _, v in pairs(ups) do
+                        if type(v) == "table" then
+                            mark(v, 0, V.owned)
+                        end
+                    end
+                end
+            end
+        end
+    end
+    for t in pairs(V.owned) do
+        capture(t)
+        if not table.find(V.tables, t) then
+            table.insert(V.tables, t)
+        end
+    end
+end
+end
+
+do
+local Players = game:GetService("Players")
+local lp = Players.LocalPlayer
+local env = (typeof(getgenv) == "function" and getgenv()) or _G
+local V = env.CCV
+local cfg = V.cfg
+
+function V.applySprings()
+    local h, b = cfg.wheel, cfg.bounce
+    for _, s in ipairs(V.springs) do
+        local c = s.inst
+        if c.Parent then
+            if s.limits then
+                c.MaxLength = s.max + math.max(h, 0)
+                c.MinLength = math.max(0, s.min + math.min(h, 0))
+            end
+            c.FreeLength = math.max(0.05, s.free + h)
+            c.Stiffness = s.stiff * b
+            c.Damping = s.damp / b
+        end
+    end
+end
+
+function V.bind(seat, car)
+    local root = seat.AssemblyRootPart or seat
+    V.localUp = root.CFrame:VectorToObjectSpace(Vector3.yAxis)
+    V.springs = {}
+    for _, d in ipairs(car:GetDescendants()) do
+        if d:IsA("SpringConstraint") then
+            table.insert(V.springs, {
+                inst = d,
+                free = d.FreeLength,
+                stiff = d.Stiffness,
+                damp = d.Damping,
+                limits = d.LimitsEnabled,
+                min = d.MinLength,
+                max = d.MaxLength,
+            })
+        end
+    end
+    V.scanGc(car)
+    V.applySprings()
+    V.reapplyTune()
+end
+
+function V.leave()
+    V.surface()
+    V.restoreCons()
+    V.restoreClip()
+    V.restoreTouch()
+    V.restoreTune()
+    local w, b = cfg.wheel, cfg.bounce
+    cfg.wheel, cfg.bounce = 0, 1
+    V.applySprings()
+    cfg.wheel, cfg.bounce = w, b
+    V.springs = {}
+    V.tables, V.owned = {}, {}
+    V.detach()
+    V.car, V.seat = nil, nil
+end
+
+function V.setCar(seat)
+    V.leave()
+    V.seat = seat
+    V.car = seat and V.carOf(seat) or nil
+    if V.car then
+        V.bind(seat, V.car)
+    end
+    V.hpList = {}
+    V.hpAt = 0
+end
+
+function V.resetTune()
+    V.mult.speed, V.mult.agility, V.mult.brake = 1, 1, 1
+    cfg.wheel, cfg.bounce = 0, 1
+    V.applySprings()
+    V.reapplyTune()
+end
+
+function V.rayParams()
+    local rp = RaycastParams.new()
+    rp.FilterType = Enum.RaycastFilterType.Exclude
+    local ex = {}
+    if V.car then
+        table.insert(ex, V.car)
+    end
+    if lp.Character then
+        table.insert(ex, lp.Character)
+    end
+    rp.FilterDescendantsInstances = ex
+    pcall(function()
+        rp.RespectCanCollide = true
+    end)
+    return rp
+end
+
+function V.syncCons(car)
+    if cfg.cons and not V.consOn then
+        V.consOn = true
+        for _, d in ipairs(car:GetDescendants()) do
+            if (d:IsA("LinearVelocity") or d:IsA("AlignOrientation")) and d.Enabled then
+                V.disabled[d] = true
+                pcall(function()
+                    d.Enabled = false
+                end)
+            end
+        end
+    elseif not cfg.cons and V.consOn then
+        V.restoreCons()
+    end
+end
+
+function V.attachFly(root, seat, car)
+    V.detach()
+    if not V.under then
+        pcall(function()
+            local P0 = car:GetPivot()
+            if workspace:Raycast(P0.Position, Vector3.new(0, -10, 0), V.rayParams()) then
+                cfg.baseY = P0.Position.Y
+            end
+        end)
+    end
+    V.ctl = { root = root, car = car, noseLocal = root.CFrame:VectorToObjectSpace(seat.CFrame.LookVector) }
+    V.rot = root.CFrame.Rotation
+    V.refreshParts(car, true)
+end
+
+function V.unflip()
+    local seat, car = V.seat, V.car
+    if not (seat and car) then
+        return
+    end
+    local root = seat.AssemblyRootPart or seat
+    local cf = root.CFrame
+    local up = cf:VectorToWorldSpace(V.localUp or Vector3.yAxis)
+    local axis = up:Cross(Vector3.yAxis)
+    local angle
+    if axis.Magnitude < 1e-3 then
+        axis = cf.LookVector
+        angle = math.pi
+    else
+        angle = math.acos(math.clamp(up:Dot(Vector3.yAxis), -1, 1))
+        axis = axis.Unit
+    end
+    local pivot = car:GetPivot()
+    car:PivotTo(CFrame.new(pivot.Position + Vector3.new(0, 3, 0)) * CFrame.fromAxisAngle(axis, angle) * pivot.Rotation)
+    root.AssemblyAngularVelocity = Vector3.zero
+end
+end
+-- ============================================================
+-- VEHICLE | PART 4/5 : Movement helpers + main loop
+-- วางที่: ต่อจาก Part 3 (ท้ายไฟล์)
+-- ============================================================
+do
+local Players = game:GetService("Players")
+local lp = Players.LocalPlayer
+local env = (typeof(getgenv) == "function" and getgenv()) or _G
+local V = env.CCV
+local cfg = V.cfg
+
+function V.targetY()
+    return cfg.baseY + cfg.level * cfg.levelStep - (V.under and cfg.depth or 0)
+end
+
+function V.obstacle(P, dt)
+    if V.under then
+        V.lift = 0
+        return
+    end
+    if not cfg.climb then
+        V.lift = math.max(0, V.lift - 60 * dt)
+        return
+    end
+    local rp = V.rayParams()
+    local pos = P.Position
+    local flat = Vector3.new(V.vel.X, 0, V.vel.Z)
+    local blocked = false
+    if flat.Magnitude > 3 then
+        local d = flat.Unit
+        local dist = math.clamp(flat.Magnitude * 0.6, 14, 70)
+        local offs = { 4, 0, -V.lift * 0.5, -V.lift }
+        for _, o in ipairs(offs) do
+            if workspace:Raycast(pos + Vector3.new(0, o, 0), d * dist, rp) then
+                blocked = true
+                break
+            end
+        end
+    end
+    local minLift = 0
+    local g = workspace:Raycast(pos + Vector3.new(0, 3, 0), Vector3.new(0, -60, 0), rp)
+    if g then
+        local need = g.Position.Y + 7 - (cfg.baseY + cfg.level * cfg.levelStep)
+        if need > 0 then
+            minLift = need
+        end
+    end
+    if blocked then
+        V.lift = math.min(V.lift + 80 * dt, 400)
+    else
+        V.lift = math.max(0, V.lift - 45 * dt)
+    end
+    if minLift > V.lift then
+        V.lift = math.min(minLift, 400)
+    end
+end
+
+function V.jumpTick(dt)
+    if V.jumpOff > 0 or V.jumpVel > 0 then
+        V.jumpVel = V.jumpVel - V.G * dt
+        V.jumpOff = V.jumpOff + V.jumpVel * dt
+        if V.jumpOff <= 0 then
+            V.jumpOff, V.jumpVel = 0, 0
+        end
+    end
+end
+
+function V.jump()
+    if not (cfg.jumpOn and V.car and V.seat) then
+        return
+    end
+    local v = math.sqrt(2 * V.G * cfg.jumpHeight)
+    if cfg.fly and V.ctl then
+        if V.jumpOff <= 0.05 and not V.under then
+            V.jumpVel = v
+        end
+        return
+    end
+    local root = V.seat.AssemblyRootPart or V.seat
+    if workspace:Raycast(root.Position, Vector3.new(0, -8, 0), V.rayParams()) then
+        root.AssemblyLinearVelocity = root.AssemblyLinearVelocity + Vector3.new(0, v, 0)
+    end
+end
+
+function V.zero(model)
+    for _, p in ipairs(model:GetDescendants()) do
+        if p:IsA("BasePart") then
+            p.AssemblyLinearVelocity = Vector3.zero
+            p.AssemblyAngularVelocity = Vector3.zero
+        end
+    end
+end
+
+function V.bring()
+    if V.bringBusy then
+        return
+    end
+    V.bringBusy = true
+    local ok, err = pcall(function()
+        local ch = lp.Character
+        local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+        local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+        if not (hrp and hum and hum.Health > 0) then
+            return
+        end
+        local car = V.findMine()
+        if not car then
+            warn("[CCV] no own car found")
+            return
+        end
+        local driver = car:FindFirstChildWhichIsA("VehicleSeat", true) or car:FindFirstChildWhichIsA("Seat", true)
+        if not driver then
+            warn("[CCV] no driver seat")
+            return
+        end
+        if hum.SeatPart == driver then
+            return
+        end
+        local origin = hrp.CFrame
+        V.zero(car)
+        car:PivotTo(origin * CFrame.new(0, cfg.bringLift, 0) * driver.CFrame:ToObjectSpace(car:GetPivot()))
+        V.zero(car)
+        for n = 1, 3 do
+            if n > 1 then
+                hrp.CFrame = driver.CFrame * CFrame.new(0, 2.5, 0)
+            end
+            pcall(driver.Sit, driver, hum)
+            local t0 = os.clock()
+            while hum.SeatPart ~= driver and os.clock() - t0 < 0.6 do
+                task.wait(0.05)
+            end
+            if hum.SeatPart == driver then
+                break
+            end
+        end
+    end)
+    V.bringBusy = false
+    if not ok then
+        warn("[CCV] bring error: " .. tostring(err))
+    end
+end
+
+V.refreshPanel = function() end
+
+function V.clipNow(car)
+    local function cut(p)
+        if p:IsA("BasePart") and p.CanCollide then
+            V.nc[p] = true
+            p.CanCollide = false
+        end
+    end
+    for _, d in ipairs(car:GetDescendants()) do
+        cut(d)
+    end
+    local ch = lp.Character
+    if ch then
+        for _, d in ipairs(ch:GetDescendants()) do
+            cut(d)
+        end
+    end
+end
+
+local function moveChar(dy)
+    local ch = lp.Character
+    local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+    local root = V.ctl and V.ctl.root
+    if hrp and root and hrp.AssemblyRootPart ~= root then
+        ch:PivotTo(ch:GetPivot() + Vector3.new(0, dy, 0))
+    end
+end
+
+function V.teleport()
+    local car = V.car
+    if not (cfg.fly and car and car.Parent and V.ctl) then
+        return
+    end
+    local P = car:GetPivot()
+    local dy = V.targetY() - P.Position.Y
+    if math.abs(dy) < 0.05 then
+        return
+    end
+    V.clipNow(car)
+    car:PivotTo(P + Vector3.new(0, dy, 0))
+    moveChar(dy)
+    V.vy = 0
+    V.refreshParts(car, true)
+    V.drive(Vector3.new(V.vel.X, 0, V.vel.Z))
+end
+
+function V.surface()
+    local car = V.car
+    if V.under and car and car.Parent then
+        pcall(function()
+            local P = car:GetPivot()
+            local dy = cfg.baseY - P.Position.Y
+            if math.abs(dy) > 0.5 then
+                car:PivotTo(P + Vector3.new(0, dy, 0))
+                moveChar(dy)
+            end
+        end)
+    end
+    V.under = false
+    V.refreshPanel()
+end
+
+function V.setSnap(on)
+    on = on and true or false
+    if not (cfg.fly and V.ctl) then
+        if on and V.onSnap then
+            V.onSnap(false)
+        end
+        return
+    end
+    if V.under == on then
+        return
+    end
+    V.under = on
+    if on then
+        V.needClip = true
+    end
+    V.refreshPanel()
+    V.teleport()
+end
+
+function V.toggleSnap()
+    V.setSnap(not V.under)
+end
+end
+
+do
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UIS = game:GetService("UserInputService")
+local lp = Players.LocalPlayer
+local env = (typeof(getgenv) == "function" and getgenv()) or _G
+local V = env.CCV
+local cfg = V.cfg
+
+local function flatten(v)
+    local f = Vector3.new(v.X, 0, v.Z)
+    return f.Magnitude > 1e-3 and f.Unit or nil
+end
+
+function V.tick(dt)
+    local hum = lp.Character and lp.Character:FindFirstChildOfClass("Humanoid")
+    local seat = hum and hum.SeatPart
+    if seat ~= V.seat then
+        V.setCar(seat)
+    end
+    local car = V.car
+    V.clipStep()
+    V.repairStep(dt)
+    if not (car and car.Parent and seat) then
+        V.needClip = false
+        V.setUi(false)
+        return
+    end
+    if not cfg.fly then
+        if V.ctl then
+            V.detach()
+        end
+        V.needClip = false
+        V.setUi(false)
+        return
+    end
+    local root = seat.AssemblyRootPart or seat
+    local P = car:GetPivot()
+    if not V.ctl or V.ctl.root ~= root or V.ctl.car ~= car then
+        V.attachFly(root, seat, car)
+    end
+    V.setUi(true)
+    V.refreshParts(car)
+    V.syncCons(car)
+
+    local kx, kz = 0, 0
+    if not UIS:GetFocusedTextBox() then
+        kx = (UIS:IsKeyDown(Enum.KeyCode.D) and 1 or 0) - (UIS:IsKeyDown(Enum.KeyCode.A) and 1 or 0)
+        kz = (UIS:IsKeyDown(Enum.KeyCode.S) and 1 or 0) - (UIS:IsKeyDown(Enum.KeyCode.W) and 1 or 0)
+    end
+    local jv = V.joy + Vector2.new(kx, kz)
+    if jv.Magnitude > 1 then
+        jv = jv.Unit
+    end
+    local mag = jv.Magnitude
+    local dir, target = nil, Vector3.zero
+    if mag > cfg.deadzone then
+        local cam = workspace.CurrentCamera.CFrame
+        local fwd = flatten(cam.LookVector) or flatten(cam.UpVector) or Vector3.new(0, 0, -1)
+        local right = flatten(cam.RightVector) or Vector3.new(1, 0, 0)
+        local d = right * jv.X + fwd * -jv.Y
+        if d.Magnitude > 1e-3 then
+            dir = d.Unit
+            target = dir * (cfg.speed * mag)
+        end
+    end
+    local dv = target - V.vel
+    local stepH = cfg.accelLimit * dt
+    if dv.Magnitude > stepH then
+        dv = dv.Unit * stepH
+    end
+    V.vel = V.vel + dv
+    if target == Vector3.zero and V.vel.Magnitude < 0.5 then
+        V.vel = Vector3.zero
+    end
+
+    if dir then
+        local nose = CFrame.Angles(0, math.rad(cfg.noseDeg), 0):VectorToWorldSpace(V.rot:VectorToWorldSpace(V.ctl.noseLocal))
+        local f = flatten(nose)
+        if f then
+            local ang = math.atan2(f:Cross(dir).Y, f:Dot(dir))
+            V.rot = CFrame.Angles(0, ang * (1 - math.exp(-cfg.turnSmooth * dt)), 0) * V.rot
+        end
+    end
+    local up = V.rot.UpVector
+    local axis = up:Cross(Vector3.yAxis)
+    if axis.Magnitude > 1e-4 then
+        local tilt = math.acos(math.clamp(up:Dot(Vector3.yAxis), -1, 1))
+        V.rot = CFrame.fromAxisAngle(axis.Unit, tilt * math.min(1, cfg.levelRate * dt)) * V.rot
+    end
+
+    V.obstacle(P, dt)
+    V.jumpTick(dt)
+    local ty = V.targetY() + V.lift + V.jumpOff
+    V.needClip = V.under or (P.Position.Y < ty - 1 and P.Position.Y < cfg.baseY - 0.5)
+    local vyT = math.clamp((ty - P.Position.Y) * cfg.vGain, -cfg.vSpeed, cfg.vSpeed) + V.jumpVel
+    local stepV = (V.jumpOff > 0 and 3000 or cfg.vAccel) * dt
+    V.vy = V.vy + math.clamp(vyT - V.vy, -stepV, stepV)
+    V.drive(Vector3.new(V.vel.X, V.vy, V.vel.Z))
+
+    local cur = root.CFrame
+    local _, angDiff = (cur.Rotation:Inverse() * V.rot):ToAxisAngle()
+    if angDiff > 0.002 then
+        car:PivotTo(CFrame.new(cur.Position) * V.rot * cur:ToObjectSpace(P))
+    end
+end
+
+function V.step(_, dtRaw)
+    local dt = math.clamp(dtRaw or 1 / 60, 1 / 240, 1 / 20)
+    local ok, err = pcall(V.tick, dt)
+    if not ok then
+        warn("[CCV] error: " .. tostring(err))
+        V.surface()
+        cfg.fly = false
+        V.detach()
+        V.setUi(false)
+        if V.onFlyOff then
+            pcall(V.onFlyOff)
+        end
+    end
+end
+
+function V.setFly(on)
+    if not on then
+        V.surface()
+    end
+    cfg.fly = on and true or false
+    if not cfg.fly then
+        V.detach()
+        V.setUi(false)
+    end
+end
+
+function V.shutdown()
+    cfg.fly = false
+    for _, c in ipairs(V.conns) do
+        pcall(function()
+            c:Disconnect()
+        end)
+    end
+    V.conns = {}
+    V.leave()
+    if V.gui then
+        V.gui:Destroy()
+        V.gui = nil
+    end
+    if V.depthGui then
+        V.depthGui:Destroy()
+        V.depthGui = nil
+    end
+    if V.panel then
+        V.panel:Destroy()
+        V.panel = nil
+    end
+end
+
+V.buildJoy()
+table.insert(V.conns, RunService.Stepped:Connect(V.step))
+table.insert(V.conns, UIS.InputBegan:Connect(function(i)
+    if UIS:GetFocusedTextBox() then
+        return
+    end
+    if i.KeyCode == Enum.KeyCode.Space then
+        V.jump()
+    elseif i.KeyCode == Enum.KeyCode.Z then
+        V.toggleSnap()
+    end
+end))
+end
+-- ============================================================
+-- VEHICLE | PART 5/5 : Y-Offset panel + bridge to the menu
+-- วางที่: ต่อจาก Part 4 (ท้ายสุดของไฟล์)
+-- ============================================================
+do
+local RunService = game:GetService("RunService")
+local UIS = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local GuiService = game:GetService("GuiService")
+local Players = game:GetService("Players")
+local lp = Players.LocalPlayer
+local env = (typeof(getgenv) == "function" and getgenv()) or _G
+local V = env.CCV
+local cfg = V.cfg
+local DEPTH_MAX = 40
+local WHITE = Color3.new(1, 1, 1)
+local GREEN = Color3.fromRGB(104, 211, 105)
+local GREEN_D = Color3.fromRGB(52, 168, 83)
+local GREEN_BG = Color3.fromRGB(220, 245, 226)
+local CARD = Color3.fromRGB(250, 250, 250)
+local OFFC = Color3.fromRGB(209, 209, 214)
+local TRACK = Color3.fromRGB(222, 222, 226)
+local INK = Color3.fromRGB(58, 58, 60)
+local PW, PH = 156, 79
+
+if V.depthGui then
+    V.depthGui:Destroy()
+end
+
+local parent
+pcall(function()
+    parent = (typeof(gethui) == "function" and gethui()) or game:GetService("CoreGui")
+end)
+parent = parent or lp:WaitForChild("PlayerGui")
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "CCVDepth"
+gui.ResetOnSpawn = false
+gui.IgnoreGuiInset = true
+gui.DisplayOrder = 21
+gui.Enabled = false
+gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+gui.Parent = parent
+V.depthGui = gui
+
+local function viewport()
+    return workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1280, 720)
+end
+
+local function topSafe()
+    local ok, inset = pcall(function()
+        return GuiService:GetGuiInset()
+    end)
+    return (ok and inset.Y or 36) + 6
+end
+
+local function isPress(i)
+    return i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1
+end
+
+local function movedSame(a, i)
+    return i == a or (a.UserInputType == Enum.UserInputType.MouseButton1 and i.UserInputType == Enum.UserInputType.MouseMovement)
+end
+
+local function endedSame(a, i)
+    return i == a or (a.UserInputType == Enum.UserInputType.MouseButton1 and i.UserInputType == Enum.UserInputType.MouseButton1)
+end
+
+local function round(o, r)
+    local c = Instance.new("UICorner")
+    c.CornerRadius = r == 0 and UDim.new(1, 0) or UDim.new(0, r)
+    c.Parent = o
+end
+
+local frame = Instance.new("Frame")
+frame.Size = UDim2.fromOffset(PW, PH)
+frame.BackgroundTransparency = 1
+frame.Active = true
+frame.Parent = gui
+
+local function place(x, y)
+    local vp = viewport()
+    frame.Position = UDim2.fromOffset(
+        math.clamp(x, 0, math.max(vp.X - PW, 0)),
+        math.clamp(y, topSafe(), math.max(vp.Y - PH, topSafe()))
+    )
+end
+
+local saved = env.CCVPanelPos
+if saved then
+    place(saved[1], saved[2])
+else
+    place(14, topSafe() + 4)
+end
+
+local function mkCard(y, h)
+    local f = Instance.new("Frame")
+    f.Position = UDim2.fromOffset(0, y)
+    f.Size = UDim2.new(1, 0, 0, h)
+    f.BackgroundColor3 = CARD
+    f.BackgroundTransparency = 0.06
+    f.BorderSizePixel = 0
+    f.Active = true
+    f.Parent = frame
+    round(f, 9)
+    return f
+end
+
+local function mkText(p, text, size, color)
+    local t = Instance.new("TextLabel")
+    t.BackgroundTransparency = 1
+    t.Font = Enum.Font.GothamMedium
+    t.Text = text
+    t.TextSize = size
+    t.TextColor3 = color
+    t.TextXAlignment = Enum.TextXAlignment.Left
+    t.Parent = p
+    return t
+end
+
+local function dot(p, size, tr)
+    local k = Instance.new("Frame")
+    k.AnchorPoint = Vector2.new(0.5, 0.5)
+    k.Position = UDim2.fromScale(0.5, 0.5)
+    k.Size = UDim2.fromOffset(size, size)
+    k.BackgroundColor3 = WHITE
+    k.BackgroundTransparency = tr
+    k.BorderSizePixel = 0
+    k.Parent = p
+    round(k, 0)
+    return k
+end
+
+local card1 = mkCard(0, 41)
+local grab = Instance.new("Frame")
+grab.Size = UDim2.new(1, 0, 0, 18)
+grab.BackgroundTransparency = 1
+grab.Active = true
+grab.Parent = card1
+
+local ylabel = mkText(grab, "Y Offset", 10, INK)
+ylabel.Position = UDim2.fromOffset(9, 6)
+ylabel.Size = UDim2.fromOffset(80, 12)
+
+local badge = Instance.new("Frame")
+badge.AnchorPoint = Vector2.new(1, 0)
+badge.Position = UDim2.new(1, -9, 0, 6)
+badge.Size = UDim2.fromOffset(22, 12)
+badge.BackgroundColor3 = GREEN_BG
+badge.BorderSizePixel = 0
+badge.Parent = grab
+round(badge, 4)
+local dval = mkText(badge, "", 9, GREEN_D)
+dval.Size = UDim2.fromScale(1, 1)
+dval.TextXAlignment = Enum.TextXAlignment.Center
+
+local hit = Instance.new("Frame")
+hit.Position = UDim2.new(0, 8, 0, 19)
+hit.Size = UDim2.new(1, -16, 0, 20)
+hit.BackgroundTransparency = 1
+hit.Active = true
+hit.Parent = card1
+
+local track = Instance.new("Frame")
+track.AnchorPoint = Vector2.new(0, 0.5)
+track.Position = UDim2.fromScale(0, 0.5)
+track.Size = UDim2.new(1, 0, 0, 4)
+track.BackgroundColor3 = TRACK
+track.BorderSizePixel = 0
+track.Parent = hit
+round(track, 0)
+
+local fill = Instance.new("Frame")
+fill.Size = UDim2.fromScale(0, 1)
+fill.BackgroundColor3 = GREEN
+fill.BorderSizePixel = 0
+fill.Parent = track
+round(fill, 0)
+
+local sknob = dot(hit, 13, 0)
+local ks = Instance.new("UIStroke")
+ks.Color = GREEN
+ks.Thickness = 1.5
+ks.Parent = sknob
+
+local card2 = mkCard(45, 34)
+local snapLabel = mkText(card2, "Snap Down (Z)", 10, INK)
+snapLabel.Position = UDim2.fromOffset(9, 0)
+snapLabel.Size = UDim2.new(1, -50, 1, 0)
+
+local swBg = Instance.new("Frame")
+swBg.AnchorPoint = Vector2.new(1, 0.5)
+swBg.Position = UDim2.new(1, -9, 0.5, 0)
+swBg.Size = UDim2.fromOffset(28, 16)
+swBg.BackgroundColor3 = OFFC
+swBg.BorderSizePixel = 0
+swBg.Parent = card2
+round(swBg, 0)
+local swKnob = dot(swBg, 12, 0)
+swKnob.Position = UDim2.new(0, 8, 0.5, 0)
+
+local function refreshSlider()
+    local f = (cfg.depth - 1) / (DEPTH_MAX - 1)
+    fill.Size = UDim2.fromScale(f, 1)
+    sknob.Position = UDim2.fromScale(f, 0.5)
+    dval.Text = tostring(cfg.depth)
+end
+
+V.refreshPanel = function()
+    refreshSlider()
+    local on = V.under
+    local ti = TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+    TweenService:Create(swBg, ti, { BackgroundColor3 = on and GREEN or OFFC }):Play()
+    TweenService:Create(swKnob, ti, {
+        Position = on and UDim2.new(1, -8, 0.5, 0) or UDim2.new(0, 8, 0.5, 0),
+    }):Play()
+    if V.onSnap then
+        V.onSnap(on)
+    end
+end
+V.refreshPanel()
+
+local sDrag
+local function setDepthFromX(x)
+    local w = math.max(hit.AbsoluteSize.X, 1)
+    local f = math.clamp((x - hit.AbsolutePosition.X) / w, 0, 1)
+    local d = math.floor(1 + f * (DEPTH_MAX - 1) + 0.5)
+    if d ~= cfg.depth then
+        cfg.depth = d
+        refreshSlider()
+        if V.onDepth then
+            V.onDepth(d)
+        end
+        if V.under then
+            V.teleport()
+        end
+    end
+end
+
+table.insert(V.conns, hit.InputBegan:Connect(function(i)
+    if isPress(i) and not sDrag then
+        sDrag = i
+        setDepthFromX(i.Position.X)
+    end
+end))
+table.insert(V.conns, UIS.InputChanged:Connect(function(i)
+    if sDrag and movedSame(sDrag, i) then
+        setDepthFromX(i.Position.X)
+    end
+end))
+table.insert(V.conns, UIS.InputEnded:Connect(function(i)
+    if sDrag and endedSame(sDrag, i) then
+        sDrag = nil
+    end
+end))
+
+local function makeDrag(handle, onTap)
+    local drag, start, origin, moved
+    table.insert(V.conns, handle.InputBegan:Connect(function(i)
+        if isPress(i) and not drag then
+            drag = i
+            start = Vector2.new(i.Position.X, i.Position.Y)
+            moved = false
+            origin = Vector2.new(frame.Position.X.Offset, frame.Position.Y.Offset)
+        end
+    end))
+    table.insert(V.conns, UIS.InputChanged:Connect(function(i)
+        if drag and movedSame(drag, i) then
+            local d = Vector2.new(i.Position.X, i.Position.Y) - start
+            if moved or d.Magnitude > 10 then
+                moved = true
+                place(origin.X + d.X, origin.Y + d.Y)
+            end
+        end
+    end))
+    table.insert(V.conns, UIS.InputEnded:Connect(function(i)
+        if drag and endedSame(drag, i) then
+            local m = moved
+            drag = nil
+            if m then
+                env.CCVPanelPos = { frame.Position.X.Offset, frame.Position.Y.Offset }
+            elseif onTap then
+                onTap()
+            end
+        end
+    end))
+end
+
+makeDrag(grab, nil)
+makeDrag(card2, function()
+    V.toggleSnap()
+end)
+
+table.insert(V.conns, RunService.Heartbeat:Connect(function()
+    local show = cfg.fly and V.ctl ~= nil and V.car ~= nil
+    if gui.Enabled ~= show then
+        gui.Enabled = show
+    end
+end))
+end
+
+do -- bridge: menu <-> vehicle logic (Window / Flags come from the main script)
+	local env = (typeof(getgenv) == "function" and getgenv()) or _G
+	local V = env.CCV
+	local cfg = V.cfg
+	local F = Window.Flags
+
+	local function setFlag(name, value) -- move a menu control from code (deferred: no re-entry)
+		if F[name] == value then return end
+		task.defer(function()
+			pcall(function() Window:Set(name, value) end)
+		end)
+	end
+	V.onFlyOff = function()
+		setFlag("cvFly", false)
+		setFlag("cvSnap", false)
+	end
+	V.onSnap = function(on) setFlag("cvSnap", on == true) end
+	V.onDepth = function(d) setFlag("cvDepth", d) end
+
+	-- take the menu values (defaults or a loaded config) into the logic
+	local function num(flag, apply)
+		local n = tonumber(F[flag])
+		if n then apply(n) end
+	end
+	local function bool(flag, apply)
+		if F[flag] ~= nil then apply(F[flag] == true) end
+	end
+	num("cvSpeed", function(n) cfg.speed = n end)
+	num("cvLevel", function(n) cfg.level = math.floor(n + 0.5) end)
+	num("cvDepth", function(n) cfg.depth = math.floor(n + 0.5) end)
+	num("cvJumpH", function(n) cfg.jumpHeight = n end)
+	num("cvWheel", function(n) cfg.wheel = n end)
+	num("cvBounce", function(n) cfg.bounce = n end)
+	num("cvSpeedX", function(n) V.mult.speed = n end)
+	num("cvAgility", function(n) V.mult.agility = n end)
+	num("cvBrake", function(n) V.mult.brake = n end)
+	bool("cvClimb", function(b) cfg.climb = b end)
+	bool("cvJumpOn", function(b) cfg.jumpOn = b end)
+	bool("cvRepair", function(b) cfg.repair = b end)
+	bool("cvNoClip", function(b) cfg.noClip = b end)
+	V.refreshPanel()
+	if F.cvFly == true then V.setFly(true) end
+end
 
 -- Info page: flat item at the top of the sidebar. Fill in your own text / handles.
 Window:BuildInfo({
