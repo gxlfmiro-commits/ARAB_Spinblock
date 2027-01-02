@@ -1305,7 +1305,7 @@ end)()
 	end)
 end)()
 
--- CHARACTER TAB | PART 1/2 : UI ทั้งหมด + Speed&Jump / Infinite Stamina / Hide Name / Auto Respawn
+-- CHARACTER TAB | PART 1/2 : UI ทั้งหมด + Speed / Jump / Infinite Stamina / Hide Name / Auto Respawn / Gun Crates
 -- วางก่อนบรรทัด:  -- Gun Mods ------...   (saPage ต้องอยู่ใน scope = ตรงนั้นใช้ได้)
 -- ลบก้อน Character อันเก่า (Category "Character") ทิ้งก่อน แล้ววาง Part 1 ตามด้วย Part 2 ต่อกัน
 do
@@ -1313,22 +1313,26 @@ do
 -- อยากยัดลงแท็บ Main เลย: เปลี่ยนบรรทัดล่างเป็น  local cgTab = saMain
 local cgTab = saPage:AddTab("Character", "user")
 
--- Speed + Jump อยู่ปุ่มเดียวกัน
-local mvCard = cgTab:AddCard({
-	Title = "Speed & Jump", Subtitle = "Walk x1.0-1.5 + hold jump to float",
-	Toggle = true, Default = false, Flag = "cgMoveOn", Column = "Left",
+local openCrate -- ประกาศไว้ก่อน ตัวจริงอยู่ในส่วน LOGIC
+local spCard = cgTab:AddCard({
+	Title = "Speed", Subtitle = "Walk faster (x1.0 - x1.5)",
+	Toggle = true, Default = false, Flag = "cgSpeedOn", Column = "Left",
 })
-mvCard:AddSlider({ Name = "Speed", Min = 1, Max = 1.5, Step = 0.05, Default = 1.2, Suffix = "x", Flag = "cgSpeed" })
-mvCard:AddSlider({ Name = "Jump Power", Min = 30, Max = 50, Step = 1, Default = 35, Flag = "cgJump" })
+spCard:AddSlider({ Name = "Speed", Min = 1, Max = 1.5, Step = 0.05, Default = 1.2, Suffix = "x", Flag = "cgSpeed" })
+local jpCard = cgTab:AddCard({
+	Title = "Jump", Subtitle = "Hold jump to float up",
+	Toggle = true, Default = false, Flag = "cgJumpOn", Column = "Left",
+})
+jpCard:AddSlider({ Name = "Jump Power", Min = 30, Max = 50, Step = 1, Default = 35, Flag = "cgJump" })
 
 local ugCard = cgTab:AddCard({
-	Title = "Underground", Subtitle = "Sink below (or rise above) the ground",
+	Title = "Underground", Subtitle = "Secret key = dive / surface instantly",
 	Toggle = true, Default = false, Flag = "cgUgOn", Column = "Left",
 })
 ugCard:AddSlider({ Name = "Depth", Min = 1, Max = 30, Step = 1, Default = 7, Suffix = " st", Flag = "cgUgDepth" })
 ugCard:AddDropdown({ Name = "Direction", Options = { "Down", "Up" }, Default = "Down", Flag = "cgUgDir" })
 ugCard:AddKeybind({ Name = "Secret Key (PC)", Default = Enum.KeyCode.X, Flag = "cgUgKey" })
-ugCard:AddLabel({ Text = "Switch on = underground. Secret key pauses / resumes it." })
+ugCard:AddLabel({ Text = "PC: press the key, no need to enable anything. Switch = manual on (mobile)." })
 
 local akCard = cgTab:AddCard({
 	Title = "Anti Kill", Subtitle = "Low HP for 1s: noclip + sink, back up when healed",
@@ -1349,6 +1353,16 @@ cgTab:AddCard({
 	Title = "Auto Respawn", Subtitle = "Respawn as soon as you are allowed to",
 	Toggle = true, Default = false, Flag = "cgRespOn", Column = "Left",
 })
+local crCard = cgTab:AddCard({ Title = "Gun Crates", Subtitle = "Open attachment crates (repeatable)", Column = "Right" })
+crCard:AddButton({ Name = "Open Sights Crate", Callback = function() openCrate("Sights 1") end })
+crCard:AddButton({ Name = "Open Grips & Mags Crate", Callback = function() openCrate("Grips and Mags 1") end })
+crCard:AddButton({ Name = "Open Underbarrel & Barrel Crate", Callback = function() openCrate("Underbarrel and Barrel 1") end })
+crCard:AddButton({ Name = "Open All 3", Callback = function()
+	for _, n in ipairs({ "Sights 1", "Grips and Mags 1", "Underbarrel and Barrel 1" }) do
+		openCrate(n)
+		task.wait(0.25)
+	end
+end })
 
 ------------------------------------------------------------------
 -- LOGIC
@@ -1384,7 +1398,7 @@ end
 
 ---------------------------------------------------------------- SPEED
 track(RunService.RenderStepped:Connect(function(dt)
-	if not alive() or CF.cgMoveOn ~= true then return end
+	if not alive() or CF.cgSpeedOn ~= true then return end
 	local _, hum, root = parts()
 	if not hum or hum.Sit or hum.SeatPart then return end -- นั่งอยู่ไม่ยุ่ง
 	local md = hum.MoveDirection
@@ -1394,7 +1408,7 @@ track(RunService.RenderStepped:Connect(function(dt)
 	end
 end))
 
----------------------------------------------------------------- JUMP (อยู่ปุ่มเดียวกับ Speed)
+---------------------------------------------------------------- JUMP (กดค้างลอยขึ้น)
 local touchInput, held = nil, 0
 local function bindJump(b)
 	if b.Name == "JumpButton" and b:IsA("GuiButton") then
@@ -1412,7 +1426,7 @@ if pg then
 end
 track(UIS.InputEnded:Connect(function(i) if i == touchInput then touchInput = nil end end))
 track(RunService.Heartbeat:Connect(function(dt)
-	if not alive() or CF.cgMoveOn ~= true then held = 0 return end
+	if not alive() or CF.cgJumpOn ~= true then held = 0 return end
 	local _, hum, root = parts()
 	if not hum then held = 0 return end
 	local st = hum:GetState()
@@ -1584,6 +1598,16 @@ track(LP.CharacterAdded:Connect(function(char)
 end))
 stops[#stops + 1] = function() setHidden(false) end
 
+---------------------------------------------------------------- GUN CRATES
+openCrate = function(name)
+	local ev = RepStorage:FindFirstChild("GarageCrate")
+	if not ev then warn("[Crates] ไม่เจอ ReplicatedStorage.GarageCrate") return end
+	task.spawn(function()
+		local ok, err = pcall(ev.FireServer, ev, "buy", name)
+		if not ok then warn("[Crates] " .. name .. ": " .. tostring(err)) end
+	end)
+end
+
 ---------------------------------------------------------------- AUTO RESPAWN
 task.spawn(function()
 	while alive() do
@@ -1631,16 +1655,6 @@ track(RunService.Heartbeat:Connect(function()
 		end
 	end
 end))
-
----------------------------------------------------------------- CLEANUP (รันสคริปต์ซ้ำจะล้างตัวเก่าให้เอง)
-genv.CharTabStop = function()
-	for _, f in ipairs(stops) do pcall(f) end
-	genv.CharTabGen = (genv.CharTabGen or 0) + 1
-	for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
-	table.clear(conns)
-	genv.CharTabStop = nil
-end
-end -- Character tab
 -- CHARACTER TAB | PART 2/2 : ลอจิก Underground + Anti Kill (UI อยู่ใน Part 1 แล้ว)
 -- วางต่อท้าย Part 1 ทันที (ก่อนบรรทัด -- Gun Mods ------...)
 do
@@ -1692,7 +1706,7 @@ end
 
 -- state ที่ใช้ร่วมกัน
 local hold -- Anti Kill กำลังทำงานอยู่ (ตารางข้อมูล) / nil = ไม่ทำงาน
-local ugPaused, ugBase, ugPrevOn, ugWas = false, nil, false, false
+local ugKey, ugBase, ugWas, ugNeedSurface = false, nil, false, false -- ugKey = สถานะที่คีย์ลัดสลับ
 
 ---------------------------------------------------------------- UNDERGROUND
 local function surface() -- ขึ้นมายืนบนพื้นตรงจุดเดิม
@@ -1717,18 +1731,20 @@ end
 
 track(RunService.Heartbeat:Connect(function()
 	if not alive() then return end
-	local on = CF.cgUgOn == true
-	if on ~= ugPrevOn then ugPrevOn = on ugPaused = false end -- สวิตช์เปลี่ยน = รีเซ็ตคีย์
-	local active = on and not ugPaused
+	local active = CF.cgUgOn == true or ugKey -- สวิตช์ (มือถือ) หรือคีย์ลัด (คอม) อย่างใดอย่างหนึ่ง
 	if active ~= ugWas then
 		ugWas = active
-		if not active and not hold then pcall(surface) end
-		ugBase = nil
+		if active then
+			ugNeedSurface, ugBase = false, nil
+		elseif hold then
+			ugNeedSurface = true -- Anti Kill คุมตัวอยู่ รอให้มันจบก่อนค่อยดึงขึ้น
+		else
+			pcall(surface)
+		end
 	end
-	if not active then return end
+	if not active or hold then return end
 	local _, hum, root = parts()
 	if not hum then return end
-	if hold then ugBase = hold.origin.Position.Y return end -- Anti Kill คุมตัวอยู่ รอจนจบแล้วค่อยต่อ
 	local pos = root.Position
 	if not ugBase then ugBase = pos.Y end
 	local depth = math.clamp(tonumber(CF.cgUgDepth) or 7, 1, 30)
@@ -1739,12 +1755,14 @@ track(RunService.Heartbeat:Connect(function()
 	root.CFrame = CFrame.new(pos.X, y, pos.Z) * root.CFrame.Rotation
 end))
 
-track(LP.CharacterAdded:Connect(function() ugBase = nil end))
+track(LP.CharacterAdded:Connect(function() -- เกิดใหม่ = เริ่มจากบนพื้น
+	ugKey, ugWas, ugBase, ugNeedSurface = false, false, nil, false
+end))
 
-track(UIS.InputBegan:Connect(function(input, gpe) -- คีย์ลับ (คอม)
-	if gpe or not alive() or CF.cgUgOn ~= true then return end
+track(UIS.InputBegan:Connect(function(input, gpe) -- คีย์ลับ (คอม): กดแล้วมุด/ขึ้นทันที ไม่ต้องเปิดสวิตช์
+	if gpe or not alive() then return end
 	local key = val(CF.cgUgKey)
-	if key ~= nil and input.KeyCode == key then ugPaused = not ugPaused end
+	if key ~= nil and input.KeyCode == key then ugKey = not ugKey end
 end))
 
 ---------------------------------------------------------------- ANTI KILL
@@ -1761,17 +1779,19 @@ local function akDrop(move)
 		for p, v in pairs(h.cc) do
 			if p.Parent then p.CanCollide = v end
 		end
-		if move and h.root.Parent and not ugWas then
-			h.root.CFrame = h.origin
+		if move and h.root.Parent then
+			h.root.CFrame = h.origin -- จุดที่ยืนตอนเริ่มจม (ถ้ามุดดินอยู่ก็กลับไปที่ใต้ดินนั้น แล้ว Underground คุมต่อ)
 			zero(charParts(h.char))
+			if ugNeedSurface and not ugWas then pcall(surface) end
 		end
 	end
+	ugNeedSurface = false
 end
 
 track(RunService.Stepped:Connect(function() -- noclip ให้ Underground / Anti Kill
 	local ch = LP.Character
 	if not ch or not alive() then return end
-	local ug = CF.cgUgOn == true and not ugPaused
+	local ug = CF.cgUgOn == true or ugKey
 	if not ug and not hold then return end
 	for _, p in ipairs(charParts(ch)) do
 		if p.Parent then
@@ -1802,7 +1822,7 @@ track(RunService.RenderStepped:Connect(function()
 	end
 
 	lowAt = lowAt or now -- เริ่มนับ 1 วิ ตั้งแต่เลือดเริ่มต่ำ
-	if not hold and not ugWas and now - seenAt >= AK_GRACE and now - lowAt >= AK_DELAY then
+	if not hold and now - seenAt >= AK_GRACE and now - lowAt >= AK_DELAY then
 		local depth = math.clamp(tonumber(CF.cgAkDepth) or 13, 5, 40)
 		hold = { char = char, root = root, origin = root.CFrame, targetY = root.Position.Y - depth, cc = {} }
 		for _, p in ipairs(charParts(char)) do hold.cc[p] = p.CanCollide end
@@ -1825,6 +1845,16 @@ genv.CharAkStop = function()
 	genv.CharAkStop = nil
 end
 end -- Character tab part 2
+
+---------------------------------------------------------------- CLEANUP (รันสคริปต์ซ้ำจะล้างตัวเก่าให้เอง)
+genv.CharTabStop = function()
+	for _, f in ipairs(stops) do pcall(f) end
+	genv.CharTabGen = (genv.CharTabGen or 0) + 1
+	for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
+	table.clear(conns)
+	genv.CharTabStop = nil
+end
+end -- Character tab
 
 -- Gun Mods ---------------------------------------------------------
 local gunPage = combat:AddPage("Gun Mods", "gun")
